@@ -11,7 +11,7 @@ Codex 云端、CodexLocal、Muse、Antigravity 和其他开发助手都从本页
 
 ## 本轮派工（2026-12-07 · Codex 云端）
 
-当前批次是启动前准备。Muse 优先负责知识材料、题库和验收资料。Codex 云端负责交叉复核与集成，CodexLocal 负责本机工具链检查，Antigravity 负责 Android 交互规格。后续经用户确认开工后，代码按后端与 RAG、原生 Android 等模块交给开发工具。
+用户已确认开工，先交付仓库工程骨架并验证本地链路。Muse 继续负责知识材料、题库和验收资料。Codex 云端负责后端与集成，CodexLocal 负责本机工具链检查，Antigravity 负责 Android 交互规格。
 
 Muse 可先领取 CP-14，CP-15 可另轮交付。其他助手可独立复核 CP-06、CP-11 至 CP-13，并在看板说明复核范围。
 
@@ -40,6 +40,8 @@ Muse 可先领取 CP-14，CP-15 可另轮交付。其他助手可独立复核 CP
 | CP-19 | 按 CP-02 复核建议修订首篇材料 | 完成 | Muse | 首篇「场景与需求拆解」已补固定输入与预期结果表（S-1 至 S-4）、灰度采样窗口与基线及通过条件；参考资料 [8] 已改引《生成式人工智能服务管理暂行办法》国务院公报全文并标注条款（第四条、第七条、第十四条、第十五条） |
 | CP-20 | 评测工程师诊断题草稿 | 待复核 | Muse | 8 道诊断单选题草稿已交付 `assessment/llm-evaluation-engineer/diagnostic-draft.md`（每项一级能力 2 道，附答案、解析、难度、材料章节与诊断指向），待独立复核 |
 | CP-21 | AI 产品经理案例分析题首批草稿 | 待复核 | Muse | 4 道案例分析题草稿已交付 `assessment/ai-product-manager/case-analysis-draft.md`（四项一级能力各 1 道，附 20 分制评分规范与参考要点），待独立复核 |
+| CP-22 | 搭建首批工程骨架 | 完成 | Codex 云端 | Compose 启动、迁移、岗位重复导入和管理端构建已验证，Android 调试 APK 构建与签名校验通过，真机联调待测 |
+
 
 ### CP-01 验收
 
