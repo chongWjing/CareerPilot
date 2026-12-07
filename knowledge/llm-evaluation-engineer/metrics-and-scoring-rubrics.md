@@ -14,5 +14,5 @@
 
 ## 参考资料
 
-- [HELM: Holistic Evaluation of Language Models](https://arxiv.org/abs/2211.09110)（Stanford CRFM，2022；§2.2 Metrics，介绍准确率、校准、鲁棒性等多类指标）
-- [NIST AI Risk Management Framework: Generative Artificial Intelligence Profile](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf)（NIST AI 600-1，2024；§4 Measure，关于定义和测量风险）
+- [HELM: Holistic Evaluation of Language Models](https://arxiv.org/abs/2211.09110)（Stanford CRFM，2022 首发、arXiv v2 2023；§4 General metrics，介绍准确率、校准、鲁棒性等多类指标的分类与选取）
+- [NIST AI Risk Management Framework: Generative Artificial Intelligence Profile](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf)（NIST AI 600-1，2024；§3 的 MEASURE 建议行动，如 MEASURE 1.1 为已识别风险选择测量方法与指标）

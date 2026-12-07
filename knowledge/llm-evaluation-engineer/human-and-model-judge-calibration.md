@@ -15,4 +15,4 @@
 ## 参考资料
 
 - [Graders](https://platform.openai.com/docs/guides/graders)（OpenAI API 文档；评分器类型与配置说明）
-- [HELM: Holistic Evaluation of Language Models](https://arxiv.org/abs/2211.09110)（Stanford CRFM，2022；评测设计与报告方法）
+- [HELM: Holistic Evaluation of Language Models](https://arxiv.org/abs/2211.09110)（Stanford CRFM，2022 首发、arXiv v2 2023；场景与指标的分类设计、多指标测量与结果报告）

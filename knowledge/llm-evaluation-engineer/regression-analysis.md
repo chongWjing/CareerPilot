@@ -14,5 +14,5 @@
 
 ## 参考资料
 
-- [OpenAI Evals](https://platform.openai.com/docs/guides/evals)（OpenAI API 文档；评测集、运行和结果检查）
-- [HELM: Holistic Evaluation of Language Models](https://arxiv.org/abs/2211.09110)（Stanford CRFM，2022；基准评测与多维结果报告）
+- [Evaluation best practices](https://developers.openai.com/api/docs/guides/evaluation-best-practices)（OpenAI API 文档；运行并比较评估、在每次变更时持续评估的流程。注：原 OpenAI Evals API 与控制台已于 2026-11-30 关闭，旧链接现为迁移指南）
+- [HELM: Holistic Evaluation of Language Models](https://arxiv.org/abs/2211.09110)（Stanford CRFM，2022 首发、arXiv v2 2023；标准化基准评测与多指标结果报告）

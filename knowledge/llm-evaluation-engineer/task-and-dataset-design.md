@@ -10,5 +10,5 @@
 
 ## 参考资料
 
-- [HELM: Holistic Evaluation of Language Models](https://arxiv.org/abs/2211.09110)（Stanford CRFM，2022；论文讨论评测场景与多维度覆盖）
-- [NIST AI Risk Management Framework 1.0](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf)（2023；Core 的 MAP 1.1–1.2：明确用途和分类风险）
+- [HELM: Holistic Evaluation of Language Models](https://arxiv.org/abs/2211.09110)（Stanford CRFM，2022 首发、arXiv v2 2023；§3 场景分类与多维度覆盖）
+- [NIST AI Risk Management Framework 1.0](https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf)（NIST AI 100-1，2023；Core 的 MAP 1.1 明确预期用途与部署情境、MAP 2.1 定义系统任务与方法）
