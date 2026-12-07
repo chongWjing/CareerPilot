@@ -1,6 +1,12 @@
 # 岗位知识材料
 
-当前收录四篇大模型评测工程师知识材料草稿，覆盖任务与数据集设计、指标与评分规范、判分校准和回归分析。各篇末尾附有公开参考资料。
+当前收录五篇知识材料：四篇大模型评测工程师草稿，覆盖任务与数据集设计、指标与评分规范、判分校准和回归分析；一篇 AI 产品经理材料，覆盖场景与需求拆解。各篇末尾附有公开参考资料。
+
+## AI 产品经理
+
+- [场景与需求拆解](ai-product-manager/requirements-discovery.md)
+
+## 大模型评测工程师
 
 - [任务与数据集设计](llm-evaluation-engineer/task-and-dataset-design.md)
 - [指标与评分规范](llm-evaluation-engineer/metrics-and-scoring-rubrics.md)
