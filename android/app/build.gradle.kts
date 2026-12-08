@@ -20,7 +20,7 @@ require(debugApiUri.scheme in listOf("http", "https") && debugApiUri.host != nul
 android {
     namespace = "com.careerpilot.app"
     compileSdk = 35
-    buildToolsVersion = "35.0.0"
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "com.careerpilot.app"

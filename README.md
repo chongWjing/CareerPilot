@@ -6,7 +6,7 @@ CareerPilot 是基于 RAG 与多智能体协作的个性化岗位训练 APP 毕�
 
 ## 启动后端
 
-在仓库根目录运行。默认仅在本机开放 API（8012）与 PostgreSQL（5432），端口和开发数据库设置可参考 `.env.example`。
+在仓库根目录运行。默认仅在本机开放 API（8012）与 PostgreSQL（5432），端口和开发数据库设置可参考 `.env.example`。后端容器使用 Python 3.13。
 
 ```sh
 docker compose up -d --build --wait
@@ -30,7 +30,7 @@ Vite 默认将 `/api` 代理到 `http://127.0.0.1:8012`。API 端口有变化时
 
 ## 构建 Android 调试包
 
-使用包含 `jlink` 的完整 JDK 17 或 21，安装 Android SDK 35 和 Build Tools 35.0.0。在 `android/` 中运行 `./gradlew assembleDebug`，Windows 使用 `gradlew.bat assembleDebug`。APK 路径是 `android/app/build/outputs/apk/debug/app-debug.apk`。
+使用完整 JDK 25，并在 Android Studio 中将 Gradle JDK 设为该 JDK。构建版本为 Gradle Wrapper 9.8.1、AGP 9.4.1、Kotlin/Compose 插件 2.5.0。安装 Android SDK Platform 35、Build Tools 36.0.0、Platform-Tools 和 Command-line Tools。在 `android/` 中运行 `./gradlew assembleDebug`，Windows 使用 `gradlew.bat assembleDebug`。APK 路径是 `android/app/build/outputs/apk/debug/app-debug.apk`。
 
 调试包默认连接 Android 模拟器上的 `http://10.0.2.2:8012/api/v1`。真机用 USB 调试时，可运行 `adb reverse tcp:8012 tcp:8012`，构建时附加 `-PcareerpilotDebugApiBaseUrl=http://127.0.0.1:8012/api/v1`。应用的「检查服务连接」按钮会实际请求存活接口。
 
