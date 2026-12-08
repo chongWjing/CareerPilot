@@ -1,17 +1,26 @@
 import logging
+import os
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import case, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import get_session
-from app.models import Role, RoleSkill, Skill
+from app.learner_api import router as learner_router
+from app.models import Chunk, Document, Role, RoleSkill, Skill
 
 app = FastAPI(title="CareerPilot API", version="0.1.0")
+app.include_router(learner_router)
+if os.getenv("CAREERPILOT_ENABLE_DEV_STREAM") == "1":
+    from app.catalog_check_api import router as catalog_check_router
+
+    app.include_router(catalog_check_router)
+
 DatabaseSession = Annotated[Session, Depends(get_session)]
 logger = logging.getLogger(__name__)
 
@@ -30,6 +39,28 @@ class SkillSummary(BaseModel):
     name: str
     weight: float
     target_mastery: float
+
+
+class KnowledgeHit(BaseModel):
+    chunk_id: int
+    document_id: int
+    source_path: str
+    content_sha256: str
+    title: str
+    heading: str
+    start_line: int
+    text: str
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_request: Request, error: RequestValidationError) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={"detail": [
+            {"loc": issue["loc"], "type": issue["type"], "msg": issue["msg"]}
+            for issue in error.errors()
+        ]},
+    )
 
 
 @app.exception_handler(SQLAlchemyError)
@@ -88,4 +119,41 @@ def list_role_skills(role_id: str, session: DatabaseSession) -> list[SkillSummar
             target_mastery=float(link.target_mastery),
         )
         for skill, link in skills
+    ]
+
+
+@app.get("/api/v1/roles/{role_id}/knowledge/search", response_model=list[KnowledgeHit])
+def search_knowledge(
+    role_id: str,
+    session: DatabaseSession,
+    q: Annotated[str, Query(min_length=1, max_length=100)],
+    limit: Annotated[int, Query(ge=1, le=20)] = 5,
+) -> list[KnowledgeHit] | JSONResponse:
+    phrase = q.strip()
+    if not phrase:
+        return JSONResponse(status_code=422, content={"code": "empty_query", "message": "请输入关键词"})
+    if session.get(Role, role_id) is None:
+        return JSONResponse(status_code=404, content={"code": "role_not_found", "message": "岗位不存在"})
+
+    heading_match = Chunk.heading.icontains(phrase, autoescape=True)
+    body_match = Chunk.text.icontains(phrase, autoescape=True)
+    matches = session.execute(
+        select(Chunk, Document)
+        .join(Document, Document.id == Chunk.document_id)
+        .where(Document.role_id == role_id, Document.active.is_(True), or_(heading_match, body_match))
+        .order_by(case((heading_match, 0), else_=1), Document.source_path, Chunk.start_line, Chunk.id)
+        .limit(limit)
+    )
+    return [
+        KnowledgeHit(
+            chunk_id=chunk.id,
+            document_id=document.id,
+            source_path=document.source_path,
+            content_sha256=document.content_sha256,
+            title=document.title,
+            heading=chunk.heading,
+            start_line=chunk.start_line,
+            text=chunk.text,
+        )
+        for chunk, document in matches
     ]
