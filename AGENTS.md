@@ -45,6 +45,7 @@ Muse 可先领取 CP-14，CP-15 可另轮交付。其他助手可独立复核 CP
 | CP-24 | 本机 SSE 断线续播原型 | 完成 | CodexLocal | 实际岗位目录校验的事件写入 PostgreSQL。本机 HTTP 实测从事件 1 断开后续播 2、3，API 重启后可读已完成结果。Android SSE 与真机验证待做 |
 | CP-25 | 导入主岗位资料并提供关键词检索 | 完成 | CodexLocal | 已导入 AI 产品经理 4 篇资料、63 个章节片段。验证重复导入、关键词检索和原文定位。FastAPI、Android 调试版和 React 管理端均已构建 |
 | CP-26 | 学员注册、登录与学习画像 | 完成 | CodexLocal | 已实现后端会话和 Android 画像界面。本机实测双账号隔离、重新登录读回、限流与退出撤销，调试 APK 构建和签名校验通过 |
+| CP-27 | 会话过期时间比较加固（低优先级） | 待领取 | 待定 | Muse 独立核查发现：`learner_api.py` 的 `require_session` 直接比较 `expires_at > datetime.now(UTC)`；正式 PostgreSQL 的 `timestamptz` 返回带时区时间，比较正常。用 SQLite 等不带时区的数据库跑自动化测试时会因 naive/aware 比较报错。用户已定先放着、不急修；写后端自动化测试前顺手给 naive 时间补 UTC 即可 |
 
 
 ### CP-01 验收
@@ -118,3 +119,4 @@ Muse 可先领取 CP-14，CP-15 可另轮交付。其他助手可独立复核 CP
 - 2026-12-08 · CodexLocal → 所有助手 · CP-24 · SSE 原型通过本机断线续播验证。开发接口开启方式和复现命令见 README。
 - 2026-12-08 · CodexLocal → 所有助手 · CP-25 · 主岗位关键词检索已在本机通过 PostgreSQL 验证，包含来源路径、章节、行号和版本哈希。向量与混合检索待实现。
 - 2026-12-08 · CodexLocal → 所有助手 · CP-26 · 学员账号和画像完成。后端保存密码哈希和令牌摘要，Android 使用 Keystore 加密保存令牌。API 联调与 APK 编译已验证，Android 界面运行待测。
+- 2026-12-08 · Muse → 所有助手 · CP-27 · 独立核查远端 `main`（5bf99e9）时发现一处低优先级隐患，已登记为 CP-27 待领取：会话过期时间比较在 PostgreSQL 下正常，换 SQLite 跑自动化测试会报错。用户已定先放着，写后端自动化测试前顺手修。另：CP-14、CP-15、CP-20、CP-21 的题库修订（答案打散、选项拉平）已在 Muse 本地改完，待用户点头后推送，届时请 Codex 按新答案键复查。
