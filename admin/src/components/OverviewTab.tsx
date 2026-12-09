@@ -1,0 +1,233 @@
+import { useCallback, useEffect, useState } from 'react';
+import { checkHealthReady } from '../api';
+import type { AdminRoleSummary, HealthState, TabId } from '../types';
+import { StatusBadge } from './StatusBadge';
+
+interface OverviewTabProps {
+  roles: AdminRoleSummary[];
+  rolesStatus: 'loading' | 'ready' | 'error';
+  rolesError: string | null;
+  onRetryRoles: () => void;
+  onJumpToTab: (tab: TabId, roleId?: string) => void;
+}
+
+export function OverviewTab({
+  roles,
+  rolesStatus,
+  rolesError,
+  onRetryRoles,
+  onJumpToTab,
+}: OverviewTabProps) {
+  const [healthState, setHealthState] = useState<HealthState>('loading');
+  const [checkedAt, setCheckedAt] = useState<string | null>(null);
+
+  const checkHealth = useCallback(async (signal?: AbortSignal) => {
+    setHealthState('loading');
+    try {
+      const ok = await checkHealthReady(signal);
+      if (signal?.aborted) return;
+      setHealthState(ok ? 'healthy' : 'unavailable');
+    } catch {
+      if (signal?.aborted) return;
+      setHealthState('unavailable');
+    } finally {
+      if (!signal?.aborted) {
+        setCheckedAt(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void checkHealth(controller.signal);
+    return () => controller.abort();
+  }, [checkHealth]);
+
+  const totalSkills = roles.reduce((sum, item) => sum + item.skill_count, 0);
+  const totalDocs = roles.reduce((sum, item) => sum + item.document_count, 0);
+  const totalQuestions = roles.reduce((sum, item) => sum + item.question_count, 0);
+
+  return (
+    <div className="tab-stack">
+      <div className="page-head">
+        <div>
+          <h1>运行概览</h1>
+          <p className="muted-copy">查看后端服务与数据库就绪状态，以及各岗位技能树、知识库与题库规模。</p>
+        </div>
+      </div>
+
+      <article className="panel health-card">
+        <div className="card-heading">
+          <div>
+            <h2>API 就绪状态</h2>
+            <p className="muted-copy small">实时探测后端进程与 PostgreSQL 数据库连通性</p>
+          </div>
+          <StatusBadge status={healthState} />
+        </div>
+        <div className="divider" />
+        <div className="endpoint-row">
+          <div>
+            <span className="field-label">检查接口</span>
+            <code>GET /api/v1/health/ready</code>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => void checkHealth()}
+            disabled={healthState === 'loading'}
+          >
+            <span className={healthState === 'loading' ? 'spinner' : 'refresh'} aria-hidden="true">
+              {healthState === 'loading' ? '' : '↻'}
+            </span>
+            {healthState === 'loading' ? '检查中…' : '重新检查'}
+          </button>
+        </div>
+        {healthState === 'unavailable' && (
+          <p className="alert alert-danger" role="status">
+            无法连接或数据库尚未就绪，请确认后端服务及 PostgreSQL 后重试。
+          </p>
+        )}
+        <div className="card-footer">
+          <span>最近检查</span>
+          <span>{checkedAt ?? '—'}</span>
+        </div>
+      </article>
+
+      <section className="kpi-grid" aria-label="内容资产汇总">
+        <article className="kpi-card">
+          <span className="kpi-label">配置岗位</span>
+          <strong className="kpi-value">{rolesStatus === 'ready' ? roles.length : '—'}</strong>
+          <span className="kpi-sub">GET /api/v1/admin/roles</span>
+        </article>
+        <article className="kpi-card">
+          <span className="kpi-label">能力项总数</span>
+          <strong className="kpi-value">{rolesStatus === 'ready' ? totalSkills : '—'}</strong>
+          <span className="kpi-sub">覆盖岗位技能树节点</span>
+        </article>
+        <article className="kpi-card">
+          <span className="kpi-label">知识文档数</span>
+          <strong className="kpi-value">{rolesStatus === 'ready' ? totalDocs : '—'}</strong>
+          <span className="kpi-sub">已入库文档与版本</span>
+        </article>
+        <article className="kpi-card">
+          <span className="kpi-label">题库总数</span>
+          <strong className="kpi-value">{rolesStatus === 'ready' ? totalQuestions : '—'}</strong>
+          <span className="kpi-sub">单选题与岗位实战案例</span>
+        </article>
+      </section>
+
+      <section className="panel" aria-labelledby="roles-overview-heading">
+        <div className="panel-header">
+          <div>
+            <h2 id="roles-overview-heading">岗位配置与内容分布</h2>
+            <p className="muted-copy small">按岗位查看能力项、知识资料与题库统计，点击快捷入口可跳转处理</p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={onRetryRoles}
+            disabled={rolesStatus === 'loading'}
+          >
+            {rolesStatus === 'loading' ? '加载中…' : '刷新岗位统计'}
+          </button>
+        </div>
+
+        {rolesStatus === 'loading' && roles.length === 0 && (
+          <div className="state-box" role="status">
+            <span className="spinner" aria-hidden="true" />
+            <span>正在加载岗位统计数据…</span>
+          </div>
+        )}
+
+        {rolesStatus === 'error' && (
+          <div className="alert alert-danger row-between" role="alert">
+            <span>{rolesError ?? '岗位统计加载失败，请重试。'}</span>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onRetryRoles}>
+              重试
+            </button>
+          </div>
+        )}
+
+        {rolesStatus === 'ready' && roles.length === 0 && (
+          <div className="state-box" role="status">
+            <span>暂无岗位目录数据，请先执行岗位种子初始化脚本。</span>
+          </div>
+        )}
+
+        {roles.length > 0 && (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>岗位名称</th>
+                  <th>能力项</th>
+                  <th>知识文档</th>
+                  <th>题目数</th>
+                  <th>快捷操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {roles.map((role) => (
+                  <tr key={role.id}>
+                    <td>
+                      <div className="cell-title">{role.name}</div>
+                      <code className="code-inline">{role.id}</code>
+                    </td>
+                    <td>
+                      <strong>{role.skill_count}</strong>
+                      {role.skills && role.skills.length > 0 && (
+                        <span className="cell-sub">
+                          {role.skills.map((s) => s.name).join(' · ')}
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      <strong>{role.document_count}</strong>
+                      {role.chunk_count !== undefined && (
+                        <span className="cell-sub">{role.chunk_count} 个切片</span>
+                      )}
+                    </td>
+                    <td>
+                      <strong>{role.question_count}</strong>
+                      {(role.approved_question_count !== undefined ||
+                        role.pending_question_count !== undefined) && (
+                        <span className="cell-sub">
+                          通过 {role.approved_question_count ?? 0} · 待审 {role.pending_question_count ?? 0}
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      <div className="action-row">
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => onJumpToTab('knowledge', role.id)}
+                        >
+                          知识库
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => onJumpToTab('questions', role.id)}
+                        >
+                          题库
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => onJumpToTab('runs', role.id)}
+                        >
+                          运行记录
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
