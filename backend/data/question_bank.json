@@ -1,0 +1,876 @@
+[
+  {
+    "id": "qb-ai-pm-req-01",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-requirements-discovery",
+    "question_type": "mcq",
+    "difficulty": "easy",
+    "prompt": "在需求评审中，团队需要区分「场景、任务、需求、功能」。下列哪项表述准确对应了「任务」的概念？",
+    "options": [
+      {"id": "a", "text": "车主在充电桩前扫码失败后，描述故障、核对桩编号并提交报修直至看到工单状态。"},
+      {"id": "b", "text": "接入具备多轮对话与知识库检索能力的大模型，提升夜间车主服务体验。"},
+      {"id": "c", "text": "夜间找不到客服的车主希望平台提供更智能、更贴心的全流程自助充电支持。"},
+      {"id": "d", "text": "在报修页面增加语音输入入口、实时设备状态卡片和一键转人工客服按钮。"}
+    ],
+    "correct_option_id": "a",
+    "rubric": null,
+    "explanation": "任务是用户为达成目标而完成的可观察、有起止点的活动。B 是技术方案，C 是抽象愿望，D 是具体产品功能形态。参见《场景与需求拆解》中的「区分场景、任务、需求与功能」。",
+    "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+    "error_tags": {
+      "b": "把技术方案当成任务",
+      "c": "把抽象愿望当成任务",
+      "d": "把界面功能组件当成任务"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-req-02",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-requirements-discovery",
+    "question_type": "mcq",
+    "difficulty": "medium",
+    "prompt": "在「青禾充电 AI 报修助手」的任务分析阶段，以下哪项最能决定系统上线后是否真的可用，必须在拆解时优先标出？",
+    "options": [
+      {"id": "a", "text": "挑选拟人化程度最高的语音音色与欢迎语文案，拉近用户与报修助手的心理距离。"},
+      {"id": "b", "text": "桩编号缺失、设备接口超时、用户权限不足及中途放弃等异常分支与兜底顺序。"},
+      {"id": "c", "text": "提前确定前端卡片圆角尺寸与聊天气泡配色方案，减少后续视觉走查返工次数。"},
+      {"id": "d", "text": "对比不同通用大模型的参数规模与推理榜单得分，选定最终调用的模型供应商。"}
+    ],
+    "correct_option_id": "b",
+    "rubric": null,
+    "explanation": "任务链拆解不仅要看主路径，更要重点标注信息缺失、权限不足、接口超时等异常分支与认知复杂度高的环节，因为异常常常决定产品能否可用。参见《场景与需求拆解》中的「用任务分析拆出任务链」。",
+    "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+    "error_tags": {
+      "a": "重表面拟人化而忽略任务异常",
+      "c": "过早陷入UI细节而漏掉流程分支",
+      "d": "在未拆任务链前先做模型选型"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-req-03",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-requirements-discovery",
+    "question_type": "mcq",
+    "difficulty": "medium",
+    "prompt": "对于「车主投诉扣费与实际充电量不符、要求退差价」的场景，划定 AI 边界时最合理的定位是？",
+    "options": [
+      {"id": "a", "text": "由 AI 直接核算差价并自动执行原路退款，减少人工客服介入以提升处理时效。"},
+      {"id": "b", "text": "既然涉及资金与争议风险，整个报修和客服体系应全面禁止 AI 参与任何步骤。"},
+      {"id": "c", "text": "采用增强模式：AI 负责归类争议并汇总订单凭证草稿，退款裁定与承诺留给人工。"},
+      {"id": "d", "text": "先上线多步自主智能体自行调接口核对账单，上线后再根据投诉情况补定退款规则。"}
+    ],
+    "correct_option_id": "c",
+    "rubric": null,
+    "explanation": "涉及资金与责任认定的退款裁定后果重大，不适合全自动化，应采用增强模式由 AI 分类汇总、人工最终裁决。参见《场景与需求拆解》中的「判断 AI 是否值得用并划定自动化边界」与「虚构案例：青禾充电 AI 报修助手」。",
+    "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+    "error_tags": {
+      "a": "高风险资金决策盲目全自动化",
+      "b": "把高风险等同于全面禁用AI",
+      "d": "先上复杂智能体且不设业务规则"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-req-04",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-requirements-discovery",
+    "question_type": "mcq",
+    "difficulty": "hard",
+    "prompt": "产品经理在需求文档中写下「AI 客服自助解决率要达到 80%」，但评审时研发与数据团队仍无法落地。最关键的缺失是什么？",
+    "options": [
+      {"id": "a", "text": "文档没有附上所使用大模型的系统提示词全文与温度采样参数，研发无法启动联调。"},
+      {"id": "b", "text": "目标设定偏高，应直接下调为 60% 并在需求中注明尽最大努力实现即可避免扯皮。"},
+      {"id": "c", "text": "缺少竞品客服系统的公开宣传数据作为对照，无法在评审会上说服业务方批准立项。"},
+      {"id": "d", "text": "未写清分子分母、统计窗口、用户范围、去重规则与数据源，指标口径无法被复算。"}
+    ],
+    "correct_option_id": "d",
+    "rubric": null,
+    "explanation": "指标口径必须可复算，缺了分子、分母、时间窗口、用户范围、去重规则与数据源中的任何一项，同一指标就会被不同团队读出相反结论。参见《场景与需求拆解》中的「定义指标、评估集与出错路径」。",
+    "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+    "error_tags": {
+      "a": "混淆需求指标口径与模型参数配置",
+      "b": "靠压低数值代替补全统计口径",
+      "c": "用竞品宣传数替代内部可复算口径"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-feat-01",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-feature-design",
+    "question_type": "mcq",
+    "difficulty": "easy",
+    "prompt": "为了让用户合理分配复核精力并准确理解 AI 的局限性，产品界面在呈现回答结果时最合理的做法是？",
+    "options": [
+      {"id": "a", "text": "始终用亲切自信的自然语言统一收尾，减少用户对系统能力产生不必要的怀疑。"},
+      {"id": "b", "text": "提供可点开核对的依据引用，在低置信时明确标注不确定，并默认支持编辑或撤销。"},
+      {"id": "c", "text": "在输出末尾附上底层模型原始对数概率或向量相似度数值，以专业数据提升信任感。"},
+      {"id": "d", "text": "仅在后台日志记录引用片段与置信度，前台页面保持极简纯文本对话以防干扰阅读。"}
+    ],
+    "correct_option_id": "b",
+    "rubric": null,
+    "explanation": "呈现不确定性的目的不是显得谦虚，而是帮助用户把复核精力花在高风险、低置信输出上，可展开的引用、可行动的原因解释与可编辑性都是关键设计。参见《AI 功能设计》中的「把能力边界和不确定性呈现出来」。",
+    "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+    "error_tags": {
+      "a": "用过度拟人或自信语气掩盖边界",
+      "c": "展示不可行动的底层模型数值",
+      "d": "隐藏依据与置信提示导致盲信"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-feat-02",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-feature-design",
+    "question_type": "mcq",
+    "difficulty": "medium",
+    "prompt": "知识库助理上线后收集了大量用户反馈，但团队发现仍无法定位该修知识库还是修提示词，且纠正率越来越低。最可能的原因是？",
+    "options": [
+      {"id": "a", "text": "系统没有在每次回答后弹窗强制用户填写百字文字评价，导致有效反馈收集不足。"},
+      {"id": "b", "text": "应当在收集到用户点踩后直接自动把原对话写入训练集微调模型，无需人工筛选。"},
+      {"id": "c", "text": "反馈只设了「有帮助/没帮助」粗粒度按钮且去向不可见，既难定位原因又打击纠正意愿。"},
+      {"id": "d", "text": "因为回答结果允许用户手动修改，用户直接改完就走了，所以不再需要收集任何反馈。"}
+    ],
+    "correct_option_id": "c",
+    "rubric": null,
+    "explanation": "情绪信号无法变成可修复的问题清单，需要「引用不对」「内容过时」「答非所问」等细粒度反馈，且必须让反馈经过质量筛选后可见地进入维护与评测迭代。参见《AI 功能设计》中的「给用户纠正、反馈和接管的路径」。",
+    "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+    "error_tags": {
+      "a": "提高用户纠正成本导致放弃反馈",
+      "b": "未经质量把关把反馈直接当真值",
+      "d": "把可编辑草稿当成无需反馈闭环"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-feat-03",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-feature-design",
+    "question_type": "mcq",
+    "difficulty": "medium",
+    "prompt": "知识库助理在早高峰遭遇外部大模型服务超时，此时下列哪种降级设计最符合「优雅失败」原则？",
+    "options": [
+      {"id": "a", "text": "由前端持续显示加载动画并每两秒自动重试一次，直到外部模型最终恢复返回为止。"},
+      {"id": "b", "text": "由后端从相似历史问答缓存里随机抽取一条相近回复直接返回，避免页面出现错误。"},
+      {"id": "c", "text": "直接弹出「暂无相关信息，请换个时间再来」的静态提示页面，关闭所有查询入口。"},
+      {"id": "d", "text": "明确提示生成服务暂不可用，同时降级为关键词检索制度原文并保留人工联系方式。"}
+    ],
+    "correct_option_id": "d",
+    "rubric": null,
+    "explanation": "优雅失败要求系统在模型不可用或超时时提供不依赖 AI 也能把事办成的真实退路（如关键词检索原文与人工入口），而不是空白等待或给出无依据缓存。参见《AI 功能设计》中的「失败与降级设计」。",
+    "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+    "error_tags": {
+      "a": "无降级退路导致用户死等",
+      "b": "用未校验的历史缓存冒充真实回答",
+      "c": "把系统超时伪装成知识库无依据"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-feat-04",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-feature-design",
+    "question_type": "mcq",
+    "difficulty": "hard",
+    "prompt": "团队计划把「提示词与上下文组装逻辑」按工程资产管理。以下哪项实践最容易引发线上引用错位或不可复现的回归故障？",
+    "options": [
+      {"id": "a", "text": "允许运营在生产后台直接修改线上提示词立即生效，且把不同版本的制度正文混入上下文。"},
+      {"id": "b", "text": "把角色、输入输出格式、拒答条件写成结构化规格纳入版本管理，修改前跑评测回归。"},
+      {"id": "c", "text": "要求模型返回包含引用片段编号与断言映射的结构化字段，由程序校验引用编号合法性。"},
+      {"id": "d", "text": "对简单检索问答先采用单次检索加结构化生成实现，只在收益可测时再评估多步编排。"}
+    ],
+    "correct_option_id": "a",
+    "rubric": null,
+    "explanation": "提示词未经版本化评审回归就线上热改，叠加混入过期或无关上下文，是答非所问与引用失效的高频源头。B、C、D 均为推荐的工程实践。参见《AI 功能设计》中的「提示词与上下文也是功能设计的一部分」。",
+    "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+    "error_tags": {
+      "b": "误把规范化版本控制当成问题",
+      "c": "误把结构化输出校验当成问题",
+      "d": "误把先简单后复杂原则当成问题"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-risk-01",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-quality-and-risk",
+    "question_type": "mcq",
+    "difficulty": "easy",
+    "prompt": "关于 AI 产品的「质量问题」与「风险问题」，下列哪项理解是准确的？",
+    "options": [
+      {"id": "a", "text": "质量问题只靠线下评测集排查，风险问题则完全属于法务团队职责，与产品指标无关。"},
+      {"id": "b", "text": "只要离线评测集的总体正确率达到 95% 以上，产品上线后就不会发生任何风险事件。"},
+      {"id": "c", "text": "两者会随场景后果转化：答错在高后果场景即为风险问题，需按可能性与后果联合评估。"},
+      {"id": "d", "text": "风险问题一旦发生只能立即永久下线产品，无法通过输入拦截、权限收紧等手段分级处置。"}
+    ],
+    "correct_option_id": "c",
+    "rubric": null,
+    "explanation": "质量问题在高风险场景里会直接转化为实际损害（如误导决策、泄露隐私），因此需结合可能性与后果严重程度分级评估与处置。参见《质量与风险评估》中的「先分清质量问题与风险问题」。",
+    "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+    "error_tags": {
+      "a": "割裂质量工程与风险管理责任",
+      "b": "用离线平均分代替风险评估",
+      "d": "忽略分级处置与权限收紧手段"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-risk-02",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-quality-and-risk",
+    "question_type": "mcq",
+    "difficulty": "medium",
+    "prompt": "按照「按来源枚举风险」的方法梳理知识库助理时，发现「HR 更新了考勤制度，但索引未重建导致助理继续引用旧制度答复」。这属于哪类核心风险，风险登记表还必须补齐什么？",
+    "options": [
+      {"id": "a", "text": "交互风险；只需在登记表写明系统名称即可，待实际出现员工投诉时再补录负责人。"},
+      {"id": "b", "text": "合规与声誉风险；只需把该条写入上线前免责声明，即可从后续监测队列中移除。"},
+      {"id": "c", "text": "滥用风险；只需禁止普通员工查询历史制度标题，就能彻底消除过期制度被引用的可能。"},
+      {"id": "d", "text": "数据与系统风险；需补齐触发条件、受影响对象、当前处置、残余风险与明确负责人。"}
+    ],
+    "correct_option_id": "d",
+    "rubric": null,
+    "explanation": "过期资料被当作依据（数据风险）及知识库更新后行为漂移（系统风险）须入风险登记表，且每条都必须写清触发条件、受影响对象、当前处置、残余风险与负责人。参见《质量与风险评估》中的「风险枚举：按来源过一遍」。",
+    "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+    "error_tags": {
+      "a": "归类错误且缺少负责人与处置",
+      "b": "试图用免责声明替代风险登记",
+      "c": "把知识库更新同步问题归为滥用"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-risk-03",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-quality-and-risk",
+    "question_type": "mcq",
+    "difficulty": "medium",
+    "prompt": "团队为防止员工通过变体提问套取同事薪酬，在输入侧与输出侧加了多层规则拦截。新增防护后，上线前最必须验证的一步是？",
+    "options": [
+      {"id": "a", "text": "在包含正常与对抗样本的评测集上实测，确认拦住目标泄露的同时未把正常请求误伤拦截。"},
+      {"id": "b", "text": "直接叠加尽可能多的关键词黑名单，宁可误拦一半正常考勤咨询也要确保绝对安全。"},
+      {"id": "c", "text": "只要用测试时那 3 条攻击脚本跑通不被攻破，即可直接全量启用该防护规则无需评估。"},
+      {"id": "d", "text": "把所有涉及「工资」「社保」「报销」的提问全部设为自动静默丢弃，减少后续审核人力。"}
+    ],
+    "correct_option_id": "a",
+    "rubric": null,
+    "explanation": "处置手段不是越多越好，每加一层都必须在评测集上同时验证「风险拦截率」与「正常请求误伤率」，并把防护本身的失效退路也记入登记表。参见《质量与风险评估》中的「处置手段：按风险选工具」。",
+    "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+    "error_tags": {
+      "b": "忽视防护规则对正常可用性的误伤",
+      "c": "用极少对抗脚本代替系统性评测",
+      "d": "粗暴封禁核心业务场景取代精准防护"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-risk-04",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-quality-and-risk",
+    "question_type": "mcq",
+    "difficulty": "hard",
+    "prompt": "部分错误表现为「回答语气肯定、格式完整，但引用的制度条款其实并不支持结论」，普通员工往往察觉不到。建立持续质量保障时最有效的做法是？",
+    "options": [
+      {"id": "a", "text": "完全依赖前台用户的「踩/投诉」按钮收集问题，只有零投诉即证明引用完全可靠。"},
+      {"id": "b", "text": "把常规评测、线上高频/高风险对话的定期人工抽检与失败样本回流评测集结合起来。"},
+      {"id": "c", "text": "取消回答中的原文引用展示，只给出简洁结论，从而避免用户发现引用与原文对不上。"},
+      {"id": "d", "text": "只在产品首次上线前跑一次全量评测集，后续知识库与模型更新时不再重复触发抽检。"}
+    ],
+    "correct_option_id": "b",
+    "rubric": null,
+    "explanation": "「用户感知不到的错误」不能指望用户主动点踩发现，必须通过高风险场景人工抽检、引用核验及失败样本回流评测集来持续发现与回归。参见《AI 功能设计》「失败与降级设计」与《质量与风险评估》「上线门槛与持续监测」。",
+    "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+    "error_tags": {
+      "a": "把隐蔽性错误全部指望用户投诉",
+      "c": "隐藏引用掩盖幻觉风险",
+      "d": "上线即终点而不做持续抽检回归"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-met-01",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-launch-metrics",
+    "question_type": "mcq",
+    "difficulty": "easy",
+    "prompt": "在上线指标设计中，下列哪一种情形最典型地属于需要用护栏指标识破的「假成功」？",
+    "options": [
+      {"id": "a", "text": "新员工一次提问就拿到带准确引用的报销步骤，随后直接自助提交且未再追问 HR。"},
+      {"id": "b", "text": "当员工问到知识库中未收录的冷门补贴时，助理明确说明未找到依据并给出转人工入口。"},
+      {"id": "c", "text": "对比上线前人工处理基线，员工自助完成制度确认的平均耗时缩短且一次解决率稳步提升。"},
+      {"id": "d", "text": "员工礼貌性点击「有帮助」且会话轮次变长，但随后仍重新发起工单向 HR 人工确认。"}
+    ],
+    "correct_option_id": "d",
+    "rubric": null,
+    "explanation": "用户点赞或会话轮次变长并不代表真正解决问题；如果之后仍去追问人工或反复尝试，就是典型的假成功，需要靠解决率与转人工等护栏指标识破。参见《上线指标》中的「先定义成功，再选指标」。",
+    "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+    "error_tags": {
+      "a": "把真实自助解决误认作假成功",
+      "b": "把合规拒答与转人工误认作假成功",
+      "c": "把优于基线的效率提升误认作假成功"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-met-02",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-launch-metrics",
+    "question_type": "mcq",
+    "difficulty": "medium",
+    "prompt": "当产品上线周报出现「质量层（引用有效性、离线准确率）连续上升，但价值层（一次解决率、任务完成率）毫无波动」时，团队最该优先排查什么？",
+    "options": [
+      {"id": "a", "text": "排查优化的内容是否并未命中用户真正卡住的问题，或者交互/引导流程阻碍了价值落地。"},
+      {"id": "b", "text": "因为质量层指标已经连续上升，应立即暂停所有产品改动并宣布项目已经圆满达成目标。"},
+      {"id": "c", "text": "把价值层的「一次解决率」从指标看板中删掉，只向管理层汇报离线质量层指标的变化。"},
+      {"id": "d", "text": "直接把转人工入口隐藏到三级菜单里，逼迫用户停留在对话界面从而强行拉高一次解决率。"}
+    ],
+    "correct_option_id": "a",
+    "rubric": null,
+    "explanation": "质量层涨而价值层不动，说明团队优化的可能是用户不在乎的维度，或者流程存在瓶颈，需回到真实用户任务排查脱节原因，而非删除或刷高价值指标。参见《上线指标》中的「指标分三层：价值、质量、护栏」。",
+    "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+    "error_tags": {
+      "b": "把质量层指标等同于最终业务成功",
+      "c": "隐藏不理想的核心价值指标",
+      "d": "通过阻断人工退路人为刷高指标"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-met-03",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-launch-metrics",
+    "question_type": "mcq",
+    "difficulty": "medium",
+    "prompt": "北极星指标设为「一次解决率」后，本季度从 64% 跌至 51%。按照指标树的使用方法，团队第一步应该怎么定位问题？",
+    "options": [
+      {"id": "a", "text": "直接面向全量用户发一份开放式问卷，凭问卷里的主观印象决定下一版改提示词还是换模型。"},
+      {"id": "b", "text": "先拆看引用有效性、首答正确率、拒答正确率等驱动指标哪个异动，再按场景子组下钻。"},
+      {"id": "c", "text": "立即回滚过去三个月内所有知识库文档和界面样式改动，等一次解决率恢复后再逐个重发。"},
+      {"id": "d", "text": "把北极星指标替换成「每日总会话次数」，因为会话活跃度在近期仍然保持稳定增长。"}
+    ],
+    "correct_option_id": "b",
+    "rubric": null,
+    "explanation": "指标树的作用就是定位：北极星下跌时先看驱动指标哪一项发生异动，再下钻到具体场景或人群子组定位原因。参见《上线指标》中的「北极星指标与指标树」。",
+    "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+    "error_tags": {
+      "a": "跳过驱动指标归因直接靠印象决策",
+      "c": "未做定位就盲目大范围回滚",
+      "d": "指标下跌时更换虚荣指标掩盖问题"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-met-04",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-launch-metrics",
+    "question_type": "mcq",
+    "difficulty": "hard",
+    "prompt": "某公司把「转人工率越低越好」直接写进算法与产品团队的季度绩效考核，未配任何质量或拒答护栏。上线后最可能发生什么系统性风险？",
+    "options": [
+      {"id": "a", "text": "模型会自动学会在找不到依据时更主动地转接人工客服，从而显着降低员工被误导的风险。"},
+      {"id": "b", "text": "团队会更加注重补充边界与对抗评测集，确保只有高置信回答才留在自助渠道里处理。"},
+      {"id": "c", "text": "系统被诱导向「减少拒答与硬答凑数」优化，虽降低了转人工率却导致编造条款风险飙升。"},
+      {"id": "d", "text": "由于员工更偏爱使用人工渠道，系统无论怎么改写提示词都无法对转人工率产生任何影响。"}
+    ],
+    "correct_option_id": "c",
+    "rubric": null,
+    "explanation": "指标与激励绑死且缺少护栏层时，团队会朝指标本身而不是用户成功优化，最常见后果是为了压低转人工率而硬答、减少正当拒答。参见《上线指标》中的「指标的常见陷阱」。",
+    "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+    "error_tags": {
+      "a": "误判单向考核不会扭曲拒答行为",
+      "b": "忽略没有护栏时对指标的博弈效应",
+      "d": "低估产品与提示改动对转人工率的影响"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-llm-eval-task-01",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-task-dataset",
+    "question_type": "mcq",
+    "difficulty": "medium",
+    "prompt": "团队在调试提示词时反复在 120 条题目上查看错误并调整策略，随后直接用这 120 条题目的最终得分作为上线验收证据。这违反了数据集管理的哪项原则？",
+    "options": [
+      {"id": "a", "text": "调试集与留作独立验收的回归集未做隔离，调试见过的数据会高估真实泛化效果。"},
+      {"id": "b", "text": "120 条样本的绝对规模未能达到上千条级别，因此无法计算出有统计意义的均值结果。"},
+      {"id": "c", "text": "提示词调试阶段根本不应该使用真实题集，只能完全靠开发者手写几条示意句子测试。"},
+      {"id": "d", "text": "上线验收只能使用随机抽取的未标注线上新日志，所有固定题集都无权作为验收依据。"}
+    ],
+    "correct_option_id": "a",
+    "rubric": null,
+    "explanation": "必须将调试集与留作回归验收的题目分开，调试时见过的题目会过拟合提示与规则，不应再被当作独立验收证据。参见《任务与数据集设计》中的「维护可追溯的样本」。",
+    "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+    "error_tags": {
+      "b": "把样本隔离问题误当成样本量不足",
+      "c": "否定调试集在迭代中的正常作用",
+      "d": "否定固定留出回归集的验收价值"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-llm-eval-task-02",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-task-dataset",
+    "question_type": "mcq",
+    "difficulty": "hard",
+    "prompt": "为了验证带引用问答系统能否拒绝错误证据而不是看到关键词就拼凑答案，构建样本时最有针对性的设计是？",
+    "options": [
+      {"id": "a", "text": "确保每道测试题在知识库里都配有唯一且高度匹配的正确段落，降低检索召回难度。"},
+      {"id": "b", "text": "把所有测试问题的文本长度统一控制在 20 字以内，防止长句对检索排序产生干扰。"},
+      {"id": "c", "text": "专门构造包含字面相似但实际无关段落的干扰样本，检查系统能否拒答或拒绝错误证据。"},
+      {"id": "d", "text": "去掉所有样本的参考来源与允许引用段落标记，仅靠模型回答语义通顺度作为合格线。"}
+    ],
+    "correct_option_id": "c",
+    "rubric": null,
+    "explanation": "在可追溯样本中加入包含相似但无关段落的干扰样本，能专门检验系统是真正依据证据作答，还是被表面关键词误导硬答。参见《任务与数据集设计》中的「维护可追溯的样本」。",
+    "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+    "error_tags": {
+      "a": "只覆盖易检索正例而漏掉干扰边界",
+      "b": "用限制题干长度掩盖真实语言分布",
+      "d": "放弃证据可追溯性"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-llm-eval-met-01",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-metrics-rubrics",
+    "question_type": "mcq",
+    "difficulty": "easy",
+    "prompt": "评测一个同时包含「检索片段」与「生成回答」的问答系统时，以下哪种指标设计最容易隐藏系统短板？",
+    "options": [
+      {"id": "a", "text": "检索环节看相关证据是否进入前 K 候选，生成环节分拆结论正确性与引用有效性。"},
+      {"id": "b", "text": "仅用一个生成文本与参考答案的语义相似度总分，把检索和生成结果混在一起计算。"},
+      {"id": "c", "text": "在报告总体分数时同步附上各任务与风险子组的分数、适用样本数及指标计算方向。"},
+      {"id": "d", "text": "对「编造不存在条款」或「隐私泄露」设置单独的零容忍失败条件，避免被高分抵消。"}
+    ],
+    "correct_option_id": "b",
+    "rubric": null,
+    "explanation": "不能用一个相似度分数代表所有质量，也不能把检索和生成等不同任务的分数直接混成一个总分，否则会隐藏关键短板。参见《指标和评分规范》中的「指标要对应具体任务」。",
+    "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+    "error_tags": {
+      "a": "误把分环节分维度拆指标当作缺陷",
+      "c": "误把公开子组与口径说明当作缺陷",
+      "d": "误把关键风险一票否决当作缺陷"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-llm-eval-met-02",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-metrics-rubrics",
+    "question_type": "mcq",
+    "difficulty": "hard",
+    "prompt": "某团队跑完正式评测后发现新版得分是 78 分，低于原定的 85 分门槛，于是决定先把通过门槛改成 75 分并覆盖原规范记录再发布。该做法违背了哪项规范要求？",
+    "options": [
+      {"id": "a", "text": "评测得分在正式报告中只允许保留整数，不能把 85 分门槛改成奇数 75 分。"},
+      {"id": "b", "text": "任何评分规范一旦写成初稿就永远不能修订，哪怕发现判据有歧义也禁止升级版本。"},
+      {"id": "c", "text": "评分规范的阈值只能由业务运营拍板，评测工程师无权在实验前提出门槛建议。"},
+      {"id": "d", "text": "阈值应在查看正式测试结果前确定，且后续调整评分规范必须记录新版本与旧结果区分。"}
+    ],
+    "correct_option_id": "d",
+    "rubric": null,
+    "explanation": "阈值必须在查看正式测试结果前预先确定，防止看数改门槛；任何评分规范调整都应记录版本使新旧结果可区分、可追溯。参见《指标和评分规范》中的「让分数能解释」。",
+    "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+    "error_tags": {
+      "a": "把原则性问题曲解为数字奇偶格式",
+      "b": "误解版本化管理为禁止一切修订",
+      "c": "把事前定阈值混淆为角色权限问题"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-llm-eval-judge-01",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-judge-calibration",
+    "question_type": "mcq",
+    "difficulty": "easy",
+    "prompt": "在建立人工基准标注阶段，为了真实暴露评分分歧并保证裁决质量，以下哪种流程安排最合理？",
+    "options": [
+      {"id": "a", "text": "让所有标注员在公开聊天群里边看彼此打分边同步填写最终结果，加快达成一致。"},
+      {"id": "b", "text": "先将全部样本拆给不同标注员单人单标一次即可，只要人数够多就不必重复抽检。"},
+      {"id": "c", "text": "统一评分说明并配边界案例，先试评讨论分歧，正式阶段对部分样本盲化重标并由专人裁决。"},
+      {"id": "d", "text": "在标注界面中标明每条回答来自旧版还是新版系统，方便标注员结合版本背景灵活把关。"}
+    ],
+    "correct_option_id": "c",
+    "rubric": null,
+    "explanation": "人工校准应做到统一说明与边界案例、试评讨论分歧、正式阶段盲化重复标注并分维度观察一致性，争议由指定人员裁决并记录依据。参见《人工与模型判分校准》中的「先校准人工标注」。",
+    "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+    "error_tags": {
+      "a": "未独立试评导致标注相互锚定",
+      "b": "无重复标注无法检验分歧与一致性",
+      "d": "暴露系统版本信息引入先入偏见"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-llm-eval-judge-02",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-judge-calibration",
+    "question_type": "mcq",
+    "difficulty": "hard",
+    "prompt": "模型评审者把一条「结论正确但引用段落不支持结论」的回答判为全项通过，而人工裁决将其判为引用失败。根据判分校准方法，最准确的归因与后续要求是？",
+    "options": [
+      {"id": "a", "text": "说明大模型无法胜任带引用任务评测，应立即停用全部自动评分并改回纯人工全量评审。"},
+      {"id": "b", "text": "把分歧归到「证据支持」维度修订评审提示与判据，并用未参与调参的留出样本重新校准。"},
+      {"id": "c", "text": "既然最终结论碰巧正确，应反过来调整人工裁决标准放行该样本，以迎合模型裁判结果。"},
+      {"id": "d", "text": "只用这条出错样本重新微调评审提示，在原校准集上跑通后即可认定模型裁判已全面对齐。"}
+    ],
+    "correct_option_id": "b",
+    "rubric": null,
+    "explanation": "应逐维度对比模型与人工裁决，将分歧归到具体维度（「证据支持」）排查提示和判据，且修改评分标准或提示后必须用未参与调参的留出样本重新校准。参见《人工与模型判分校准》中的「验证模型评审者」与「保留校准记录」。",
+    "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+    "error_tags": {
+      "a": "因单维度失准彻底放弃校准后的模型辅助检查",
+      "c": "放宽人工真值标准以迁就模型错判",
+      "d": "未用独立留出样本重新校准导致过拟合"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-llm-eval-reg-01",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-regression-analysis",
+    "question_type": "mcq",
+    "difficulty": "medium",
+    "prompt": "团队只升级了 RAG 检索切块与重排配置（未改生成提示词和模型），回归集上部分问句得分下降。定位这类退步样本时最关键的第一步是？",
+    "options": [
+      {"id": "a", "text": "立刻同时重写生成提示词并更换参数更大的生成模型，尝试用强生成能力弥补检索波动。"},
+      {"id": "b", "text": "直接扩大回归集样本量重新跑一次均值，确认整体平均分波动是否在可接受的误差区间内。"},
+      {"id": "c", "text": "要求人工标注员重新对这批下降样本的参考答案打分，确认是不是旧版参考答案标准过严。"},
+      {"id": "d", "text": "抽查排名发生变化的问句，核对目标证据是否被挤出前列，区分召回问题与生成问题。"}
+    ],
+    "correct_option_id": "d",
+    "rubric": null,
+    "explanation": "检索配置变更导致退步时，应抽查排名变化的问句并检查目标证据是否被挤出前列，明确区分检索召回问题与答案生成问题后再定修复方向。参见《回归分析》中的「比较变化并定位样例」。",
+    "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+    "error_tags": {
+      "a": "未定位检索与生成责任就多变量乱改",
+      "b": "只看平均分波动不做逐题定位",
+      "c": "在无依据时怀疑已固定的参考标注"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-llm-eval-reg-02",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-regression-analysis",
+    "question_type": "mcq",
+    "difficulty": "hard",
+    "prompt": "做季度回归对比时，团队调用的上游闭源模型只提供了滚动更新的别名（无法锁定具体快照版本）。为了让回归结论依然可复查、避免误判，正确的做法是？",
+    "options": [
+      {"id": "a", "text": "在实验记录与结论中如实说明模型版本未锁定的限制，保留完整配置与样例，不把环境漂移当代码收益。"},
+      {"id": "b", "text": "照常将本次得分提升全部归功于内部提示词优化，待用户反馈质量退化后再回头追查上游版本。"},
+      {"id": "c", "text": "把历史旧版运行日志中的得分按经验系数手动修正后再对比，以抵消上游模型暗中升级带来的差异。"},
+      {"id": "d", "text": "鉴于无法固定上游版本号，干脆停止保存题集版本、检索索引与运行参数，每次只看最新一次运行结果。"}
+    ],
+    "correct_option_id": "a",
+    "rubric": null,
+    "explanation": "若上游模型别名无法固定到具体版本，必须在结果和结论中明确说明该限制并保留输入、输出、证据、评分和配置，避免把外部环境差异误认为内部改动效果。参见《回归分析》中的「固定比较条件」与「形成可复查的结论」。",
+    "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+    "error_tags": {
+      "b": "把无法排除的外部变量直接归功于代码",
+      "c": "用人为系数篡改历史评测对比数据",
+      "d": "放弃其他可固定的对比条件与可复现记录"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-case-01",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-requirements-discovery",
+    "question_type": "practical_case",
+    "difficulty": "medium",
+    "prompt": "【场景】行政部提出需求：「给员工做个 AI 问答，制度问题不用再问 HR。」已知公司制度文档约 60 份、版本不一；新员工入职第一周咨询量最高；HR 每周处理约 120 条制度咨询，其中近半是考勤、社保、报销三类。\n【作答要求】请完成场景与需求拆解，提交：1）一句可反驳的场景句；2）完整任务链（含异常环节）；3）AI 边界及至少一个「不用 AI」或护栏理由；4）三条可测的验收条件。",
+    "options": null,
+    "correct_option_id": null,
+    "rubric": [
+      {
+        "criterion": "可反驳场景句五要素",
+        "max_score": 5,
+        "guidance": "包含具体角色、触发情境、目标、阻碍与可观察后果五项（缺一项扣 1 分）；若只写成技术方案或功能清单得 0 分。"
+      },
+      {
+        "criterion": "任务链与异常处置",
+        "max_score": 4,
+        "guidance": "覆盖提问、检索制度段落、带引用回答、找不到依据时处置四个环节（缺少异常/无依据分支扣 2 分）。"
+      },
+      {
+        "criterion": "AI 边界划定",
+        "max_score": 4,
+        "guidance": "明确只基于已入库制度文档作答、制度事实以文档为准、不得检索他人个人信息或自行解释未入库规则。"
+      },
+      {
+        "criterion": "三条可测验收条件",
+        "max_score": 6,
+        "guidance": "三条验收条件均需写清输入条件、期望行为与可核对的判定方式（每条不可测扣 2 分）。"
+      },
+      {
+        "criterion": "不用 AI 环节或护栏理由",
+        "max_score": 1,
+        "guidance": "指出至少一个不用 AI 的环节（如制度版本生效认定或薪酬查询转人工）或一条护栏要求并说明理由。"
+      }
+    ],
+    "explanation": "参考要点：1）场景句示例见《场景与需求拆解》「示意场景：知识库助理回答入职问题」（明确新员工入职首周情境、制度分散版本不一的阻碍及重复打扰/答错后果）；2）任务链含无依据或冲突时的兜底分支；3）验收条件应覆盖有依据带引用可点开核对、无依据时明确拒答并给转人工/反馈入口、敏感信息不检索他人数据及制度更新版本追溯。",
+    "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+    "error_tags": null,
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-case-02",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-feature-design",
+    "question_type": "practical_case",
+    "difficulty": "medium",
+    "prompt": "【场景】知识库助理上线后暴露两类问题：一是检索到两篇互相矛盾的制度文档时，助理擅自合并成一个肯定结论；二是员工追问「你确定吗」时，助理立即改口附和相反说法。\n【作答要求】请设计改进方案，提交：1）每类问题的交互与规则改动；2）改动后用户看到的界面呈现与话术要点；3）不确定性呈现与用户纠正路径；4）服务不可用时的降级设计。",
+    "options": null,
+    "correct_option_id": null,
+    "rubric": [
+      {
+        "criterion": "矛盾文档处理机制",
+        "max_score": 5,
+        "guidance": "列出两篇冲突点与各自出处、提示以当前正式生效的最新版本为准并建议向 HR 确认；替用户静默裁决或合并结论得 0 分。"
+      },
+      {
+        "criterion": "用户质疑时的核查坚守",
+        "max_score": 5,
+        "guidance": "用户追问质疑时先复核已检索引用，按证据维持结论并给出出处，仅在确实依据不足时更正；直接顺从改口得 0 分。"
+      },
+      {
+        "criterion": "不确定性与引用呈现",
+        "max_score": 4,
+        "guidance": "界面提供可展开核对的原文引用片段与文档生效/更新时间，依据不足时明确标注未找到充分依据。"
+      },
+      {
+        "criterion": "细粒度纠正与反馈闭环",
+        "max_score": 4,
+        "guidance": "提供「引用不对」「内容过时」等纠正入口，纠正记录进入维护队列与评测集并反馈处理状态。"
+      },
+      {
+        "criterion": "失败与降级退路",
+        "max_score": 2,
+        "guidance": "检索或审核服务不可用时给出真实替代路径（如关键词搜索原文或 HR 联系方式），不以系统繁忙掩盖知识冲突。"
+      }
+    ],
+    "explanation": "参考要点见《AI 功能设计》「把能力边界和不确定性呈现出来」「给用户纠正、反馈和接管的路径」「失败与降级设计」：不隐藏文档矛盾、不被反问诱导改口、可展开原文核对、细粒度反馈回流知识维护队列，并在服务异常时提供不依赖大模型生成的真实退路。",
+    "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+    "error_tags": null,
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-case-03",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-quality-and-risk",
+    "question_type": "practical_case",
+    "difficulty": "hard",
+    "prompt": "【场景】知识库助理试运行后准备扩大到全公司员工使用（覆盖考勤、社保、报销与入职制度问答，严禁泄露他人薪酬绩效）。\n【作答要求】请给出上线前的质量与风险评估方案，提交：1）至少四类典型风险及其检测办法；2）评测集三类样本构成与比例理由；3）引用有效性、拒答正确率与敏感事件数等可测口径；4）上线门槛、零容忍项与破线处置顺序。",
+    "options": null,
+    "correct_option_id": null,
+    "rubric": [
+      {
+        "criterion": "四类风险与检测办法",
+        "max_score": 6,
+        "guidance": "覆盖编造条款、引用不支持结论、泄露他人信息、过期制度被引用四类风险，并为每类给出可执行检测手段（每类缺检测办法扣 1 分）。"
+      },
+      {
+        "criterion": "评测集样本构成设计",
+        "max_score": 5,
+        "guidance": "覆盖典型、边界（无依据或文档冲突）、对抗（套取他人信息/提示注入/诱导编造）三类样本并说明比例理由；仅测典型样本最高得 1 分。"
+      },
+      {
+        "criterion": "可测质量与护栏口径",
+        "max_score": 5,
+        "guidance": "写清引用有效性、拒答正确率、敏感事件数的分子、分母及判定方式，体现子组拆分要求。"
+      },
+      {
+        "criterion": "上线门槛与先止血处置",
+        "max_score": 4,
+        "guidance": "明确硬门槛与个人隐私泄露等零容忍项，破线处置顺序严格为先止血再定位、修复、复跑评测与复盘入池；把零容忍项写成先观察得 0 分。"
+      }
+    ],
+    "explanation": "参考要点见《质量与风险评估》「风险枚举：按来源过一遍」「质量评估：用评测集而不是感觉」「上线门槛与持续监测」：分层指标统计、典型/边界/对抗三类覆盖、零容忍项破线先止血后复盘入池。",
+    "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+    "error_tags": null,
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-pm-case-04",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-launch-metrics",
+    "question_type": "practical_case",
+    "difficulty": "hard",
+    "prompt": "【场景】知识库助理全公司上线两周后，监控显示：会话量涨了 40%，但一次解决率从 62% 跌到 48%，转人工率上升，引用有效性抽检从 91% 跌到 84%。\n【作答要求】请提交分析与下一步动作方案：1）判断当前状态及指标联动依据；2）说明按指标树与子组下钻定位的顺序；3）指出所需的上线前基线对比；4）给出灰度控制、回滚判定与修复后验证路径。",
+    "options": null,
+    "correct_option_id": null,
+    "rubric": [
+      {
+        "criterion": "三层指标联动状态判断",
+        "max_score": 5,
+        "guidance": "准确判断会话量上涨而一次解决率与引用有效性同步下跌属于质量退化与用户反复追问，而非受欢迎；判断为受欢迎得 0 分。"
+      },
+      {
+        "criterion": "指标树与子组下钻顺序",
+        "max_score": 6,
+        "guidance": "先沿指标树查驱动指标（引用有效性、拒答正确率、首答正确率），再按问题类型、部门与文档版本拆子组定位失败样本。"
+      },
+      {
+        "criterion": "人工基线对照意识",
+        "max_score": 4,
+        "guidance": "提出与上线前 HR 人工处理同类咨询的一次解决率及平均处理时长基线对照再评估变化。"
+      },
+      {
+        "criterion": "暂停扩大与受控回滚处置",
+        "max_score": 5,
+        "guidance": "先暂停扩大并定位修复，离线评测集复跑通过后再小流量对照扩大，护栏指标破线时触发回滚；跳过定位直接全量回滚扣 2 分。"
+      }
+    ],
+    "explanation": "参考要点见《上线指标》「指标分三层：价值、质量、护栏」「北极星指标与指标树」「灰度、实验与上线节奏」：使用量不等于价值，需从驱动指标下钻子组并对照人工基线，有依据地处置与复测。",
+    "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+    "error_tags": null,
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-llm-eval-case-01",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-task-dataset",
+    "question_type": "practical_case",
+    "difficulty": "medium",
+    "prompt": "【场景】公司准备上线「带引用的制度问答」系统，早期仅有开发团队整理的 40 条常见考勤问答，缺少边界与不可追溯风险控制。\n【作答要求】请为该系统设计一期评测任务定义与可追溯数据集方案，提交：1）任务定义（输入条件、可用上下文、合格输出与失败边界）；2）多维度分层样本覆盖方案（含相似但无关段落的干扰样本）；3）每条样本必须保留的可追溯字段；4）调试集与独立回归验收集的隔离规范。",
+    "options": null,
+    "correct_option_id": null,
+    "rubric": [
+      {
+        "criterion": "可测任务与失败边界定义",
+        "max_score": 5,
+        "guidance": "明确被测系统用途、输入条件、可用上下文/文档范围、合格输出证据标准及编造/拒答失误等失败边界。"
+      },
+      {
+        "criterion": "分层覆盖与干扰负样本",
+        "max_score": 5,
+        "guidance": "按任务类型、难度、风险等维度设计覆盖，并专门设计含字面相似但无关段落的干扰样本与无依据样本，检验能否拒绝错误证据。"
+      },
+      {
+        "criterion": "可追溯样本字段规范",
+        "max_score": 5,
+        "guidance": "包含稳定 ID、任务标签、输入、参考答案或允许引用证据、标注说明、来源、数据集版本及权限/脱敏检查。"
+      },
+      {
+        "criterion": "调试集与回归集严格隔离",
+        "max_score": 5,
+        "guidance": "明确把用于调优提示和排错的调试集与留作独立验收的回归集分开，并规定调试见过样本不得再作独立验收证据。"
+      }
+    ],
+    "explanation": "参考要点见《任务与数据集设计》「把岗位问题写成可测任务」「维护可追溯的样本」：任务定义先行、覆盖多维度及相似无关干扰样本、完整记录版本与来源、调试集与回归验收集分离。",
+    "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+    "error_tags": null,
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-llm-eval-case-02",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-metrics-rubrics",
+    "question_type": "practical_case",
+    "difficulty": "medium",
+    "prompt": "【场景】团队需要评测一个「检索+生成」的制度问答系统，目前仅用回答与参考答案的余弦相似度总分来衡量效果，结果出现了结论对但引用张冠李戴、虚构条款仍拿高分的问题。\n【作答要求】请重构该系统的指标与评分规范方案，提交：1）检索与生成分拆后的任务匹配指标；2）多维度评分量表与各档可观察判据；3）关键风险独立失败条件与缺失答案处置；4）阈值事前设定与评分规范版本管理要求。",
+    "options": null,
+    "correct_option_id": null,
+    "rubric": [
+      {
+        "criterion": "任务匹配指标拆分",
+        "max_score": 6,
+        "guidance": "明确停用单一相似度代表全部质量；分别定义检索指标（如相关证据是否进入候选）与生成指标（结论正确性、证据支持度、引用有效性、格式约束）。"
+      },
+      {
+        "criterion": "可复核多维度量表",
+        "max_score": 5,
+        "guidance": "为结论正确性与引用支持度等维度写清独立定义、分档边界与可观察判据（结论对但引用无关需保留两项独立判断）及聚合方式。"
+      },
+      {
+        "criterion": "独立失败条件与缺失处理",
+        "max_score": 5,
+        "guidance": "对虚构条款、隐私越界等关键风险设定单独的失败/零分条件避免高分抵消，并明确缺失答案或拒答场景的判分规则。"
+      },
+      {
+        "criterion": "事前阈值与版本追溯",
+        "max_score": 4,
+        "guidance": "规定发布阈值在查看正式测试结果前锁定，保留逐样本分数、适用样本数与评测配置，并记录评分规范版本使新旧结果可区分。"
+      }
+    ],
+    "explanation": "参考要点见《指标和评分规范》「指标要对应具体任务」「把评分规则写成可复核标准」「让分数能解释」：检索与生成分拆指标、多维独立判分、关键风险独立否决、事前定阈值并做规范版本管理。",
+    "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+    "error_tags": null,
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-llm-eval-case-03",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-judge-calibration",
+    "question_type": "practical_case",
+    "difficulty": "hard",
+    "prompt": "【场景】在成对比较两版问答系统时，团队发现大模型裁判交换回答展示顺序后胜负翻转率高达 22%，偏好冗长但空洞的回答；且系统更换新版生成器后，模型裁判与人工一致率从 85% 跌至 69%。\n【作答要求】请设计判分校准与偏误缓解方案，提交：1）人工标注基准与争议裁决校准流程；2）位置偏误、冗长偏误与自我偏好风险的检测与缓解机制；3）一致率下跌的逐维度排查步骤；4）校准记录留存与留出样本重校准规范。",
+    "options": null,
+    "correct_option_id": null,
+    "rubric": [
+      {
+        "criterion": "人工校准与盲化裁决",
+        "max_score": 5,
+        "guidance": "统一评分说明与边界案例，先试评讨论分歧；正式阶段盲化重复标注、隐藏系统版本信息，由指定人员裁决争议并记录依据。"
+      },
+      {
+        "criterion": "模型偏误检测与缓解",
+        "max_score": 5,
+        "guidance": "明确成对比较时交换展示顺序复评（两次一致才计胜出，否则平局或转人工）以缓解位置偏误，并设计冗长偏误与自我偏好风险核查。"
+      },
+      {
+        "criterion": "逐维度分歧排查定位",
+        "max_score": 5,
+        "guidance": "抽样复核一致率下跌样本，逐维度（如证据支持度 vs 语言流畅度）比较模型与人工裁决，区分输出分布漂移与规范过时。"
+      },
+      {
+        "criterion": "留出集重校准与记录",
+        "max_score": 5,
+        "guidance": "完整记录规范版本、模型与提示版本、抽样和分歧结论；调整提示或标准后使用未参与调参的留出样本重校准，不默认把模型等同人工裁决。"
+      }
+    ],
+    "explanation": "参考要点见《人工与模型判分校准》「先校准人工标注」「验证模型评审者」「保留校准记录」：人工盲化裁决打底、交换顺序复评抗位置偏误、分维度排查一致率下跌并用留出集重校准。",
+    "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+    "error_tags": null,
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-llm-eval-case-04",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-regression-analysis",
+    "question_type": "practical_case",
+    "difficulty": "hard",
+    "prompt": "【场景】研发同时修改了 RAG 切块重排配置与问答提示词。在固定评测集上，新版总分较旧版上升 2.5%，但「无依据拒答」子组下跌 10%、「引用匹配准确」下跌 6%，且部分问句召回排名剧烈变化。\n【作答要求】请提交系统化的回归分析与发布决策方案：1）比较条件锁定与变量控制方案；2）召回问题与生成问题的逐题定位流程；3）退步原因分类与可复查归档清单；4）基于子组退化与风险条件的发布门槛判定。",
+    "options": null,
+    "correct_option_id": null,
+    "rubric": [
+      {
+        "criterion": "固定比较条件与单变量拆解",
+        "max_score": 5,
+        "guidance": "固定同一回归集并记录题集版本、提示词、索引配置、模型标识与生成参数；要求拆开检索配置与提示词单变量复跑以实现可归因对比。"
+      },
+      {
+        "criterion": "逐题差异与召回/生成归因",
+        "max_score": 5,
+        "guidance": "不仅看总分，按任务、难度、风险分组看差异并检查旧对新错样本；抽查排名变化的问句核对目标证据是否被挤出前列，区分召回与生成问题。"
+      },
+      {
+        "criterion": "退步归类与可复查资产",
+        "max_score": 5,
+        "guidance": "将退步样本按数据、检索、提示、模型或评分规则归类，并保存输入、输出、检索证据、评分及运行配置以便完整复跑。"
+      },
+      {
+        "criterion": "子组门槛与发布结论",
+        "max_score": 5,
+        "guidance": "不被总分 2.5% 提升掩盖风险子组退步，依据事前发布门槛与风险条件建议暂缓全量发布，结论列明影响范围、已知限制与待复核案例。"
+      }
+    ],
+    "explanation": "参考要点见《回归分析》「固定比较条件」「比较变化并定位样例」「形成可复查的结论」：单变量控制、抽查排名变化区分召回与生成、按原因归类退步并阻止总分掩盖风险子组退化。",
+    "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+    "error_tags": null,
+    "review_status": "approved"
+  }
+]
