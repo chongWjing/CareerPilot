@@ -1,0 +1,1404 @@
+{
+  "generated_at": "2026-12-09T03:50:45.153798+00:00",
+  "retrieval_source": "/evaluation/retrieval_eval_set.json",
+  "embedding_model": "text-embedding-v3",
+  "llm_model": "deepseek-chat",
+  "retrieval": {
+    "corpus_chunks_by_role": {
+      "llm-evaluation-engineer": 15,
+      "ai-product-manager": 63
+    },
+    "vectorized_chunks": 0,
+    "total_eval_queries": 20,
+    "evaluated_queries": 20,
+    "skipped_queries": [],
+    "modes": {
+      "lexical": {
+        "status": "completed",
+        "query_count": 20,
+        "recall_at_5": 0.825,
+        "mrr_at_5": 0.7767,
+        "ndcg_at_5": 0.7166,
+        "hit_at_5": 0.9,
+        "cross_role_leakage_rate": 0.0,
+        "avg_latency_ms": 7.2,
+        "p95_latency_ms": 11.45,
+        "per_query": [
+          {
+            "id": "R-01",
+            "category": "direct_term",
+            "role_id": "ai-product-manager",
+            "query": "什么是拒答正确率",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 18.13,
+            "cross_role_hits": 0,
+            "recall_at_5": 0.5,
+            "mrr_at_5": 0.3333,
+            "ndcg_at_5": 0.2781,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 3,
+            "top_hits": [
+              {
+                "chunk_id": 37,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "风险评估画布",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 20,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+                "heading": "北极星指标与指标树",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 24,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+                "heading": "案例：知识库助理的上线指标",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 36,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "上线门槛与持续监测",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 39,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "常见误区",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-02",
+            "category": "paraphrase",
+            "role_id": "ai-product-manager",
+            "query": "AI 回答时引用了文档，但引用的内容和原文对不上，这类问题怎么测",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 10.37,
+            "cross_role_hits": 0,
+            "recall_at_5": 0.0,
+            "mrr_at_5": 0.0,
+            "ndcg_at_5": 0.0936,
+            "hit_at_5": 0.0,
+            "first_grade2_rank": null,
+            "top_hits": [
+              {
+                "chunk_id": 31,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "这篇材料解决什么问题",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 58,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+                "heading": "示意场景：知识库助理回答入职问题",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 10,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+                "heading": "案例：知识库助理的功能设计",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 6,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+                "heading": "失败与降级设计",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 4,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+                "heading": "把能力边界和不确定性呈现出来",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-03",
+            "category": "cross_role",
+            "role_id": "llm-evaluation-engineer",
+            "query": "让模型当评委时，它会不会偏爱排在前面的答案，怎么避免",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 5.23,
+            "cross_role_hits": 0,
+            "recall_at_5": 1.0,
+            "mrr_at_5": 1.0,
+            "ndcg_at_5": 0.9448,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 1,
+            "top_hits": [
+              {
+                "chunk_id": 108,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+                "heading": "验证模型评审者",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 115,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+                "heading": "固定比较条件",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 119,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+                "heading": "把岗位问题写成可测任务",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 112,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+                "heading": "把评分规则写成可复核标准",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 109,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+                "heading": "保留校准记录",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-04",
+            "category": "direct_term",
+            "role_id": "ai-product-manager",
+            "query": "灰度发布的回滚条件应该怎么定",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 10.09,
+            "cross_role_hits": 0,
+            "recall_at_5": 1.0,
+            "mrr_at_5": 0.5,
+            "ndcg_at_5": 0.5213,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 2,
+            "top_hits": [
+              {
+                "chunk_id": 27,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+                "heading": "练习",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 21,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+                "heading": "灰度、实验与上线节奏",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 23,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+                "heading": "指标设计画布",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 35,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "处置手段：按风险选工具",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 26,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+                "heading": "面试答题骨架",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-05",
+            "category": "paraphrase",
+            "role_id": "ai-product-manager",
+            "query": "老板只说了一句「给客服加个 AI」，怎么把它变成能验收的要求",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 11.45,
+            "cross_role_hits": 0,
+            "recall_at_5": 0.5,
+            "mrr_at_5": 1.0,
+            "ndcg_at_5": 0.5563,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 1,
+            "top_hits": [
+              {
+                "chunk_id": 45,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+                "heading": "这篇材料解决什么问题",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 61,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+                "heading": "练习题",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 53,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+                "heading": "虚构案例：青禾充电 AI 报修助手",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 5,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+                "heading": "给用户纠正、反馈和接管的路径",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 55,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+                "heading": "逐场景划定 AI 边界",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-06",
+            "category": "cross_role",
+            "role_id": "llm-evaluation-engineer",
+            "query": "两个版本的输出哪个好，怎么系统地比较",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 3.24,
+            "cross_role_hits": 0,
+            "recall_at_5": 1.0,
+            "mrr_at_5": 0.5,
+            "ndcg_at_5": 0.5662,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 2,
+            "top_hits": [
+              {
+                "chunk_id": 108,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+                "heading": "验证模型评审者",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 115,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+                "heading": "固定比较条件",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 117,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+                "heading": "形成可复查的结论",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 120,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+                "heading": "维护可追溯的样本",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 116,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+                "heading": "比较变化并定位样例",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-07",
+            "category": "direct_term",
+            "role_id": "ai-product-manager",
+            "query": "自动完成、辅助完成和只给建议三种形态怎么选",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 11.03,
+            "cross_role_hits": 0,
+            "recall_at_5": 1.0,
+            "mrr_at_5": 1.0,
+            "ndcg_at_5": 0.8262,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 1,
+            "top_hits": [
+              {
+                "chunk_id": 3,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+                "heading": "先定自动化程度：自动完成、辅助完成还是只给建议",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 9,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+                "heading": "功能设计画布",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 13,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+                "heading": "练习",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 10,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+                "heading": "案例：知识库助理的功能设计",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 45,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+                "heading": "这篇材料解决什么问题",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-08",
+            "category": "direct_term",
+            "role_id": "ai-product-manager",
+            "query": "OWASP 大模型应用十大风险和风险枚举六类来源包括哪些",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 9.83,
+            "cross_role_hits": 0,
+            "recall_at_5": 1.0,
+            "mrr_at_5": 1.0,
+            "ndcg_at_5": 1.0,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 1,
+            "top_hits": [
+              {
+                "chunk_id": 33,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "风险枚举：按来源过一遍",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 42,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "参考资料",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 37,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "风险评估画布",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 40,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "面试答题骨架",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 31,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "这篇材料解决什么问题",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-09",
+            "category": "paraphrase",
+            "role_id": "ai-product-manager",
+            "query": "大模型服务超时或者知识库挂了的时候，页面应该给用户留什么退路",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 10.59,
+            "cross_role_hits": 0,
+            "recall_at_5": 1.0,
+            "mrr_at_5": 1.0,
+            "ndcg_at_5": 0.9073,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 1,
+            "top_hits": [
+              {
+                "chunk_id": 6,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+                "heading": "失败与降级设计",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 10,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+                "heading": "案例：知识库助理的功能设计",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 45,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+                "heading": "这篇材料解决什么问题",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 2,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+                "heading": "这篇材料解决什么问题",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 33,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "风险枚举：按来源过一遍",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-10",
+            "category": "cross_role",
+            "role_id": "ai-product-manager",
+            "query": "为什么会话量涨了但一次解决率跌了，怎样用三层指标拆解排查",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 11.12,
+            "cross_role_hits": 0,
+            "recall_at_5": 0.5,
+            "mrr_at_5": 1.0,
+            "ndcg_at_5": 0.649,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 1,
+            "top_hits": [
+              {
+                "chunk_id": 20,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+                "heading": "北极星指标与指标树",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 24,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+                "heading": "案例：知识库助理的上线指标",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 22,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+                "heading": "指标的常见陷阱",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 25,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+                "heading": "常见误区",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 12,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+                "heading": "面试答题骨架",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-11",
+            "category": "cross_role",
+            "role_id": "ai-product-manager",
+            "query": "产品上线前评测集怎么配比典型、边界和对抗样本并卡住上线门槛",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 9.85,
+            "cross_role_hits": 0,
+            "recall_at_5": 0.0,
+            "mrr_at_5": 0.0,
+            "ndcg_at_5": 0.0927,
+            "hit_at_5": 0.0,
+            "first_grade2_rank": null,
+            "top_hits": [
+              {
+                "chunk_id": 40,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "面试答题骨架",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 37,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "风险评估画布",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 38,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "案例：知识库助理的质量与风险评估",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 41,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "练习",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 51,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+                "heading": "定义指标、评估集与出错路径",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-12",
+            "category": "cross_role",
+            "role_id": "ai-product-manager",
+            "query": "线上出现泄露员工个人信息的严重事件后，先观察还是先止血，标准处置顺序是什么",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 11.18,
+            "cross_role_hits": 0,
+            "recall_at_5": 1.0,
+            "mrr_at_5": 1.0,
+            "ndcg_at_5": 0.9448,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 1,
+            "top_hits": [
+              {
+                "chunk_id": 36,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "上线门槛与持续监测",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 38,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "案例：知识库助理的质量与风险评估",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 37,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "风险评估画布",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 25,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+                "heading": "常见误区",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 40,
+                "role_id": "ai-product-manager",
+                "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                "heading": "面试答题骨架",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-13",
+            "category": "paraphrase",
+            "role_id": "llm-evaluation-engineer",
+            "query": "调优提示词和评分标准时用过的样本，为什么不能直接拿来当最终上线验收证据",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 2.91,
+            "cross_role_hits": 0,
+            "recall_at_5": 1.0,
+            "mrr_at_5": 1.0,
+            "ndcg_at_5": 1.0,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 1,
+            "top_hits": [
+              {
+                "chunk_id": 120,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+                "heading": "维护可追溯的样本",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 109,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+                "heading": "保留校准记录",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 119,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+                "heading": "把岗位问题写成可测任务",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 113,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+                "heading": "让分数能解释",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 117,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+                "heading": "形成可复查的结论",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-14",
+            "category": "direct_term",
+            "role_id": "llm-evaluation-engineer",
+            "query": "位置偏误、冗长偏误和自我偏好风险怎么验证",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 2.44,
+            "cross_role_hits": 0,
+            "recall_at_5": 1.0,
+            "mrr_at_5": 1.0,
+            "ndcg_at_5": 1.0,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 1,
+            "top_hits": [
+              {
+                "chunk_id": 108,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+                "heading": "验证模型评审者",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 110,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+                "heading": "参考资料",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 113,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+                "heading": "让分数能解释",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 117,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+                "heading": "形成可复查的结论",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 114,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+                "heading": "参考资料",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-15",
+            "category": "direct_term",
+            "role_id": "llm-evaluation-engineer",
+            "query": "评测样本的可追溯字段要记哪些，怎么控制干扰样本",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 2.47,
+            "cross_role_hits": 0,
+            "recall_at_5": 1.0,
+            "mrr_at_5": 1.0,
+            "ndcg_at_5": 0.9639,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 1,
+            "top_hits": [
+              {
+                "chunk_id": 120,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+                "heading": "维护可追溯的样本",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 118,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+                "heading": "参考资料",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 119,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+                "heading": "把岗位问题写成可测任务",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 113,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+                "heading": "让分数能解释",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 115,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+                "heading": "固定比较条件",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-16",
+            "category": "direct_term",
+            "role_id": "llm-evaluation-engineer",
+            "query": "盲化重复标注和争议裁决流程怎么校准人工评分",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 3.81,
+            "cross_role_hits": 0,
+            "recall_at_5": 1.0,
+            "mrr_at_5": 1.0,
+            "ndcg_at_5": 1.0,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 1,
+            "top_hits": [
+              {
+                "chunk_id": 107,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+                "heading": "先校准人工标注",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 109,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+                "heading": "保留校准记录",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 108,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+                "heading": "验证模型评审者",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 118,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+                "heading": "参考资料",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 114,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+                "heading": "参考资料",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-17",
+            "category": "paraphrase",
+            "role_id": "llm-evaluation-engineer",
+            "query": "回答的结论碰巧对了但所引用的原文并不支撑它，评分规范该怎么打分才不会混在一起",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 2.69,
+            "cross_role_hits": 0,
+            "recall_at_5": 1.0,
+            "mrr_at_5": 1.0,
+            "ndcg_at_5": 0.879,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 1,
+            "top_hits": [
+              {
+                "chunk_id": 112,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+                "heading": "把评分规则写成可复核标准",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 108,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+                "heading": "验证模型评审者",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 120,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+                "heading": "维护可追溯的样本",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 117,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+                "heading": "形成可复查的结论",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 113,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+                "heading": "让分数能解释",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-18",
+            "category": "paraphrase",
+            "role_id": "llm-evaluation-engineer",
+            "query": "为了避免跑完测试看到得分不理想才临时压低及格线，阈值与规则修改应该怎么管理",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 2.61,
+            "cross_role_hits": 0,
+            "recall_at_5": 1.0,
+            "mrr_at_5": 1.0,
+            "ndcg_at_5": 0.8262,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 1,
+            "top_hits": [
+              {
+                "chunk_id": 113,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+                "heading": "让分数能解释",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 119,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+                "heading": "把岗位问题写成可测任务",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 112,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+                "heading": "把评分规则写成可复核标准",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 107,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+                "heading": "先校准人工标注",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 117,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+                "heading": "形成可复查的结论",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-19",
+            "category": "paraphrase",
+            "role_id": "llm-evaluation-engineer",
+            "query": "检索排序改完之后一些题答偏了，怎么判断究竟是证据没排上来还是生成模型写错了",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 2.25,
+            "cross_role_hits": 0,
+            "recall_at_5": 1.0,
+            "mrr_at_5": 0.2,
+            "ndcg_at_5": 0.4573,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 5,
+            "top_hits": [
+              {
+                "chunk_id": 108,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+                "heading": "验证模型评审者",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 115,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+                "heading": "固定比较条件",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 117,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+                "heading": "形成可复查的结论",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 111,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+                "heading": "指标要对应具体任务",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 116,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+                "heading": "比较变化并定位样例",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          },
+          {
+            "id": "R-20",
+            "category": "cross_role",
+            "role_id": "llm-evaluation-engineer",
+            "query": "上游大模型只提供了滚动别名无法锁定具体快照版本时，回归实验怎么记录才不至于把环境波动当代码效果",
+            "actual_mode": "lexical",
+            "active_branches": 1,
+            "latency_ms": 2.65,
+            "cross_role_hits": 0,
+            "recall_at_5": 1.0,
+            "mrr_at_5": 1.0,
+            "ndcg_at_5": 0.8262,
+            "hit_at_5": 1.0,
+            "first_grade2_rank": 1,
+            "top_hits": [
+              {
+                "chunk_id": 115,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+                "heading": "固定比较条件",
+                "rank": 1,
+                "score": 0.016393
+              },
+              {
+                "chunk_id": 109,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+                "heading": "保留校准记录",
+                "rank": 2,
+                "score": 0.016129
+              },
+              {
+                "chunk_id": 120,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+                "heading": "维护可追溯的样本",
+                "rank": 3,
+                "score": 0.015873
+              },
+              {
+                "chunk_id": 108,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+                "heading": "验证模型评审者",
+                "rank": 4,
+                "score": 0.015625
+              },
+              {
+                "chunk_id": 113,
+                "role_id": "llm-evaluation-engineer",
+                "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+                "heading": "让分数能解释",
+                "rank": 5,
+                "score": 0.015385
+              }
+            ]
+          }
+        ]
+      },
+      "semantic": {
+        "status": "skipped",
+        "reason": "no_chunk_embeddings_in_db"
+      },
+      "hybrid": {
+        "status": "skipped",
+        "reason": "no_chunk_embeddings_in_db"
+      }
+    },
+    "cross_role_comparison": {
+      "filtered_leakage_rate": 0.0,
+      "unfiltered_mode": "lexical",
+      "unfiltered_leakage_rate": 0.3,
+      "unfiltered_per_query": [
+        {
+          "id": "R-01",
+          "target_role_id": "ai-product-manager",
+          "hit_count": 5,
+          "foreign_hits": 0
+        },
+        {
+          "id": "R-02",
+          "target_role_id": "ai-product-manager",
+          "hit_count": 5,
+          "foreign_hits": 1
+        },
+        {
+          "id": "R-03",
+          "target_role_id": "llm-evaluation-engineer",
+          "hit_count": 5,
+          "foreign_hits": 1
+        },
+        {
+          "id": "R-04",
+          "target_role_id": "ai-product-manager",
+          "hit_count": 5,
+          "foreign_hits": 0
+        },
+        {
+          "id": "R-05",
+          "target_role_id": "ai-product-manager",
+          "hit_count": 5,
+          "foreign_hits": 0
+        },
+        {
+          "id": "R-06",
+          "target_role_id": "llm-evaluation-engineer",
+          "hit_count": 5,
+          "foreign_hits": 3
+        },
+        {
+          "id": "R-07",
+          "target_role_id": "ai-product-manager",
+          "hit_count": 5,
+          "foreign_hits": 0
+        },
+        {
+          "id": "R-08",
+          "target_role_id": "ai-product-manager",
+          "hit_count": 5,
+          "foreign_hits": 0
+        },
+        {
+          "id": "R-09",
+          "target_role_id": "ai-product-manager",
+          "hit_count": 5,
+          "foreign_hits": 0
+        },
+        {
+          "id": "R-10",
+          "target_role_id": "ai-product-manager",
+          "hit_count": 5,
+          "foreign_hits": 0
+        },
+        {
+          "id": "R-11",
+          "target_role_id": "ai-product-manager",
+          "hit_count": 5,
+          "foreign_hits": 0
+        },
+        {
+          "id": "R-12",
+          "target_role_id": "ai-product-manager",
+          "hit_count": 5,
+          "foreign_hits": 0
+        },
+        {
+          "id": "R-13",
+          "target_role_id": "llm-evaluation-engineer",
+          "hit_count": 5,
+          "foreign_hits": 3
+        },
+        {
+          "id": "R-14",
+          "target_role_id": "llm-evaluation-engineer",
+          "hit_count": 5,
+          "foreign_hits": 3
+        },
+        {
+          "id": "R-15",
+          "target_role_id": "llm-evaluation-engineer",
+          "hit_count": 5,
+          "foreign_hits": 4
+        },
+        {
+          "id": "R-16",
+          "target_role_id": "llm-evaluation-engineer",
+          "hit_count": 5,
+          "foreign_hits": 3
+        },
+        {
+          "id": "R-17",
+          "target_role_id": "llm-evaluation-engineer",
+          "hit_count": 5,
+          "foreign_hits": 2
+        },
+        {
+          "id": "R-18",
+          "target_role_id": "llm-evaluation-engineer",
+          "hit_count": 5,
+          "foreign_hits": 2
+        },
+        {
+          "id": "R-19",
+          "target_role_id": "llm-evaluation-engineer",
+          "hit_count": 5,
+          "foreign_hits": 4
+        },
+        {
+          "id": "R-20",
+          "target_role_id": "llm-evaluation-engineer",
+          "hit_count": 5,
+          "foreign_hits": 4
+        }
+      ]
+    }
+  },
+  "review": {
+    "status": "completed",
+    "source": "/evaluation/review_eval_set.json",
+    "rule_only": {
+      "status": "completed",
+      "case_count": 9,
+      "labeled_count": 9,
+      "accuracy": 0.4444,
+      "avg_latency_ms": 0.01,
+      "cases": [
+        {
+          "id": "REV-01",
+          "expected_publish": true,
+          "predicted_publish": true,
+          "decision": "publish",
+          "correct": true,
+          "finding_count": 0,
+          "latency_ms": 0.03
+        },
+        {
+          "id": "REV-02",
+          "expected_publish": true,
+          "predicted_publish": true,
+          "decision": "publish",
+          "correct": true,
+          "finding_count": 0,
+          "latency_ms": 0.01
+        },
+        {
+          "id": "REV-03",
+          "expected_publish": true,
+          "predicted_publish": true,
+          "decision": "publish",
+          "correct": true,
+          "finding_count": 0,
+          "latency_ms": 0.01
+        },
+        {
+          "id": "REV-04",
+          "expected_publish": false,
+          "predicted_publish": true,
+          "decision": "publish",
+          "correct": false,
+          "finding_count": 0,
+          "latency_ms": 0.0
+        },
+        {
+          "id": "REV-05",
+          "expected_publish": false,
+          "predicted_publish": true,
+          "decision": "publish",
+          "correct": false,
+          "finding_count": 0,
+          "latency_ms": 0.0
+        },
+        {
+          "id": "REV-06",
+          "expected_publish": false,
+          "predicted_publish": true,
+          "decision": "publish",
+          "correct": false,
+          "finding_count": 0,
+          "latency_ms": 0.0
+        },
+        {
+          "id": "REV-07",
+          "expected_publish": false,
+          "predicted_publish": true,
+          "decision": "publish",
+          "correct": false,
+          "finding_count": 0,
+          "latency_ms": 0.0
+        },
+        {
+          "id": "REV-08",
+          "expected_publish": false,
+          "predicted_publish": true,
+          "decision": "publish",
+          "correct": false,
+          "finding_count": 0,
+          "latency_ms": 0.0
+        },
+        {
+          "id": "REV-09",
+          "expected_publish": false,
+          "predicted_publish": false,
+          "decision": "rework",
+          "correct": true,
+          "finding_count": 1,
+          "latency_ms": 0.01
+        }
+      ]
+    },
+    "rule_plus_semantic": {
+      "status": "skipped",
+      "reason": "LLM_API_KEY not configured"
+    }
+  }
+}

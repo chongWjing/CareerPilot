@@ -1169,3 +1169,19 @@ def schedule_agent_run(
     _ACTIVE_TASKS.add(task)
     task.add_done_callback(_ACTIVE_TASKS.discard)
     return task
+
+
+async def grade_practical_case(
+    *,
+    question: dict[str, Any],
+    answer_text: str,
+    rubric: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Delegate rubric-based practical case grading to the unified LLM client."""
+    from app.llm_client import grade_practical_case as llm_grade_practical_case
+
+    return await llm_grade_practical_case(
+        prompt=str(question.get("prompt") or ""),
+        rubric=rubric,
+        submission=answer_text,
+    )

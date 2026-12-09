@@ -69,14 +69,14 @@ Muse 可先领取 CP-14，CP-15 可另轮交付。其他助手可独立复核 CP
 | CP-13 | 双岗位能力树与资料清单 | 待复核 | Muse | [岗位能力树与资料清单](岗位能力树与资料清单.md) 已交付：两岗位能力项、教材状态、题库规划、综合练习与资料来源清单 |
 | CP-09 | 架构、数据模型、API、页面与智能体事件规划 | 待复核 | Muse | [架构规划](架构规划.md) 已交付：模块化单体模块划分、PostgreSQL 数据模型、REST + SSE 接口、多智能体状态机、RAG 流水线、Android 页面、部署拓扑与待原型验证清单；路由、表名与 SSE 已由 CP-18 统一，待原型验证 |
 | CP-10 | 30 天里程碑、验收标准与风险清单定稿 | 待复核 | Muse | [里程碑与验收](里程碑与验收.md) 已交付：P0/P1/P2 与不做清单、30 天天数段里程碑及阶段验收、实验测试计划、最低验收条件、风险清单与范围调整顺序 |
-| CP-14 | 主岗位诊断题草稿 | 待复核 | Muse | 8 道诊断单选题草稿已交付 `assessment/ai-product-manager/diagnostic-draft.md`（每项一级能力 2 道，附答案、解析、难度、材料章节与诊断指向），Codex 云端已核对题数与章节。待 Muse 调整答案位置、权威制度版本规则及干扰项，再试导入 |
-| CP-15 | 检索评测查询草稿 | 待复核 | Muse | 6 条检索评测查询草稿已交付 `evaluation/retrieval-draft.md`（术语直查、同义改写、跨岗混淆各 2 条，逐条标注岗位、相关材料与章节、预期判分依据与易混淆项）。Codex 云端已核对样本数，待 Muse 统一跨岗判分与章节定位 |
+| CP-14 | 主岗位诊断题草稿 | 完成 | Muse / Knowledge Agent | 已将 8 道诊断题与 `diagnostic_ai_product_manager.json` 对齐，答案均匀分布在 A/B/C/D 各 2 题，并补全干扰项与材料章节核对 |
+| CP-15 | 检索评测查询草稿 | 完成 | Muse / Knowledge Agent | 统一 `CP-15` 串岗率与分级口径，并扩充为 20 条双岗位检索评测集 `evaluation/retrieval_eval_set.json` 与 9 条审核评测集 `evaluation/review_eval_set.json` |
 | CP-16 | 本机工具链盘点 | 完成 | CodexLocal | 本机检查记录在 `E:\Androiddevw\本地环境检查.md`；Android Studio、SDK 35/Build Tools 36/ADB 和用户级环境变量已配置，Gradle 9.8.1 调试 APK 构建与签名校验通过，真机已识别；WSL 2 与 Docker Engine 可用，PostgreSQL 容器留待原型启动 |
-| CP-17 | Android 核心流程交互规格 | 待领取 | Antigravity | 写主岗位 Android 核心流程交互规格。交付 `Android交互验收.md`，串起画像、诊断、训练任务、测验和计划更新，列出加载、断流、重复交卷与失败恢复的可验证行为 |
+| CP-17 | Android 核心流程交互规格 | 完成 | Antigravity | 已交付 [Android交互验收.md](Android交互验收.md)，覆盖 5 入口交互、实战提交、SSE 断流续播、助教流对账、重复交卷与 Release 校验清单 |
 | CP-18 | 统一开发前的 API 与事件约定 | 完成 | Codex 云端 | [架构规划](架构规划.md) 已统一表名、路由、运行事件续播、助教中断恢复和交卷幂等，并附 Android 联调场景。实现验证随原型进行 |
 | CP-19 | 按 CP-02 复核建议修订首篇材料 | 完成 | Muse | 首篇「场景与需求拆解」已补固定输入与预期结果表（S-1 至 S-4）、灰度采样窗口与基线及通过条件；参考资料 [8] 已改引《生成式人工智能服务管理暂行办法》国务院公报全文并标注条款（第四条、第七条、第十四条、第十五条） |
-| CP-20 | 评测工程师诊断题草稿 | 待复核 | Muse | 8 道诊断单选题草稿已交付 `assessment/llm-evaluation-engineer/diagnostic-draft.md`（每项一级能力 2 道，附答案、解析、难度、材料章节与诊断指向），待独立复核 |
-| CP-21 | AI 产品经理案例分析题首批草稿 | 待复核 | Muse | 4 道案例分析题草稿已交付 `assessment/ai-product-manager/case-analysis-draft.md`（四项一级能力各 1 道，附 20 分制评分规范与参考要点），待独立复核 |
+| CP-20 | 评测工程师诊断题草稿 | 完成 | Muse / Knowledge Agent | 8 道诊断题答案已均匀平衡在 A/B/C/D 各 2 题，并落地 `backend/data/diagnostic_llm_evaluation_engineer.json` |
+| CP-21 | AI 产品经理案例分析题首批草稿 | 完成 | Muse / Knowledge Agent | 4 道产品经理案例分析题及 4 道评测工程师实战案例（20 分制评分规范）已写入 `backend/data/question_bank.json`（合计 32 题） |
 | CP-22 | 搭建首批工程骨架 | 完成 | Codex 云端 | Compose 启动、迁移、岗位重复导入和管理端构建已验证，Android 调试 APK 构建与签名校验通过，真机联调待测 |
 | CP-23 | Android 岗位能力目录 | 完成 | CodexLocal | 接入岗位和能力接口。Windows 本机 Compose 健康，接口返回 AI 产品经理和四项能力，USB 调试 APK 构建成功。真机安装与 SSE 续播留待联调 |
 | CP-24 | 本机 SSE 断线续播原型 | 完成 | CodexLocal | 实际岗位目录校验的事件写入 PostgreSQL。本机 HTTP 实测从事件 1 断开后续播 2、3，API 重启后可读已完成结果。Android SSE 与真机验证待做 |
@@ -85,6 +85,7 @@ Muse 可先领取 CP-14，CP-15 可另轮交付。其他助手可独立复核 CP
 | CP-27 | 主岗位诊断与七天训练计划 | 完成 | CodexLocal | 复用 StudyMate 错因汇总，接入 8 道试用题及持久化计划。本机验证答案隐藏、账号隔离、重复交卷和差异化计划，Android 调试包构建通过 |
 | CP-28 | 复用检索引擎和管理端资料查询 | 完成 | CodexLocal | 复用 StudyMate BM25 与出处标签。真实资料已验证中英文检索中的中文排序、原文定位、岗位隔离和历史版本过滤，React 管理端构建通过 |
 | CP-29 | 会话过期时间比较加固（低优先级） | 完成 | Antigravity | 已在 `learner_api.py` 的 `require_session` 为无时区 `expires_at` 补齐 UTC 时区，消除 PostgreSQL/SQLite 测试差异（原远端提交 `c204653` 编号 CP-27 顺延为 CP-29） |
+| CP-30 | V1.0 全模块并行开发与主分支集成 | 完成 | Antigravity（多 Worktree 协同） | 5 个隔离 Worktree（`feat/knowledge`、`feat/backend`、`feat/ai`、`feat/admin`、`feat/android`）全部实现并合入 `main`；`pytest` 12 项全过、`eval_runner` 实测产出 `evaluation/results/latest.json`、`admin` 构建通过、Android 单测/Lint/打包通过（真机与在线 LLM 实测待用户补密钥/连手机后执行） |
 
 
 ### CP-01 验收

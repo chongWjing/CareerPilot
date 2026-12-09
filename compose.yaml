@@ -21,6 +21,7 @@ services:
       context: ./backend
     volumes:
       - ./knowledge:/knowledge:ro
+      - ./evaluation:/evaluation
     environment:
       CAREERPILOT_ENABLE_DEV_STREAM: ${CAREERPILOT_ENABLE_DEV_STREAM:-0}
       POSTGRES_HOST: postgres

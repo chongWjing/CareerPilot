@@ -10,15 +10,26 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.admin_api import router as admin_router
 from app.database import get_session
 from app.diagnostic_api import router as diagnostic_router
-from app.knowledge_search import BM25Engine, SearchSection
 from app.learner_api import router as learner_router
-from app.models import Chunk, Document, Role, RoleSkill, Skill
+from app.models import Role, RoleSkill, Skill
+from app.plan_api import router as plan_router
+from app.quiz_api import router as quiz_router
+from app.rag_hybrid import RetrievalMode, search_role_knowledge
+from app.runs_api import _runs_lifespan
+from app.runs_api import router as runs_router
+from app.tutor_api import router as tutor_router
 
-app = FastAPI(title="CareerPilot API", version="0.1.0")
+app = FastAPI(title="CareerPilot API", version="0.1.0", lifespan=_runs_lifespan)
 app.include_router(learner_router)
 app.include_router(diagnostic_router)
+app.include_router(plan_router)
+app.include_router(quiz_router)
+app.include_router(admin_router)
+app.include_router(runs_router)
+app.include_router(tutor_router)
 if os.getenv("CAREERPILOT_ENABLE_DEV_STREAM") == "1":
     from app.catalog_check_api import router as catalog_check_router
 
@@ -126,11 +137,12 @@ def list_role_skills(role_id: str, session: DatabaseSession) -> list[SkillSummar
 
 
 @app.get("/api/v1/roles/{role_id}/knowledge/search", response_model=list[KnowledgeHit])
-def search_knowledge(
+async def search_knowledge(
     role_id: str,
     session: DatabaseSession,
     q: Annotated[str, Query(min_length=1, max_length=100)],
     limit: Annotated[int, Query(ge=1, le=20)] = 5,
+    mode: RetrievalMode = "auto",
 ) -> list[KnowledgeHit] | JSONResponse:
     phrase = q.strip()
     if not phrase:
@@ -138,24 +150,17 @@ def search_knowledge(
     if session.get(Role, role_id) is None:
         return JSONResponse(status_code=404, content={"code": "role_not_found", "message": "岗位不存在"})
 
-    rows = session.execute(
-        select(Chunk, Document)
-        .join(Document, Document.id == Chunk.document_id)
-        .where(Document.role_id == role_id, Document.active.is_(True))
-    ).all()
-    by_id = {chunk.id: (chunk, document) for chunk, document in rows}
-    engine = BM25Engine([SearchSection(chunk.id, chunk.heading, chunk.text) for chunk, _ in rows])
-    matches = (by_id[chunk_id] for chunk_id in engine.search(phrase, limit))
+    bundle = await search_role_knowledge(session, role_id, phrase, limit=limit, mode=mode)
     return [
         KnowledgeHit(
-            chunk_id=chunk.id,
-            document_id=document.id,
-            source_path=document.source_path,
-            content_sha256=document.content_sha256,
-            title=document.title,
-            heading=chunk.heading,
-            start_line=chunk.start_line,
-            text=chunk.text,
+            chunk_id=item["chunk_id"],
+            document_id=item["document_id"],
+            source_path=item["source_path"],
+            content_sha256=item["content_sha256"],
+            title=item["title"],
+            heading=item["heading"],
+            start_line=item["start_line"],
+            text=item["text"],
         )
-        for chunk, document in matches
+        for item in bundle["results"]
     ]

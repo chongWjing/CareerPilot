@@ -282,6 +282,29 @@ def create_quiz_or_case_attempt(
         )
         seen_qids = _recent_attempted_ids(session, user_id, profile.role_id, "quiz")
 
+        candidate_ids = {q.id for q, _ in candidates}
+        missing_mistake_qids = [qid for qid in sorted(unresolved_qids) if qid not in candidate_ids]
+        mistake_snapshots: list[dict] = []
+        if missing_mistake_qids:
+            past_attempts = list(
+                session.scalars(
+                    select(DiagnosticAttempt.questions)
+                    .where(
+                        DiagnosticAttempt.user_id == user_id,
+                        DiagnosticAttempt.role_id == profile.role_id,
+                    )
+                    .order_by(DiagnosticAttempt.submitted_at.desc().nullslast(), DiagnosticAttempt.id.desc())
+                )
+            )
+            found_by_id: dict[str, dict] = {}
+            for items in past_attempts:
+                for item in items or []:
+                    qid = str(item.get("id") or "")
+                    if qid in missing_mistake_qids and qid not in found_by_id:
+                        if target_skill is None or item.get("skill_id") == target_skill:
+                            found_by_id[qid] = dict(item)
+            mistake_snapshots = list(found_by_id.values())[:2]
+
         def quiz_rank(pair: tuple[Question, str]) -> tuple[float, int, str]:
             q, _ = pair
             rs = role_skill_map.get(q.skill_id)
@@ -297,8 +320,9 @@ def create_quiz_or_case_attempt(
             total_priority = mistake_bonus + 20.0 * gap + unseen_bonus + diff_match
             return (-total_priority, 0 if q.id in unresolved_qids else 1, q.id)
 
-        selected = sorted(candidates, key=quiz_rank)[:5]
-        snapshots = [_question_snapshot(q, skill_name) for q, skill_name in selected]
+        remaining_slots = max(0, 5 - len(mistake_snapshots))
+        selected = sorted(candidates, key=quiz_rank)[:remaining_slots]
+        snapshots = mistake_snapshots + [_question_snapshot(q, skill_name) for q, skill_name in selected]
     elif kind == "practical_case":
         clean_qid = (question_id or "").strip() or None
         query = (
@@ -430,11 +454,12 @@ def _try_llm_practical_case_grade(question: dict, submission_text: str) -> dict 
     if not callable(grade_practical_case):
         return None
 
+    rubric = public_rubric(question.get("rubric"))
     try:
         res = grade_practical_case(
             question=question,
             answer_text=submission_text,
-            rubric=public_rubric(question.get("rubric")),
+            rubric=rubric,
         )
         if inspect.isawaitable(res):
             res = asyncio.run(res)
@@ -445,7 +470,6 @@ def _try_llm_practical_case_grade(question: dict, submission_text: str) -> dict 
         return None
 
     breakdown = res.get("rubric_breakdown") or []
-    rubric = public_rubric(question.get("rubric"))
     max_score = int(res.get("max_score") or sum(item["max_score"] for item in rubric) or 20)
     total_score = max(0, min(max_score, int(res["total_score"])))
     return {

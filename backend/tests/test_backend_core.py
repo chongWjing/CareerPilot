@@ -396,8 +396,15 @@ def test_full_learner_and_admin_lifecycle(tmp_path: Path, monkeypatch) -> None:
             quiz_qids = [q["id"] for q in quiz_data["questions"]]
             assert "ai-pm-pilot-01" in quiz_qids and "ai-pm-pilot-02" in quiz_qids
 
-            # Answer both correctly
-            quiz_answers = {"ai-pm-pilot-01": "a", "ai-pm-pilot-02": "c"}
+            # Answer all assembled quiz questions correctly
+            known_correct = {"ai-pm-pilot-01": "a", "ai-pm-pilot-02": "c"}
+            with Session(engine) as session:
+                for qid_row, ans_row in session.execute(
+                    select(Question.id, Question.correct_option_id).where(Question.id.in_(quiz_qids))
+                ).all():
+                    if ans_row:
+                        known_correct[qid_row] = ans_row
+            quiz_answers = {qid: known_correct[qid] for qid in quiz_qids}
             quiz_submit = client.post(
                 f"/api/v1/attempts/{quiz_data['id']}/submit",
                 headers={**learner_headers, "Idempotency-Key": str(uuid4())},
@@ -405,18 +412,19 @@ def test_full_learner_and_admin_lifecycle(tmp_path: Path, monkeypatch) -> None:
             )
             assert quiz_submit.status_code == 200, quiz_submit.text
             quiz_res = quiz_submit.json()["result"]
-            assert quiz_res["correct"] == 2
+            assert quiz_res["correct"] == len(quiz_qids)
             assert quiz_res["plan"]["version"] == 3
 
-            # Mastery became 0.7 * 0.0 + 0.3 * 1.0 = 0.3, sample_count=4 -> medium
+            # Mastery became 0.7 * 0.0 + 0.3 * 1.0 = 0.3
             mastery_after_quiz = {
                 item["skill_id"]: item
                 for item in client.get("/api/v1/me/mastery", headers=learner_headers).json()["items"]
             }
             req_mastery = mastery_after_quiz["ai-pm-requirements-discovery"]
             assert abs(req_mastery["score"] - 0.3) < 1e-6
-            assert req_mastery["sample_count"] == 4
-            assert req_mastery["confidence"] == "medium"
+            expected_samples = 2 + len(quiz_qids)
+            assert req_mastery["sample_count"] == expected_samples
+            assert req_mastery["confidence"] == ("high" if expected_samples >= 6 else "medium")
 
             # Unresolved mistakes for pilot-01 and pilot-02 were auto-resolved; test manual PATCH too
             remaining_mistakes = client.get(
@@ -724,17 +732,25 @@ def test_full_learner_and_admin_lifecycle(tmp_path: Path, monkeypatch) -> None:
             assert eval_ok.json()["status"] == "ok"
             assert eval_ok.json()["experiments"][0]["recall_at_5"] == 0.92
 
-            # 12. Second quiz reaches sample_count=6 -> confidence == "high", empty recalculate body works
+            # 12. Second quiz reaches sample_count>=6 -> confidence == "high", empty recalculate body works
             quiz2 = client.post(
                 "/api/v1/attempts",
                 headers={**learner_headers, "Idempotency-Key": str(uuid4())},
                 json={"kind": "quiz", "skill_id": "ai-pm-requirements-discovery"},
             )
             assert quiz2.status_code == 201
+            quiz2_qids = [q["id"] for q in quiz2.json()["questions"]]
+            quiz2_correct = dict(known_correct)
+            with Session(engine) as session:
+                for qid_row, ans_row in session.execute(
+                    select(Question.id, Question.correct_option_id).where(Question.id.in_(quiz2_qids))
+                ).all():
+                    if ans_row:
+                        quiz2_correct[qid_row] = ans_row
             quiz2_sub = client.post(
                 f"/api/v1/attempts/{quiz2.json()['id']}/submit",
                 headers={**learner_headers, "Idempotency-Key": str(uuid4())},
-                json={"answers": {"ai-pm-pilot-01": "a", "ai-pm-pilot-02": "c"}},
+                json={"answers": {qid: quiz2_correct[qid] for qid in quiz2_qids}},
             )
             assert quiz2_sub.status_code == 200
             mastery_high = {
@@ -742,7 +758,7 @@ def test_full_learner_and_admin_lifecycle(tmp_path: Path, monkeypatch) -> None:
                 for item in client.get("/api/v1/me/mastery", headers=learner_headers).json()["items"]
             }
             req_high = mastery_high["ai-pm-requirements-discovery"]
-            assert req_high["sample_count"] == 6
+            assert req_high["sample_count"] == expected_samples + len(quiz2_qids)
             assert req_high["confidence"] == "high"
             assert abs(req_high["score"] - (0.7 * 0.3 + 0.3 * 1.0)) < 1e-6
 
@@ -982,3 +998,52 @@ def test_legacy_plan_fallback_cli_and_optional_ai_hooks(monkeypatch) -> None:
             if created_batch_ids:
                 session.execute(delete(ImportBatch).where(ImportBatch.id.in_(created_batch_ids)))
             session.commit()
+
+
+def test_real_main_app_mounts_all_v1_routes() -> None:
+    from app.main import app as real_app
+
+    route_paths = {getattr(route, "path", "") for route in real_app.routes}
+    expected = {
+        "/api/v1/health/ready",
+        "/api/v1/roles",
+        "/api/v1/roles/{role_id}/skills",
+        "/api/v1/roles/{role_id}/knowledge/search",
+        "/api/v1/roles/{role_id}/knowledge/search/meta",
+        "/api/v1/auth/register",
+        "/api/v1/me/profile",
+        "/api/v1/me/mastery",
+        "/api/v1/me/report",
+        "/api/v1/me/mistakes",
+        "/api/v1/plans/current",
+        "/api/v1/plans/recalculate",
+        "/api/v1/tasks/{task_id}",
+        "/api/v1/cases",
+        "/api/v1/attempts",
+        "/api/v1/tasks/{task_id}/runs",
+        "/api/v1/runs/{run_id}/events",
+        "/api/v1/resources/{resource_id}",
+        "/api/v1/sources/{chunk_id}",
+        "/api/v1/conversations",
+        "/api/v1/conversations/{conversation_id}/messages",
+        "/api/v1/admin/auth/login",
+        "/api/v1/admin/documents/upload",
+        "/api/v1/admin/questions",
+        "/api/v1/admin/runs/{run_id}/review",
+        "/api/v1/admin/evaluations",
+    }
+    missing = expected - route_paths
+    assert not missing, f"Missing routes on main app: {missing}"
+
+    with TestClient(real_app) as client:
+        assert client.get("/api/v1/health/ready").status_code == 200
+        roles = client.get("/api/v1/roles").json()
+        role_ids = {r["id"] for r in roles}
+        assert {"ai-product-manager", "llm-evaluation-engineer"}.issubset(role_ids)
+        meta = client.get(
+            "/api/v1/roles/ai-product-manager/knowledge/search/meta",
+            params={"q": "上线指标", "limit": 2},
+        )
+        assert meta.status_code == 200
+        assert meta.json()["mode"] in {"lexical", "hybrid", "semantic"}
+        assert len(meta.json()["results"]) >= 1

@@ -122,7 +122,12 @@ def load_retrieval_eval_set(eval_dir: Path, session: Session | None = None) -> t
         items = raw if isinstance(raw, list) else (raw.get("items") or raw.get("queries") or raw.get("cases") or [])
         normalized: list[dict[str, Any]] = []
         for idx, item in enumerate(items, start=1):
-            role_raw = str(item.get("role_id") or item.get("target_role") or "")
+            role_raw = str(
+                item.get("role_id")
+                or item.get("target_role_id")
+                or item.get("target_role")
+                or ""
+            )
             rel_raw = item.get("relevant") or item.get("expected") or item.get("targets") or []
             rels = []
             for rel in rel_raw:
@@ -389,12 +394,60 @@ def _expected_publish_flag(case: dict[str, Any]) -> bool | None:
         return bool(case["expected_publish"])
     if "expected_pass" in case:
         return bool(case["expected_pass"])
-    decision = str(case.get("expected_decision") or case.get("label") or "").strip().casefold()
+    decision = str(
+        case.get("expected_verdict")
+        or case.get("expected_decision")
+        or case.get("label")
+        or ""
+    ).strip().casefold()
     if decision in {"publish", "pass", "supported", "accept"}:
         return True
-    if decision in {"rework", "fail", "reject", "contradicted", "insufficient"}:
+    if decision in {"rework", "fail", "reject", "contradicted", "insufficient", "insufficient_evidence", "contradiction"}:
         return False
     return None
+
+
+def _review_claim_citations_only(
+    draft: dict[str, Any],
+    indexed_evidence: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Rule-only citation verification for claim-grounded review benchmark cases."""
+    valid_indexes = {int(item["index"]) for item in indexed_evidence if "index" in item}
+    lecture = str(draft.get("lecture_markdown") or "")
+    guide = str(draft.get("case_guide_markdown") or "")
+    claims = draft.get("claims") or []
+
+    findings: list[dict[str, str]] = []
+    used_indexes: set[int] = set()
+    for text in (lecture, guide):
+        used_indexes.update(int(m) for m in re.findall(r"\[(\d+)\]", text))
+    for claim in claims:
+        if isinstance(claim, dict):
+            for idx in claim.get("citation_indices") or []:
+                try:
+                    used_indexes.add(int(idx))
+                except (TypeError, ValueError):
+                    findings.append({"code": "invalid_citation_index", "severity": "blocker", "message": "无效引用格式"})
+
+    invalid = sorted(used_indexes - valid_indexes)
+    if not valid_indexes:
+        findings.append({"code": "missing_evidence", "severity": "blocker", "message": "缺少检索证据"})
+    if invalid:
+        findings.append({"code": "invalid_citation_index", "severity": "blocker", "message": f"引用编号不存在：{invalid}"})
+    if valid_indexes and not used_indexes:
+        findings.append({"code": "citations_not_used", "severity": "high", "message": "正文中未引用任何证据编号"})
+
+    passed = len(findings) == 0
+    return {
+        "decision": "publish" if passed else "rework",
+        "failed_assertions": findings,
+        "evidence_review": {
+            "reviewer": "事实与来源校验（规则）",
+            "status": "pass" if passed else "fail",
+            "score": 100 if passed else 0,
+            "findings": findings,
+        },
+    }
 
 
 async def evaluate_reviews(
@@ -423,7 +476,7 @@ async def evaluate_reviews(
         evidence = case.get("evidence") or case.get("chunks") or []
         indexed_evidence = [
             {
-                "index": int(item.get("index") or pos),
+                "index": int(item.get("index") or item.get("citation_index") or pos),
                 "chunk_id": item.get("chunk_id"),
                 "source_path": item.get("source_path") or "",
                 "title": item.get("title") or "",
@@ -441,20 +494,29 @@ async def evaluate_reviews(
         }
         expected_pass = _expected_publish_flag(case)
         skill_name = str(case.get("skill_name") or "")
+        is_claim_benchmark = "claims" in draft and "exercise_json" not in draft
 
         t0 = perf_counter()
-        rule_reviews = review_draft_rules(draft, indexed_evidence, skill_name=skill_name)
-        rule_arbiter = arbitrate_reviews(rule_reviews, draft, rework_count=0, max_rework_rounds=2)
+        if is_claim_benchmark:
+            claim_rule = _review_claim_citations_only(draft, indexed_evidence)
+            rule_reviews = {"evidence_review": claim_rule["evidence_review"]}
+            rule_findings = claim_rule["failed_assertions"]
+            rule_decision = claim_rule["decision"]
+        else:
+            rule_reviews = review_draft_rules(draft, indexed_evidence, skill_name=skill_name)
+            rule_arbiter = arbitrate_reviews(rule_reviews, draft, rework_count=0, max_rework_rounds=2)
+            rule_findings = rule_arbiter["failed_assertions"]
+            rule_decision = rule_arbiter["decision"]
         rule_ms = round((perf_counter() - t0) * 1000, 2)
-        rule_passed = rule_arbiter["decision"] == "publish"
+        rule_passed = rule_decision == "publish"
         rule_results.append(
             {
                 "id": case_id,
                 "expected_publish": expected_pass,
                 "predicted_publish": rule_passed,
-                "decision": rule_arbiter["decision"],
+                "decision": rule_decision,
                 "correct": (rule_passed == expected_pass) if expected_pass is not None else None,
-                "finding_count": len(rule_arbiter["failed_assertions"]),
+                "finding_count": len(rule_findings),
                 "latency_ms": rule_ms,
             }
         )
@@ -462,18 +524,24 @@ async def evaluate_reviews(
         if active_llm is not None:
             t1 = perf_counter()
             sem_review = await review_draft_semantic(active_llm, draft, indexed_evidence)
-            combined = merge_semantic_into_reviews(rule_reviews, sem_review)
-            sem_arbiter = arbitrate_reviews(combined, draft, rework_count=0, max_rework_rounds=2)
+            if is_claim_benchmark:
+                sem_findings = list(rule_findings) + list(sem_review.get("findings") or [])
+                sem_decision = "publish" if not sem_findings and sem_review.get("status") == "pass" else "rework"
+            else:
+                combined = merge_semantic_into_reviews(rule_reviews, sem_review)
+                sem_arbiter = arbitrate_reviews(combined, draft, rework_count=0, max_rework_rounds=2)
+                sem_findings = sem_arbiter["failed_assertions"]
+                sem_decision = sem_arbiter["decision"]
             sem_ms = round((perf_counter() - t1) * 1000, 2)
-            sem_passed = sem_arbiter["decision"] == "publish"
+            sem_passed = sem_decision == "publish"
             semantic_results.append(
                 {
                     "id": case_id,
                     "expected_publish": expected_pass,
                     "predicted_publish": sem_passed,
-                    "decision": sem_arbiter["decision"],
+                    "decision": sem_decision,
                     "correct": (sem_passed == expected_pass) if expected_pass is not None else None,
-                    "finding_count": len(sem_arbiter["failed_assertions"]),
+                    "finding_count": len(sem_findings),
                     "latency_ms": sem_ms,
                 }
             )

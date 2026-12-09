@@ -26,7 +26,7 @@ from app.agent_runtime import recover_interrupted_runs
 from app.database import engine
 from app.embed_knowledge import embed_role_chunks
 from app.embed_knowledge import main as embed_cli_main
-from app.eval_runner import load_retrieval_eval_set, run_evaluation
+from app.eval_runner import load_retrieval_eval_set, parse_retrieval_draft, run_evaluation
 from app.eval_runner import main as eval_cli_main
 from app.learner_api import router as learner_router
 from app.llm_client import (
@@ -1173,12 +1173,15 @@ def test_eval_runner_metrics_leakage_and_review_comparison(tmp_path: Path) -> No
             ],
         )
 
-        # Verify fallback parser reads repository evaluation/retrieval-draft.md cleanly
+        # Verify both JSON dataset loading and Markdown draft parser against /evaluation
         repo_eval_dir = Path("/evaluation")
         if repo_eval_dir.is_dir():
-            source, draft_cases = load_retrieval_eval_set(repo_eval_dir)
-            assert source.endswith("retrieval-draft.md")
-            assert len(draft_cases) >= 6
+            source, eval_cases = load_retrieval_eval_set(repo_eval_dir)
+            assert source.endswith(("retrieval_eval_set.json", "retrieval-draft.md"))
+            assert len(eval_cases) >= 6
+            draft_md = repo_eval_dir / "retrieval-draft.md"
+            if draft_md.is_file():
+                assert len(parse_retrieval_draft(draft_md)) >= 6
 
         eval_dir = tmp_path / "evaluation"
         eval_dir.mkdir()

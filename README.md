@@ -1,21 +1,34 @@
 # CareerPilot
 
-CareerPilot 是基于 RAG 与多智能体协作的个性化岗位训练 APP 毕设项目。首版先做 AI 产品经理的训练闭环，大模型评测工程师用于资料准备和检索对比，随后扩展为第二个岗位。
+CareerPilot 是基于 RAG 与多智能体协作的个性化岗位训练 APP 毕设项目。已完成「AI 产品经理」与「大模型评测工程师」双岗位能力树、资料库、诊断与训练题库、岗位实战案例、混合检索与多智能体工作流、AI 流式助教、5 入口 Android 学员端及 5 标签 React 管理工作台。
 
-当前工程包含 FastAPI、PostgreSQL 与 Alembic，Android 学员端，以及 React 管理端健康检查页。学员可注册登录、浏览岗位能力，并保存目标岗位和学习画像。
+## 启动后端与初始化数据
 
-## 启动后端
-
-在仓库根目录运行。默认仅在本机开放 API（8012）与 PostgreSQL（5432），端口和开发数据库设置可参考 `.env.example`。后端容器使用 Python 3.13。
+在仓库根目录运行。默认仅在本机开放 API（8012）与 PostgreSQL（5432），端口、外部 LLM/Embedding 密钥与管理员引导设置见 [.env.example](.env.example)（复制为 `.env` 后按需填写 `LLM_API_KEY`、`EMBEDDING_API_KEY` 等）。后端容器使用 Python 3.13。
 
 ```sh
 docker compose up -d --build --wait
-docker compose exec api python -m app.seed_roles
+docker compose exec api python -m app.question_seed
+docker compose exec api python -m app.import_knowledge ai-product-manager
+docker compose exec api python -m app.import_knowledge llm-evaluation-engineer
 curl --fail http://127.0.0.1:8012/api/v1/health/ready
 curl --fail http://127.0.0.1:8012/api/v1/roles/ai-product-manager/skills
 ```
 
-容器启动时执行迁移，岗位导入命令可以重复运行。API 文档在 `http://127.0.0.1:8012/docs`。如果 Cloud 中的 Docker 构建需要信任代理 CA，可用 Compose 覆盖给 API 构建传入 `pip_ca` secret，其文件指向受信任的 CA bundle。Dockerfile 仅在安装依赖时读取它。
+容器启动时执行 Alembic 迁移（当前 `0006`）。`python -m app.question_seed` 会幂等导入双岗位（`roles.json`）、32 道训练与实战案例题库（`question_bank.json`）以及默认管理员账号。若已在 `.env` 配置 `EMBEDDING_API_KEY`，可继续执行向量化与评测：
+
+```sh
+docker compose exec api python -m app.embed_knowledge
+docker compose exec api python -m app.eval_runner
+```
+
+全套后端与 AI 流水线自动化测试：
+
+```sh
+docker compose exec -T api pytest -v -o cache_dir=/tmp/pytest_cache
+```
+
+API 文档在 `http://127.0.0.1:8012/docs`。如果 Cloud 中的 Docker 构建需要信任代理 CA，可用 Compose 覆盖给 API 构建传入 `pip_ca` secret，其文件指向受信任的 CA bundle。Dockerfile 仅在安装依赖时读取它。
 
 ## 学员账号与画像
 
@@ -69,6 +82,6 @@ Vite 默认将 `/api` 代理到 `http://127.0.0.1:8012`。API 端口有变化时
 
 使用完整 JDK 25，并在 Android Studio 中将 Gradle JDK 设为该 JDK。构建版本为 Gradle Wrapper 9.8.1、AGP 9.4.1、Kotlin/Compose 插件 2.5.0。安装 Android SDK Platform 35、Build Tools 36.0.0、Platform-Tools 和 Command-line Tools。在 `android/` 中运行 `./gradlew assembleDebug`，Windows 使用 `gradlew.bat assembleDebug`。APK 路径是 `android/app/build/outputs/apk/debug/app-debug.apk`。
 
-调试包默认通过 `http://10.0.2.2:8012/api/v1` 从 Android 模拟器访问本机后端。真机用 USB 调试时，运行 `adb reverse tcp:8012 tcp:8012`，构建时附加 `-PcareerpilotDebugApiBaseUrl=http://127.0.0.1:8012/api/v1`。启动并导入岗位后，打开应用即可看到岗位及能力项。「检查服务连接」按钮可单独确认 API 进程是否可达。
+调试包默认通过 `http://10.0.2.2:8012/api/v1` 从 Android 模拟器访问本机后端。真机用 USB 调试时，运行 `adb reverse tcp:8012 tcp:8012`，构建时附加 `-PcareerpilotDebugApiBaseUrl=http://127.0.0.1:8012/api/v1`。构建 Release 包须显式指定 HTTPS 地址：`-PcareerpilotReleaseApiBaseUrl=https://your-domain/api/v1`。启动并导入岗位后，打开应用即可进入登录/画像及「今日 / 训练 / 助教 / 能力 / 我的」5 入口训练闭环；单元测试与 Lint 可通过 `gradlew.bat testDebugUnitTest lintDebug assembleDebug` 执行。
 
-[开发实施方案](开发实施方案.md) · [架构规划](架构规划.md) · [岗位知识材料](knowledge/README.md) · [开发交接](交接记录.md) · [多助手协作看板](AGENTS.md)
+[开发实施方案](开发实施方案.md) · [架构规划](架构规划.md) · [接口契约补充](接口契约补充.md) · [Android 交互验收](Android交互验收.md) · [岗位知识材料](knowledge/README.md) · [开发交接](交接记录.md) · [多助手协作看板](AGENTS.md)
