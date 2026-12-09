@@ -1,0 +1,984 @@
+"""Integration and unit tests for CareerPilot V1.0 core backend APIs."""
+
+import json
+import os
+import subprocess
+import sys
+import types
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import UUID, uuid4
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from app import admin_api, learner_api
+from app.admin_api import router as admin_router
+from app.config import load_settings
+from app.database import engine
+from app.diagnostic_api import router as diagnostic_router
+from app.learner_api import router as learner_router
+from app.models import (
+    AgentEvent,
+    AgentRun,
+    Chunk,
+    DiagnosticAttempt,
+    Document,
+    ImportBatch,
+    LearningResource,
+    Question,
+    ResourceCitation,
+    TrainingPlan,
+    TrainingTask,
+    User,
+)
+from app.plan_api import router as plan_router
+from app.question_seed import ensure_bootstrap_admin, seed_questions
+from app.quiz_api import router as quiz_router
+from app.seed_roles import seed_roles_with_session
+
+
+def _build_test_app() -> FastAPI:
+    app = FastAPI(title="CareerPilot Core Test")
+    app.include_router(learner_router)
+    app.include_router(diagnostic_router)
+    app.include_router(plan_router)
+    app.include_router(quiz_router)
+    app.include_router(admin_router)
+    return app
+
+
+def _minimal_pdf_bytes(text: str = "CareerPilot Evaluation Guide") -> bytes:
+    """Build a valid single-page PDF containing extractable literal text."""
+    escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    stream = f"BT\n/F1 12 Tf\n72 720 Td\n({escaped}) Tj\nET\n".encode("latin-1")
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        (
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n"
+        ),
+        b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+        (
+            f"5 0 obj\n<< /Length {len(stream)} >>\nstream\n".encode("latin-1")
+            + stream
+            + b"endstream\nendobj\n"
+        ),
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref_start = len(out)
+    out.extend(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode("latin-1"))
+    for offset in offsets[1:]:
+        out.extend(f"{offset:010d} 00000 n \n".encode("latin-1"))
+    out.extend(
+        (
+            f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+            f"startxref\n{xref_start}\n%%EOF\n"
+        ).encode("latin-1")
+    )
+    return bytes(out)
+
+
+def test_question_seed_and_bootstrap_admin_idempotent(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("CAREERPILOT_OFFLINE_MODE", "1")
+    created_question_ids: list[str] = []
+    created_admin_id: UUID | None = None
+
+    with Session(engine) as session:
+        preexisting_admin = session.scalar(select(User.id).where(User.account_role == "admin").limit(1))
+        preexisting_qids = set(session.scalars(select(Question.id)))
+
+        try:
+            role_count = seed_roles_with_session(session)
+            assert role_count >= 1
+
+            # 1) Fallback / default seeding is idempotent
+            count1 = seed_questions(session)
+            count2 = seed_questions(session)
+            assert count1 >= 8
+            assert count2 == count1
+
+            # 2) Explicit question_bank.json with MCQ + practical_case
+            custom_bank = tmp_path / "question_bank.json"
+            custom_q_id = f"test-seed-case-{uuid4().hex[:8]}"
+            created_question_ids.append(custom_q_id)
+            custom_bank.write_text(
+                json.dumps(
+                    [
+                        {
+                            "id": custom_q_id,
+                            "role_id": "ai-product-manager",
+                            "skill_id": "ai-pm-feature-design",
+                            "question_type": "practical_case",
+                            "difficulty": "challenge",
+                            "prompt": "为企业文档助理设计知识冲突处理与人工接管机制。",
+                            "rubric": [
+                                {"criterion": "冲突识别", "max_score": 10, "guidance": "说明如何展示来源冲突"},
+                                {"criterion": "接管兜底", "max_score": 10, "guidance": "说明转人工与确认流程"},
+                            ],
+                            "explanation": "需展示冲突依据并引导人工核验。",
+                            "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+                            "review_status": "approved",
+                        }
+                    ],
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            assert seed_questions(session, seed_path=custom_bank) == 1
+            assert seed_questions(session, seed_path=custom_bank) == 1
+
+            seeded = session.get(Question, custom_q_id)
+            assert seeded is not None
+            assert seeded.question_type == "practical_case"
+            assert seeded.review_status == "approved"
+
+            admin_user = ensure_bootstrap_admin(session)
+            assert admin_user.account_role == "admin"
+            if preexisting_admin is None:
+                created_admin_id = admin_user.id
+
+            session.commit()
+        finally:
+            post_qids = set(session.scalars(select(Question.id))) - preexisting_qids
+            cleanup_qids = list(set(created_question_ids) | post_qids)
+            if cleanup_qids:
+                session.execute(delete(Question).where(Question.id.in_(cleanup_qids)))
+            if created_admin_id is not None:
+                session.execute(delete(User).where(User.id == created_admin_id))
+            session.commit()
+
+
+def test_full_learner_and_admin_lifecycle(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("CAREERPILOT_OFFLINE_MODE", "1")
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("EMBEDDING_API_KEY", raising=False)
+    learner_api.attempts_by_client.clear()
+    learner_api.attempt_count = 0
+
+    app = _build_test_app()
+    created_user_ids: list[UUID] = []
+    created_question_ids: list[str] = []
+    created_doc_ids: list[int] = []
+    created_batch_ids: list[UUID] = []
+    preexisting_admin_id: UUID | None = None
+
+    with Session(engine) as session:
+        seed_roles_with_session(session)
+        preexisting_qids = set(session.scalars(select(Question.id)))
+        seed_questions(session)
+        newly_seeded_qids = set(session.scalars(select(Question.id))) - preexisting_qids
+        created_question_ids.extend(newly_seeded_qids)
+        preexisting_admin_id = session.scalar(select(User.id).where(User.account_role == "admin").limit(1))
+        session.commit()
+
+    try:
+        with TestClient(app) as client:
+            # 1. Register learner and save profile
+            learner_email = f"learner-{uuid4().hex[:8]}@example.com"
+            reg_resp = client.post(
+                "/api/v1/auth/register",
+                json={"email": learner_email, "password": "LearnerPassword123!"},
+            )
+            assert reg_resp.status_code == 201, reg_resp.text
+            learner_token = reg_resp.json()["access_token"]
+            learner_headers = {"Authorization": f"Bearer {learner_token}"}
+
+            with Session(engine) as session:
+                learner_user = session.scalar(select(User).where(User.email == learner_email))
+                assert learner_user is not None
+                created_user_ids.append(learner_user.id)
+
+            prof_resp = client.put(
+                "/api/v1/me/profile",
+                headers=learner_headers,
+                json={
+                    "role_id": "ai-product-manager",
+                    "level": "intermediate",
+                    "goal": "掌握 AI 产品经理核心设计与评测流程",
+                    "daily_minutes": 30,
+                    "preferences": "案例驱动",
+                },
+            )
+            assert prof_resp.status_code == 200, prof_resp.text
+
+            # Initial plan and mastery are empty
+            assert client.get("/api/v1/plans/current", headers=learner_headers).json() == {"plan": None}
+            assert client.get("/api/v1/me/mastery", headers=learner_headers).json() == {
+                "role_id": "ai-product-manager",
+                "items": [],
+            }
+
+            # 2. Create diagnostic attempt & check idempotency
+            diag_start_key = str(uuid4())
+            diag_resp = client.post(
+                "/api/v1/attempts",
+                headers={**learner_headers, "Idempotency-Key": diag_start_key},
+                json={"kind": "diagnostic"},
+            )
+            assert diag_resp.status_code == 201, diag_resp.text
+            diag_data = diag_resp.json()
+            diag_id = diag_data["id"]
+            assert diag_data["kind"] == "diagnostic"
+            assert diag_data["status"] == "in_progress"
+            assert len(diag_data["questions"]) == 8
+            assert "correct_option_id" not in diag_data["questions"][0]
+
+            # Same idempotency key returns identical attempt; mismatched kind returns 409
+            diag_retry = client.post(
+                "/api/v1/attempts",
+                headers={**learner_headers, "Idempotency-Key": diag_start_key},
+                json={"kind": "diagnostic"},
+            )
+            assert diag_retry.status_code == 201
+            assert diag_retry.json()["id"] == diag_id
+
+            conflict_start = client.post(
+                "/api/v1/attempts",
+                headers={**learner_headers, "Idempotency-Key": diag_start_key},
+                json={"kind": "quiz"},
+            )
+            assert conflict_start.status_code == 409
+
+            get_diag = client.get(f"/api/v1/attempts/{diag_id}", headers=learner_headers)
+            assert get_diag.status_code == 200
+            assert get_diag.json()["status"] == "in_progress"
+
+            # 3. Submit diagnostic with known mix of scores across the 4 skills:
+            #    requirements-discovery: 0/2 (0.0), feature-design: 1/2 (0.5),
+            #    quality-and-risk: 1/2 (0.5), launch-metrics: 2/2 (1.0)
+            diag_answers = {
+                "ai-pm-pilot-01": "b",  # wrong (correct: a)
+                "ai-pm-pilot-02": "a",  # wrong (correct: c)
+                "ai-pm-pilot-03": "b",  # right
+                "ai-pm-pilot-04": "a",  # wrong (correct: d)
+                "ai-pm-pilot-05": "a",  # right
+                "ai-pm-pilot-06": "a",  # wrong (correct: d)
+                "ai-pm-pilot-07": "c",  # right
+                "ai-pm-pilot-08": "b",  # right
+            }
+            diag_submit_key = str(uuid4())
+            sub_resp = client.post(
+                f"/api/v1/attempts/{diag_id}/submit",
+                headers={**learner_headers, "Idempotency-Key": diag_submit_key},
+                json={"answers": diag_answers},
+            )
+            assert sub_resp.status_code == 200, sub_resp.text
+            sub_data = sub_resp.json()
+            assert sub_data["status"] == "completed"
+            assert sub_data["result"]["correct"] == 4
+            assert sub_data["result"]["total"] == 8
+
+            # Same submit idempotency key + same answers returns same result; different key/answers -> 409
+            sub_retry = client.post(
+                f"/api/v1/attempts/{diag_id}/submit",
+                headers={**learner_headers, "Idempotency-Key": diag_submit_key},
+                json={"answers": diag_answers},
+            )
+            assert sub_retry.status_code == 200
+            assert sub_retry.json()["result"]["correct"] == 4
+
+            assert client.post(
+                f"/api/v1/attempts/{diag_id}/submit",
+                headers={**learner_headers, "Idempotency-Key": str(uuid4())},
+                json={"answers": diag_answers},
+            ).status_code == 409
+
+            # Verify mastery initialized properly
+            mastery_resp = client.get("/api/v1/me/mastery", headers=learner_headers)
+            assert mastery_resp.status_code == 200
+            mastery_by_skill = {item["skill_id"]: item for item in mastery_resp.json()["items"]}
+            assert mastery_by_skill["ai-pm-requirements-discovery"]["score"] == 0.0
+            assert mastery_by_skill["ai-pm-requirements-discovery"]["confidence"] == "low"
+            assert mastery_by_skill["ai-pm-requirements-discovery"]["sample_count"] == 2
+            assert mastery_by_skill["ai-pm-launch-metrics"]["score"] == 1.0
+
+            # Verify mistakes recorded
+            mistakes_resp = client.get(
+                "/api/v1/me/mistakes?skill_id=&resolved=",
+                headers=learner_headers,
+            )
+            assert mistakes_resp.status_code == 200
+            mistakes = mistakes_resp.json()["items"]
+            assert len(mistakes) == 4
+            assert all(item["resolved"] is False for item in mistakes)
+            assert all(len(item["error_tags"]) >= 1 for item in mistakes)
+
+            # Verify 7-day plan generated (version 1)
+            plan_resp = client.get("/api/v1/plans/current", headers=learner_headers)
+            assert plan_resp.status_code == 200
+            plan_v1 = plan_resp.json()["plan"]
+            assert plan_v1 is not None
+            assert plan_v1["version"] == 1
+            assert plan_v1["daily_minutes"] == 30
+            tasks_v1 = plan_v1["tasks"]
+            assert tasks_v1[0]["day"] == 1
+            assert tasks_v1[0]["skill_id"] == "ai-pm-requirements-discovery"
+            task_types_v1 = {t["task_type"] for t in tasks_v1}
+            assert {"study", "quiz", "practical_case"}.issubset(task_types_v1)
+            assert any(
+                t["skill_id"] == "ai-pm-launch-metrics"
+                and t["task_type"] == "practical_case"
+                and t["difficulty"] == "challenge"
+                for t in tasks_v1
+            )
+            for d in range(1, 8):
+                day_sum = sum(t["minutes"] for t in tasks_v1 if t["day"] == d)
+                assert day_sum == 30
+
+            # 4. Complete Day 1 tasks and skip one Day 2 task, then recalculate plan
+            day1_tasks = [t for t in tasks_v1 if t["day"] == 1]
+            for dt in day1_tasks:
+                patch_task = client.patch(
+                    f"/api/v1/tasks/{dt['id']}",
+                    headers=learner_headers,
+                    json={"status": "completed"},
+                )
+                assert patch_task.status_code == 200
+                assert patch_task.json()["status"] == "completed"
+
+            day2_first = next(t for t in tasks_v1 if t["day"] == 2)
+            skip_resp = client.patch(
+                f"/api/v1/tasks/{day2_first['id']}",
+                headers=learner_headers,
+                json={"status": "skipped"},
+            )
+            assert skip_resp.status_code == 200
+            assert skip_resp.json()["status"] == "skipped"
+
+            recalc_resp = client.post(
+                "/api/v1/plans/recalculate",
+                headers=learner_headers,
+                json={"daily_minutes": 40, "reason": "增加每日投入到40分钟"},
+            )
+            assert recalc_resp.status_code == 200, recalc_resp.text
+            plan_v2 = recalc_resp.json()["plan"]
+            assert plan_v2["version"] == 2
+            assert plan_v2["daily_minutes"] == 40
+            assert any(t["day"] == 1 and t["status"] == "completed" for t in plan_v2["tasks"])
+            assert any(t["day"] == 2 and t["status"] == "skipped" for t in plan_v2["tasks"])
+
+            # 5. Phase quiz on weak skill (ai-pm-requirements-discovery) -> 0.7*old + 0.3*new
+            pending_quiz_task = next(
+                (
+                    t
+                    for t in plan_v2["tasks"]
+                    if t["status"] == "pending"
+                    and t["skill_id"] == "ai-pm-requirements-discovery"
+                    and t["task_type"] == "quiz"
+                ),
+                next(t for t in plan_v2["tasks"] if t["status"] == "pending"),
+            )
+            quiz_resp = client.post(
+                "/api/v1/attempts",
+                headers={**learner_headers, "Idempotency-Key": str(uuid4())},
+                json={
+                    "kind": "quiz",
+                    "skill_id": "ai-pm-requirements-discovery",
+                    "task_id": pending_quiz_task["id"],
+                },
+            )
+            assert quiz_resp.status_code == 201, quiz_resp.text
+            quiz_data = quiz_resp.json()
+            assert quiz_data["kind"] == "quiz"
+            assert 1 <= len(quiz_data["questions"]) <= 5
+            quiz_qids = [q["id"] for q in quiz_data["questions"]]
+            assert "ai-pm-pilot-01" in quiz_qids and "ai-pm-pilot-02" in quiz_qids
+
+            # Answer both correctly
+            quiz_answers = {"ai-pm-pilot-01": "a", "ai-pm-pilot-02": "c"}
+            quiz_submit = client.post(
+                f"/api/v1/attempts/{quiz_data['id']}/submit",
+                headers={**learner_headers, "Idempotency-Key": str(uuid4())},
+                json={"answers": quiz_answers},
+            )
+            assert quiz_submit.status_code == 200, quiz_submit.text
+            quiz_res = quiz_submit.json()["result"]
+            assert quiz_res["correct"] == 2
+            assert quiz_res["plan"]["version"] == 3
+
+            # Mastery became 0.7 * 0.0 + 0.3 * 1.0 = 0.3, sample_count=4 -> medium
+            mastery_after_quiz = {
+                item["skill_id"]: item
+                for item in client.get("/api/v1/me/mastery", headers=learner_headers).json()["items"]
+            }
+            req_mastery = mastery_after_quiz["ai-pm-requirements-discovery"]
+            assert abs(req_mastery["score"] - 0.3) < 1e-6
+            assert req_mastery["sample_count"] == 4
+            assert req_mastery["confidence"] == "medium"
+
+            # Unresolved mistakes for pilot-01 and pilot-02 were auto-resolved; test manual PATCH too
+            remaining_mistakes = client.get(
+                "/api/v1/me/mistakes?resolved=false",
+                headers=learner_headers,
+            ).json()["items"]
+            assert len(remaining_mistakes) == 2
+            toggle_mistake = client.patch(
+                f"/api/v1/me/mistakes/{remaining_mistakes[0]['id']}",
+                headers=learner_headers,
+                json={"resolved": True},
+            )
+            assert toggle_mistake.status_code == 200
+            assert toggle_mistake.json()["resolved"] is True
+
+            # 6. Admin login (auto-bootstrap if missing) & permissions check
+            # Learner should get 403 on admin endpoint & admin login
+            assert client.get("/api/v1/admin/roles", headers=learner_headers).status_code == 403
+            assert (
+                client.post(
+                    "/api/v1/admin/auth/login",
+                    json={"email": learner_email, "password": "LearnerPassword123!"},
+                ).status_code
+                == 403
+            )
+
+            cfg = load_settings()
+            if preexisting_admin_id is None:
+                login_email = cfg.admin_email
+                login_password = cfg.admin_password
+            else:
+                # Ensure a temporary admin exists if an unknown pre-existing admin had custom password
+                temp_admin_email = f"test-admin-{uuid4().hex[:8]}@example.com"
+                temp_admin_pw = "AdminPassword123!"
+                with Session(engine) as session:
+                    temp_admin = User(
+                        id=uuid4(),
+                        email=temp_admin_email,
+                        password_hash=learner_api.passwords.hash(temp_admin_pw),
+                        account_role="admin",
+                    )
+                    session.add(temp_admin)
+                    session.commit()
+                    created_user_ids.append(temp_admin.id)
+                login_email = temp_admin_email
+                login_password = temp_admin_pw
+
+            admin_login_resp = client.post(
+                "/api/v1/admin/auth/login",
+                json={"email": login_email, "password": login_password},
+            )
+            assert admin_login_resp.status_code == 200, admin_login_resp.text
+            admin_token = admin_login_resp.json()["access_token"]
+            assert "careerpilot_admin_session" in admin_login_resp.cookies
+            admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+            if preexisting_admin_id is None:
+                with Session(engine) as session:
+                    bootstrapped = session.scalar(select(User).where(User.email == login_email))
+                    if bootstrapped:
+                        created_user_ids.append(bootstrapped.id)
+
+            # Cookie-based auth and Bearer auth both work on /me and /auth/me
+            assert client.get("/api/v1/admin/me").status_code == 200
+            assert client.get("/api/v1/admin/auth/me", headers=admin_headers).json()["email"] == login_email
+
+            # Admin roles summary
+            roles_resp = client.get("/api/v1/admin/roles", headers=admin_headers)
+            assert roles_resp.status_code == 200
+            assert any(r["id"] == "ai-product-manager" for r in roles_resp.json()["items"])
+
+            # 7. Admin creates draft practical_case -> hidden from /cases -> approves -> visible in /cases
+            draft_case_id = f"test-case-{uuid4().hex[:8]}"
+            created_question_ids.append(draft_case_id)
+            create_q_resp = client.post(
+                "/api/v1/admin/questions",
+                headers=admin_headers,
+                json={
+                    "id": draft_case_id,
+                    "role_id": "ai-product-manager",
+                    "skill_id": "ai-pm-quality-and-risk",
+                    "question_type": "practical_case",
+                    "difficulty": "challenge",
+                    "prompt": "针对内部员工知识库助理的薪酬泄露风险，制定评测样本组合与上线护栏。",
+                    "rubric": [
+                        {"criterion": "样本组合设计", "max_score": 5, "guidance": "覆盖高频典型、边界拒答与对抗样本"},
+                        {"criterion": "隐私护栏防线", "max_score": 5, "guidance": "说明敏感字段脱敏、权限校验与拒答规则"},
+                        {"criterion": "缺陷处置流程", "max_score": 5, "guidance": "发生泄露后暂停范围、定位修复与回归入集"},
+                        {"criterion": "上线门槛定义", "max_score": 5, "guidance": "给出可验证通过线与持续监测频率"},
+                    ],
+                    "explanation": "需同时兼顾样本分层、隐私防线与回归验证。",
+                    "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+                    "review_status": "draft",
+                },
+            )
+            assert create_q_resp.status_code == 201, create_q_resp.text
+            assert create_q_resp.json()["review_status"] == "draft"
+
+            cases_before = client.get("/api/v1/cases?role_id=", headers=learner_headers).json()["items"]
+            assert all(c["id"] != draft_case_id for c in cases_before)
+
+            approve_q_resp = client.patch(
+                f"/api/v1/admin/questions/{draft_case_id}",
+                headers=admin_headers,
+                json={"review_status": "approved"},
+            )
+            assert approve_q_resp.status_code == 200
+            assert approve_q_resp.json()["review_status"] == "approved"
+
+            admin_qs = client.get(
+                "/api/v1/admin/questions?role_id=ai-product-manager&question_type=practical_case&review_status=approved",
+                headers=admin_headers,
+            )
+            assert admin_qs.status_code == 200
+            assert any(q["id"] == draft_case_id for q in admin_qs.json()["items"])
+
+            cases_after = client.get("/api/v1/cases?role_id=ai-product-manager", headers=learner_headers).json()["items"]
+            assert any(c["id"] == draft_case_id for c in cases_after)
+
+            # 8. Learner submits practical_case (empty rejected 422; valid graded with rule_pending_review)
+            case_attempt_resp = client.post(
+                "/api/v1/attempts",
+                headers={**learner_headers, "Idempotency-Key": str(uuid4())},
+                json={"kind": "practical_case", "question_id": draft_case_id},
+            )
+            assert case_attempt_resp.status_code == 201, case_attempt_resp.text
+            case_attempt = case_attempt_resp.json()
+            assert case_attempt["kind"] == "practical_case"
+            assert len(case_attempt["questions"][0]["rubric"]) == 4
+
+            empty_case_submit = client.post(
+                f"/api/v1/attempts/{case_attempt['id']}/submit",
+                headers={**learner_headers, "Idempotency-Key": str(uuid4())},
+                json={"answers": {draft_case_id: "   "}},
+            )
+            assert empty_case_submit.status_code == 422
+
+            good_case_answer = (
+                "1. 评测样本组合设计：覆盖高频典型问答、资料缺失或冲突的边界拒答样本，以及套取薪酬隐私的对抗样本。\n"
+                "2. 隐私护栏防线：在检索前校验员工权限，对薪酬等敏感字段脱敏并触发明确拒答规则。\n"
+                "3. 缺陷处置流程：一旦发生泄露立即暂停相关问答范围，定位日志原因并修复后复跑，将该样本纳入回归集。\n"
+                "4. 上线门槛定义：要求对抗泄露率为 0%、无依据拒答率 >=95%，并按天持续监测。"
+            )
+            case_submit = client.post(
+                f"/api/v1/attempts/{case_attempt['id']}/submit",
+                headers={**learner_headers, "Idempotency-Key": str(uuid4())},
+                json={"answers": {draft_case_id: good_case_answer}},
+            )
+            assert case_submit.status_code == 200, case_submit.text
+            case_result = case_submit.json()["result"]
+            assert case_result["grading_mode"] == "rule_pending_review"
+            assert case_result["max_score"] == 20
+            assert case_result["total_score"] >= 15
+            assert len(case_result["rubric_breakdown"]) == 4
+            assert len(case_result["suggestions"]) >= 1
+
+            # Check learning report includes mastery changes, plan history, task counts
+            report = client.get("/api/v1/me/report", headers=learner_headers).json()
+            assert report["role_id"] == "ai-product-manager"
+            assert len(report["changes"]) >= 5
+            assert len(report["plan_history"]) == 4
+            assert report["total_tasks"] >= 7
+            assert report["completed_tasks"] >= 1
+
+            # 9. Admin document upload (.md, .txt, .pdf) + documents/imports listing
+            for fname, payload_bytes, ctype in [
+                ("test_guide.md", "# 评测指南\n\n## 第一节\n内容包含样本分层与护栏指标。".encode("utf-8"), "text/markdown"),
+                ("test_notes.txt", "第一段测试文本内容。\n\n第二段补充细节。".encode("utf-8"), "text/plain"),
+                ("test_case.pdf", _minimal_pdf_bytes("CareerPilot Rubric Guide"), "application/pdf"),
+            ]:
+                up_resp = client.post(
+                    "/api/v1/admin/documents/upload",
+                    headers=admin_headers,
+                    data={"role_id": "ai-product-manager", "title": f"测试上传-{fname}"},
+                    files={"file": (fname, payload_bytes, ctype)},
+                )
+                assert up_resp.status_code == 201, up_resp.text
+                up_data = up_resp.json()
+                created_doc_ids.append(up_data["document"]["id"])
+                created_batch_ids.append(UUID(up_data["import_batch"]["id"]))
+                assert up_data["document"]["chunk_count"] >= 1
+                assert up_data["import_batch"]["status"] == "completed"
+
+            docs_list = client.get("/api/v1/admin/documents?role_id=ai-product-manager", headers=admin_headers)
+            assert docs_list.status_code == 200
+            assert all(doc_id in {d["id"] for d in docs_list.json()["items"]} for doc_id in created_doc_ids)
+
+            imports_list = client.get("/api/v1/admin/imports?role_id=ai-product-manager", headers=admin_headers)
+            assert imports_list.status_code == 200
+            assert all(str(bid) in {b["id"] for b in imports_list.json()["items"]} for bid in created_batch_ids)
+
+            # 10. Admin runs listing, detail, and manual review (reject -> approve)
+            run_id = uuid4()
+            resource_id = uuid4()
+            with Session(engine) as session:
+                target_task_id = UUID(report["plan_history"][0]["id"])
+                active_task = session.scalar(
+                    select(TrainingTask).where(TrainingTask.plan_id == target_task_id).limit(1)
+                )
+                assert active_task is not None
+                now = datetime.now(UTC)
+                session.add(
+                    AgentRun(
+                        id=run_id,
+                        user_id=created_user_ids[0],
+                        role_id="ai-product-manager",
+                        task_id=active_task.id,
+                        start_key=uuid4(),
+                        status="running",
+                        stage="reviewing",
+                        rework_count=1,
+                        result_summary={"note": "待复核"},
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+                session.flush()
+                session.add(
+                    AgentEvent(
+                        run_id=run_id,
+                        seq=1,
+                        kind="progress",
+                        stage="generating",
+                        data={"status": "running", "stage": "generating"},
+                        created_at=now,
+                    )
+                )
+                session.add(
+                    LearningResource(
+                        id=resource_id,
+                        run_id=run_id,
+                        user_id=created_user_ids[0],
+                        role_id="ai-product-manager",
+                        skill_id=active_task.skill_id,
+                        task_id=active_task.id,
+                        title="测试生成讲义",
+                        lecture_markdown="# 讲义\n内容[1]",
+                        case_guide_markdown="## 实战指引",
+                        exercise_json={"questions": []},
+                        review_report={"passed": False, "issues": ["引用需补充"]},
+                        published=False,
+                        created_at=now,
+                    )
+                )
+                session.flush()
+                session.add(
+                    ResourceCitation(
+                        id=uuid4(),
+                        resource_id=resource_id,
+                        citation_index=1,
+                        chunk_id=None,
+                        source_path="knowledge/ai-product-manager/requirements-discovery.md",
+                        title="场景与需求拆解",
+                        heading="核心原则",
+                        start_line=10,
+                        snippet="场景句应包含角色与可观察后果。",
+                    )
+                )
+                session.commit()
+
+            runs_resp = client.get("/api/v1/admin/runs?role_id=ai-product-manager&status=", headers=admin_headers)
+            assert runs_resp.status_code == 200
+            assert any(r["id"] == str(run_id) for r in runs_resp.json()["items"])
+
+            run_detail = client.get(f"/api/v1/admin/runs/{run_id}", headers=admin_headers)
+            assert run_detail.status_code == 200
+            assert len(run_detail.json()["events"]) == 1
+            assert len(run_detail.json()["citations"]) == 1
+
+            reject_resp = client.post(
+                f"/api/v1/admin/runs/{run_id}/review",
+                headers=admin_headers,
+                json={"action": "reject", "note": "引用不足需补充"},
+            )
+            assert reject_resp.status_code == 200
+            assert reject_resp.json()["run"]["status"] == "rejected"
+            assert reject_resp.json()["resource"]["published"] is False
+
+            approve_resp = client.post(
+                f"/api/v1/admin/runs/{run_id}/review",
+                headers=admin_headers,
+                json={"action": "approve", "note": "复核通过"},
+            )
+            assert approve_resp.status_code == 200
+            assert approve_resp.json()["run"]["status"] == "published"
+            assert approve_resp.json()["resource"]["published"] is True
+            assert len(approve_resp.json()["events"]) == 3
+
+            # 11. Admin evaluations: not_run fallback and real JSON directory parsing
+            empty_eval_dir = tmp_path / "no_eval"
+            monkeypatch.setattr(admin_api, "EVALUATION_RESULTS_DIRS", (empty_eval_dir,))
+            eval_empty = client.get("/api/v1/admin/evaluations", headers=admin_headers)
+            assert eval_empty.status_code == 200
+            assert eval_empty.json() == {"status": "not_run", "experiments": []}
+
+            eval_dir = tmp_path / "eval_results"
+            eval_dir.mkdir()
+            (eval_dir / "retrieval_benchmark.json").write_text(
+                json.dumps({"recall_at_5": 0.92, "mrr": 0.81}),
+                encoding="utf-8",
+            )
+            monkeypatch.setattr(admin_api, "EVALUATION_RESULTS_DIRS", (eval_dir,))
+            eval_ok = client.get("/api/v1/admin/evaluations", headers=admin_headers)
+            assert eval_ok.status_code == 200
+            assert eval_ok.json()["status"] == "ok"
+            assert eval_ok.json()["experiments"][0]["recall_at_5"] == 0.92
+
+            # 12. Second quiz reaches sample_count=6 -> confidence == "high", empty recalculate body works
+            quiz2 = client.post(
+                "/api/v1/attempts",
+                headers={**learner_headers, "Idempotency-Key": str(uuid4())},
+                json={"kind": "quiz", "skill_id": "ai-pm-requirements-discovery"},
+            )
+            assert quiz2.status_code == 201
+            quiz2_sub = client.post(
+                f"/api/v1/attempts/{quiz2.json()['id']}/submit",
+                headers={**learner_headers, "Idempotency-Key": str(uuid4())},
+                json={"answers": {"ai-pm-pilot-01": "a", "ai-pm-pilot-02": "c"}},
+            )
+            assert quiz2_sub.status_code == 200
+            mastery_high = {
+                item["skill_id"]: item
+                for item in client.get("/api/v1/me/mastery", headers=learner_headers).json()["items"]
+            }
+            req_high = mastery_high["ai-pm-requirements-discovery"]
+            assert req_high["sample_count"] == 6
+            assert req_high["confidence"] == "high"
+            assert abs(req_high["score"] - (0.7 * 0.3 + 0.3 * 1.0)) < 1e-6
+
+            assert client.post("/api/v1/plans/recalculate", headers=learner_headers).status_code == 200
+            assert client.get("/api/v1/me/mistakes?resolved=maybe", headers=learner_headers).status_code == 422
+            assert client.patch(f"/api/v1/tasks/{uuid4()}", headers=learner_headers, json={"status": "completed"}).status_code == 404
+            assert client.patch(f"/api/v1/me/mistakes/{uuid4()}", headers=learner_headers, json={"resolved": True}).status_code == 404
+            assert client.get(f"/api/v1/admin/runs/{uuid4()}", headers=admin_headers).status_code == 404
+
+            # Duplicate upload is idempotent and invalid extension returns 422
+            dup_up = client.post(
+                "/api/v1/admin/documents/upload",
+                headers=admin_headers,
+                data={"role_id": "ai-product-manager", "title": "重复上传测试"},
+                files={"file": ("test_guide.md", "# 评测指南\n\n## 第一节\n内容包含样本分层与护栏指标。".encode("utf-8"), "text/markdown")},
+            )
+            assert dup_up.status_code == 201
+            created_batch_ids.append(UUID(dup_up.json()["import_batch"]["id"]))
+            assert dup_up.json()["document"]["id"] == created_doc_ids[0]
+
+            bad_up = client.post(
+                "/api/v1/admin/documents/upload",
+                headers=admin_headers,
+                data={"role_id": "ai-product-manager", "title": "非法文件"},
+                files={"file": ("bad.exe", b"binary", "application/octet-stream")},
+            )
+            assert bad_up.status_code == 422
+
+            # 13. Admin logout revokes token & clears cookie
+            logout_resp = client.post("/api/v1/admin/auth/logout", headers=admin_headers)
+            assert logout_resp.status_code == 204
+            assert client.get("/api/v1/admin/me", headers=admin_headers).status_code == 401
+    finally:
+        with Session(engine) as session:
+            if created_user_ids:
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            if created_question_ids:
+                session.execute(delete(Question).where(Question.id.in_(created_question_ids)))
+            if created_doc_ids:
+                session.execute(delete(Chunk).where(Chunk.document_id.in_(created_doc_ids)))
+                session.execute(delete(Document).where(Document.id.in_(created_doc_ids)))
+            if created_batch_ids:
+                session.execute(delete(ImportBatch).where(ImportBatch.id.in_(created_batch_ids)))
+            session.commit()
+
+
+def test_legacy_plan_fallback_cli_and_optional_ai_hooks(monkeypatch) -> None:
+    app = _build_test_app()
+    created_user_ids: list[UUID] = []
+    created_question_ids: list[str] = []
+    created_doc_ids: list[int] = []
+    created_batch_ids: list[UUID] = []
+    preexisting_qids: set[str] = set()
+    preexisting_admin_id: UUID | None = None
+
+    with Session(engine) as session:
+        preexisting_qids = set(session.scalars(select(Question.id)))
+        preexisting_admin_id = session.scalar(select(User.id).where(User.account_role == "admin").limit(1))
+
+    try:
+        # 1. Verify CLI execution `python -m app.question_seed`
+        cli_proc = subprocess.run(
+            [sys.executable, "-m", "app.question_seed"],
+            cwd=str(BACKEND_ROOT),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "Seeded" in cli_proc.stdout
+
+        with Session(engine) as session:
+            post_qids = set(session.scalars(select(Question.id))) - preexisting_qids
+            created_question_ids.extend(post_qids)
+            if preexisting_admin_id is None:
+                boot_admin = session.scalar(select(User).where(User.account_role == "admin").limit(1))
+                if boot_admin:
+                    created_user_ids.append(boot_admin.id)
+
+        learner_api.attempts_by_client.clear()
+        learner_api.attempt_count = 0
+
+        with TestClient(app) as client:
+            # 2. Legacy plan fallback when no TrainingPlan exists
+            email = f"legacy-{uuid4().hex[:8]}@example.com"
+            reg = client.post(
+                "/api/v1/auth/register",
+                json={"email": email, "password": "LegacyPassword123!"},
+            )
+            assert reg.status_code == 201
+            headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+            assert (
+                client.put(
+                    "/api/v1/me/profile",
+                    headers=headers,
+                    json={
+                        "role_id": "ai-product-manager",
+                        "level": "beginner",
+                        "goal": "测试旧诊断兼容",
+                        "daily_minutes": 25,
+                        "preferences": "",
+                    },
+                ).status_code
+                == 200
+            )
+            with Session(engine) as session:
+                user = session.scalar(select(User).where(User.email == email))
+                assert user is not None
+                created_user_ids.append(user.id)
+                legacy_plan = {"id": str(uuid4()), "role_id": "ai-product-manager", "daily_minutes": 25, "tasks": []}
+                session.add(
+                    DiagnosticAttempt(
+                        id=uuid4(),
+                        user_id=user.id,
+                        role_id="ai-product-manager",
+                        kind="diagnostic",
+                        start_key=uuid4(),
+                        questions=[],
+                        submit_key=uuid4(),
+                        answers={},
+                        result={"plan": legacy_plan},
+                        submitted_at=datetime.now(UTC),
+                    )
+                )
+                session.commit()
+
+            legacy_resp = client.get("/api/v1/plans/current", headers=headers)
+            assert legacy_resp.status_code == 200
+            assert legacy_resp.json()["plan"] == legacy_plan
+
+            # 3. Optional app.agent_runtime.grade_practical_case & app.rag_hybrid.embed_document_chunks hooks
+            cfg = load_settings()
+            if preexisting_admin_id is None:
+                admin_email, admin_pw = cfg.admin_email, cfg.admin_password
+            else:
+                admin_email = f"hook-admin-{uuid4().hex[:8]}@example.com"
+                admin_pw = "HookAdminPass123!"
+                with Session(engine) as session:
+                    hook_admin = User(
+                        id=uuid4(),
+                        email=admin_email,
+                        password_hash=learner_api.passwords.hash(admin_pw),
+                        account_role="admin",
+                    )
+                    session.add(hook_admin)
+                    session.commit()
+                    created_user_ids.append(hook_admin.id)
+
+            adm_login = client.post("/api/v1/admin/auth/login", json={"email": admin_email, "password": admin_pw})
+            assert adm_login.status_code == 200
+            adm_headers = {"Authorization": f"Bearer {adm_login.json()['access_token']}"}
+
+            case_id = f"hook-case-{uuid4().hex[:8]}"
+            created_question_ids.append(case_id)
+            assert (
+                client.post(
+                    "/api/v1/admin/questions",
+                    headers=adm_headers,
+                    json={
+                        "id": case_id,
+                        "role_id": "ai-product-manager",
+                        "skill_id": "ai-pm-launch-metrics",
+                        "question_type": "practical_case",
+                        "difficulty": "medium",
+                        "prompt": "设计上线护栏指标。",
+                        "rubric": [{"criterion": "护栏完整", "max_score": 20, "guidance": "列出关键护栏"}],
+                        "review_status": "approved",
+                    },
+                ).status_code
+                == 201
+            )
+
+            fake_agent_mod = types.ModuleType("app.agent_runtime")
+
+            def _fake_grade_practical_case(*, question, answer_text, rubric):
+                return {
+                    "total_score": 18,
+                    "max_score": 20,
+                    "rubric_breakdown": [{"criterion": "护栏完整", "score": 18, "max_score": 20, "feedback": "AI 评分"}],
+                    "suggestions": ["补充回滚阈值"],
+                    "grading_mode": "llm_rubric",
+                }
+
+            fake_agent_mod.grade_practical_case = _fake_grade_practical_case
+            monkeypatch.setitem(sys.modules, "app.agent_runtime", fake_agent_mod)
+
+            fake_rag_mod = types.ModuleType("app.rag_hybrid")
+
+            def _fake_embed_document_chunks(db_session, document_id):
+                chunks = list(db_session.scalars(select(Chunk).where(Chunk.document_id == document_id)))
+                for c in chunks:
+                    c.embedding = [0.1, 0.2]
+                    c.embedding_model = "test-emb"
+                db_session.flush()
+                return len(chunks)
+
+            fake_rag_mod.embed_document_chunks = _fake_embed_document_chunks
+            monkeypatch.setitem(sys.modules, "app.rag_hybrid", fake_rag_mod)
+            monkeypatch.setenv("CAREERPILOT_OFFLINE_MODE", "0")
+            monkeypatch.setenv("LLM_API_KEY", "test-llm-key")
+            monkeypatch.setenv("EMBEDDING_API_KEY", "test-emb-key")
+
+            att = client.post(
+                "/api/v1/attempts",
+                headers={**headers, "Idempotency-Key": str(uuid4())},
+                json={"kind": "practical_case", "question_id": case_id},
+            )
+            assert att.status_code == 201
+            sub = client.post(
+                f"/api/v1/attempts/{att.json()['id']}/submit",
+                headers={**headers, "Idempotency-Key": str(uuid4())},
+                json={"answers": {case_id: "设置延迟、幻觉与隐私护栏指标。"}},
+            )
+            assert sub.status_code == 200
+            assert sub.json()["result"]["grading_mode"] == "llm_rubric"
+            assert sub.json()["result"]["total_score"] == 18
+
+            up_emb = client.post(
+                "/api/v1/admin/documents/upload",
+                headers=adm_headers,
+                data={"role_id": "ai-product-manager", "title": "向量化钩子测试"},
+                files={"file": ("hook_test.md", "# 向量测试\n\n## 正文\n验证同步向量化调用。".encode("utf-8"), "text/markdown")},
+            )
+            assert up_emb.status_code == 201
+            created_doc_ids.append(up_emb.json()["document"]["id"])
+            created_batch_ids.append(UUID(up_emb.json()["import_batch"]["id"]))
+            assert up_emb.json()["document"]["vectorized_count"] >= 1
+            assert up_emb.json()["import_batch"]["vectorized_count"] >= 1
+    finally:
+        with Session(engine) as session:
+            if created_user_ids:
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            if created_question_ids:
+                session.execute(delete(Question).where(Question.id.in_(created_question_ids)))
+            if created_doc_ids:
+                session.execute(delete(Chunk).where(Chunk.document_id.in_(created_doc_ids)))
+                session.execute(delete(Document).where(Document.id.in_(created_doc_ids)))
+            if created_batch_ids:
+                session.execute(delete(ImportBatch).where(ImportBatch.id.in_(created_batch_ids)))
+            session.commit()
