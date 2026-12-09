@@ -7,14 +7,50 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val debugApiBaseUrl = providers.gradleProperty("careerpilotDebugApiBaseUrl")
-    .orElse("http://10.0.2.2:8012/api/v1")
+fun validateApiBaseUrl(rawUrl: String, allowedSchemes: Set<String>, propertyName: String): String {
+    val normalized = rawUrl.trim().trimEnd('/')
+    val uri = runCatching { URI(normalized) }.getOrNull()
+    require(
+        '"' !in normalized &&
+            '\\' !in normalized &&
+            uri != null &&
+            uri.scheme?.lowercase() in allowedSchemes &&
+            !uri.host.isNullOrBlank() &&
+            uri.path.orEmpty().endsWith("/api/v1") &&
+            uri.query == null &&
+            uri.fragment == null,
+    ) {
+        "$propertyName must be a ${allowedSchemes.joinToString("/") { it.uppercase() }} URL ending in /api/v1"
+    }
+    return normalized
+}
+
+val debugApiBaseUrl = validateApiBaseUrl(
+    rawUrl = providers.gradleProperty("careerpilotDebugApiBaseUrl")
+        .orElse("http://10.0.2.2:8012/api/v1")
+        .get(),
+    allowedSchemes = setOf("http", "https"),
+    propertyName = "careerpilotDebugApiBaseUrl",
+)
+
+val rawReleaseApiBaseUrl = providers.gradleProperty("careerpilotReleaseApiBaseUrl")
+    .orElse("")
     .get()
+    .trim()
     .trimEnd('/')
-val debugApiUri = URI(debugApiBaseUrl)
-require(debugApiUri.scheme in listOf("http", "https") && debugApiUri.host != null &&
-    debugApiUri.path.endsWith("/api/v1") && debugApiUri.query == null && debugApiUri.fragment == null) {
-    "careerpilotDebugApiBaseUrl must be an HTTP(S) URL ending in /api/v1"
+val releaseTaskRequested = gradle.startParameter.taskNames.any { taskName ->
+    val leaf = taskName.substringAfterLast(':')
+    leaf.contains("Release", ignoreCase = true) ||
+        leaf in setOf("assemble", "bundle", "build", "check", "lint")
+}
+val releaseApiBaseUrl = if (releaseTaskRequested || rawReleaseApiBaseUrl.isNotEmpty()) {
+    validateApiBaseUrl(
+        rawUrl = rawReleaseApiBaseUrl,
+        allowedSchemes = setOf("https"),
+        propertyName = "careerpilotReleaseApiBaseUrl",
+    )
+} else {
+    ""
 }
 
 android {
@@ -38,6 +74,7 @@ android {
         }
         release {
             isMinifyEnabled = false
+            buildConfigField("String", "API_BASE_URL", "\"$releaseApiBaseUrl\"")
             manifestPlaceholders["usesCleartextTraffic"] = "false"
         }
     }
@@ -69,7 +106,10 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

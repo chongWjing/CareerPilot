@@ -1,0 +1,478 @@
+package com.careerpilot.app
+
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
+
+class ApiParsingTest {
+
+    @Test
+    fun sseLineParser_parsesEventsCommentsMultilineDataAndLastEventId() {
+        val parser = SseLineParser()
+
+        // Heartbeat comment and empty line should emit nothing
+        assertNull(parser.onLine(": keep-alive\r"))
+        assertNull(parser.onLine(""))
+
+        // First event with id, event, multi-line data
+        assertNull(parser.onLine("id: 1"))
+        assertNull(parser.onLine("event: progress"))
+        assertNull(parser.onLine("data: {\"run_id\":\"r1\","))
+        assertNull(parser.onLine("data: \"stage\":\"generating\"}"))
+        val first = parser.onLine("")
+        assertNotNull(first)
+        assertEquals("1", first?.id)
+        assertEquals("progress", first?.event)
+        assertEquals("{\"run_id\":\"r1\",\n\"stage\":\"generating\"}", first?.data)
+        assertEquals("1", parser.lastEventId)
+
+        // Second event omits id -> lastEventId remains "1"
+        assertNull(parser.onLine("event: delta"))
+        assertNull(parser.onLine("data:{\"text\":\"hello\"}"))
+        val second = parser.onLine("")
+        assertNotNull(second)
+        assertNull(second?.id)
+        assertEquals("delta", second?.event)
+        assertEquals("{\"text\":\"hello\"}", second?.data)
+        assertEquals("1", parser.lastEventId)
+
+        // Third event updates id and flushes on EOF finish()
+        assertNull(parser.onLine("id: 2"))
+        assertNull(parser.onLine("event: done"))
+        assertNull(parser.onLine("data: {\"status\":\"published\"}"))
+        val third = parser.finish()
+        assertNotNull(third)
+        assertEquals("2", third?.id)
+        assertEquals("done", third?.event)
+        assertEquals("2", parser.lastEventId)
+    }
+
+    @Test
+    fun decodeMasteryResponse_parsesScoresConfidenceAndWeights() {
+        val json = """
+            {
+              "role_id": "ai-product-manager",
+              "items": [
+                {
+                  "skill_id": "requirements-discovery",
+                  "skill_name": "场景与需求拆解",
+                  "score": 0.65,
+                  "target_mastery": 0.85,
+                  "weight": 1.2,
+                  "sample_count": 4,
+                  "confidence": "medium",
+                  "updated_at": "2026-12-09T01:00:00Z"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val result = decodeMasteryResponse(json)
+        assertEquals("ai-product-manager", result.roleId)
+        assertEquals(1, result.items.size)
+        val item = result.items[0]
+        assertEquals("requirements-discovery", item.skillId)
+        assertEquals("场景与需求拆解", item.skillName)
+        assertEquals(0.65, item.score, 0.001)
+        assertEquals(0.85, item.targetMastery, 0.001)
+        assertEquals(1.2, item.weight, 0.001)
+        assertEquals(4, item.sampleCount)
+        assertEquals("medium", item.confidence)
+    }
+
+    @Test
+    fun decodeTrainingPlan_parsesV1FieldsAndTasks() {
+        val json = JSONObject(
+            """
+            {
+              "id": "plan-1",
+              "role_id": "ai-product-manager",
+              "version": 3,
+              "daily_minutes": 60,
+              "replan_reason": "阶段测验后优先补齐上线指标",
+              "tasks": [
+                {
+                  "id": "task-1",
+                  "day": 1,
+                  "skill_id": "launch-metrics",
+                  "skill_name": "上线指标",
+                  "task_type": "practical_case",
+                  "title": "设计灰度方案",
+                  "activity": "结合知识库助理编写灰度门槛与回滚指标",
+                  "minutes": 35,
+                  "difficulty": "challenge",
+                  "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+                  "status": "pending"
+                },
+                {
+                  "id": "task-2",
+                  "day": 2,
+                  "skill_id": "ai-feature-design",
+                  "skill_name": "AI 功能设计",
+                  "task_type": "study",
+                  "title": "不确定性呈现设计",
+                  "activity": "阅读讲义并整理拒答边界",
+                  "minutes": 25,
+                  "difficulty": "basic",
+                  "source_path": null,
+                  "status": "completed"
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+
+        val plan = decodeTrainingPlan(json)
+        assertEquals("plan-1", plan.id)
+        assertEquals(3, plan.version)
+        assertEquals(60, plan.dailyMinutes)
+        assertEquals("阶段测验后优先补齐上线指标", plan.replanReason)
+        assertEquals(2, plan.tasks.size)
+        assertEquals("practical_case", plan.tasks[0].taskType)
+        assertEquals("challenge", plan.tasks[0].difficulty)
+        assertEquals("pending", plan.tasks[0].status)
+        assertEquals("knowledge/ai-product-manager/launch-metrics.md", plan.tasks[0].sourcePath)
+        assertNull(plan.tasks[1].sourcePath)
+        assertEquals("completed", plan.tasks[1].status)
+    }
+
+    @Test
+    fun decodePracticalCaseResult_parsesRubricBreakdownAndGradingMode() {
+        val attemptJson = """
+            {
+              "id": "attempt-9",
+              "role_id": "ai-product-manager",
+              "kind": "practical_case",
+              "task_id": "task-1",
+              "status": "completed",
+              "questions": [
+                {
+                  "id": "case-q1",
+                  "skill_id": "launch-metrics",
+                  "skill_name": "上线指标",
+                  "difficulty": "medium",
+                  "prompt": "分析引用有效性下降后的排查动作",
+                  "rubric": [
+                    {"criterion": "定位质量退化", "max_score": 5, "guidance": "不得判为受欢迎"}
+                  ]
+                }
+              ],
+              "result": {
+                "total_score": 14.5,
+                "max_score": 20,
+                "grading_mode": "rule_pending_review",
+                "rubric_breakdown": [
+                  {"criterion": "定位质量退化", "score": 4.5, "max_score": 5, "comment": "准确指出质量退化"},
+                  {"criterion": "灰度与回滚", "score": 3.0, "max_score": 5, "comment": "建议补充采样窗口"}
+                ],
+                "suggestions": [
+                  "明确对比上线前人工基线",
+                  "补充触发回滚的定量护栏"
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val attempt = decodeTrainingAttempt(attemptJson)
+        assertEquals("practical_case", attempt.kind)
+        assertEquals("completed", attempt.status)
+        assertEquals(1, attempt.questions.size)
+        assertEquals(1, attempt.questions[0].rubric.size)
+        val result = attempt.result
+        assertNotNull(result)
+        assertEquals("rule_pending_review", result?.gradingMode)
+        assertEquals(14.5, result?.totalScore ?: 0.0, 0.001)
+        assertEquals(20.0, result?.maxScore ?: 0.0, 0.001)
+        assertEquals(2, result?.rubricBreakdown?.size)
+        assertEquals("准确指出质量退化", result?.rubricBreakdown?.get(0)?.comment)
+        assertEquals(2, result?.suggestions?.size)
+    }
+
+    @Test
+    fun decodeTutorEventsAndResource_parsesMetaDoneAndCitations() {
+        val meta = decodeTutorMetaEvent(
+            """
+            {
+              "conversation_id": "conv-1",
+              "message_id": "msg-2",
+              "client_message_id": "c-1",
+              "retrieval_mode": "hybrid",
+              "citations": [
+                {
+                  "id": "cit-1",
+                  "citation_index": 1,
+                  "chunk_id": 12,
+                  "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+                  "title": "上线指标",
+                  "heading": "指标分三层",
+                  "start_line": 18,
+                  "snippet": "护栏指标用于兜底安全线"
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals("conv-1", meta.conversationId)
+        assertEquals("msg-2", meta.messageId)
+        assertEquals("hybrid", meta.retrievalMode)
+        assertEquals(1, meta.citations.size)
+        assertEquals(12, meta.citations[0].chunkId)
+
+        val done = decodeTutorDoneEvent(
+            """
+            {
+              "message_id": "msg-2",
+              "status": "completed",
+              "citations": [
+                {
+                  "citation_index": 1,
+                  "chunk_id": 12,
+                  "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+                  "title": "上线指标",
+                  "heading": "指标分三层",
+                  "start_line": 18,
+                  "snippet": "护栏指标用于兜底安全线"
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals("completed", done.status)
+        assertEquals(1, done.citations.size)
+
+        val resource = decodeLearningResourceDetail(
+            """
+            {
+              "id": "res-7",
+              "run_id": "run-7",
+              "title": "上线指标讲义",
+              "lecture_markdown": "# 指标分层\n正文内容",
+              "case_guide_markdown": "## 实战步骤\n1. 先看驱动指标",
+              "exercise_json": {"questions": [{"id": "ex-1", "prompt": "测试题"}]},
+              "review_report": {"passed": true, "rework_count": 0},
+              "published": true,
+              "manual_review_note": null,
+              "citations": [
+                {
+                  "id": "rc-1",
+                  "citation_index": 1,
+                  "chunk_id": 12,
+                  "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+                  "title": "上线指标",
+                  "heading": "北极星指标",
+                  "start_line": 42,
+                  "snippet": "不能只看会话量增长"
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals("res-7", resource.id)
+        assertTrue(resource.published)
+        assertTrue(resource.lectureMarkdown.contains("指标分层"))
+        assertTrue(resource.exerciseJsonText.contains("ex-1"))
+        assertTrue(resource.reviewReportText.contains("passed"))
+        assertNull(resource.manualReviewNote)
+        assertEquals(1, resource.citations.size)
+        assertEquals(42, resource.citations[0].startLine)
+    }
+
+    @Test
+    fun parseApiError_supportsMessageAndFastApiDetailShapes() {
+        val codeMsg = parseApiError(
+            503,
+            """{"code":"llm_not_configured","message":"模型密钥未配置，请设置 .env 中的 LLM_API_KEY"}""",
+            "/runs",
+            true,
+        )
+        assertEquals("模型密钥未配置，请设置 .env 中的 LLM_API_KEY", codeMsg.message)
+        assertEquals("llm_not_configured", codeMsg.code)
+
+        val detailString = parseApiError(409, """{"detail":"该诊断已经提交"}""", "/attempts/1/submit", true)
+        assertEquals("该诊断已经提交", detailString.message)
+
+        val conflictMsgId = parseApiError(
+            409,
+            """{"code":"duplicate_message","message":"消息已存在","message_id":"msg-88"}""",
+            "/conversations/1/messages",
+            true,
+        )
+        assertEquals("msg-88", conflictMsgId.messageId)
+
+        val validationArr = parseApiError(
+            422,
+            """{"detail":[{"loc":["body","daily_minutes"],"msg":"Input should be <= 480"}]}""",
+            "/plans/recalculate",
+            true,
+        )
+        assertEquals("Input should be <= 480", validationArr.message)
+    }
+
+    @Test
+    fun api_streamsRunAndTutorSseWithReconnectAndExecutesPatch() = runBlocking {
+        val seenLastEventIds = mutableListOf<String?>()
+        val seenMethods = mutableListOf<String>()
+        val seenBodies = mutableListOf<String>()
+
+        val serverSocket = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
+        val serverThread = thread(isDaemon = true) {
+            while (!serverSocket.isClosed) {
+                val client = try {
+                    serverSocket.accept()
+                } catch (_: Exception) {
+                    break
+                }
+                client.use { sock ->
+                    val input = BufferedInputStream(sock.getInputStream())
+                    val requestLine = readLineAscii(input) ?: return@use
+                    val parts = requestLine.split(' ')
+                    val method = parts.getOrElse(0) { "" }
+                    val path = parts.getOrElse(1) { "" }
+                    seenMethods += method
+
+                    val headers = mutableMapOf<String, String>()
+                    while (true) {
+                        val line = readLineAscii(input) ?: break
+                        if (line.isEmpty()) break
+                        val colon = line.indexOf(':')
+                        if (colon > 0) {
+                            headers[line.substring(0, colon).trim().lowercase()] =
+                                line.substring(colon + 1).trim()
+                        }
+                    }
+                    val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
+                    val reqBody = if (contentLength > 0) {
+                        readExact(input, contentLength).toString(Charsets.UTF_8)
+                    } else {
+                        ""
+                    }
+                    seenBodies += reqBody
+
+                    val (contentType, respBody) = when {
+                        path.endsWith("/runs/run-1/events") -> {
+                            val lastId = headers["last-event-id"]
+                            seenLastEventIds += lastId
+                            val sse = if (lastId == null) {
+                                "id: 1\nevent: progress\ndata: {\"run_id\":\"run-1\",\"seq\":1,\"status\":\"running\",\"stage\":\"retrieving\"}\n\n"
+                            } else {
+                                "id: 1\nevent: progress\ndata: {\"run_id\":\"run-1\",\"seq\":1,\"status\":\"running\",\"stage\":\"retrieving\"}\n\n" +
+                                    "id: 2\nevent: done\ndata: {\"run_id\":\"run-1\",\"seq\":2,\"status\":\"published\",\"stage\":\"done\",\"resource_id\":\"res-1\"}\n\n"
+                            }
+                            "text/event-stream; charset=utf-8" to sse
+                        }
+                        path.endsWith("/conversations/c-1/messages") -> {
+                            val sse = "event: meta\ndata: {\"conversation_id\":\"c-1\",\"message_id\":\"m-1\",\"client_message_id\":\"cm-1\",\"retrieval_mode\":\"hybrid\",\"citations\":[]}\n\n" +
+                                "event: delta\ndata: {\"text\":\"你好\"}\n\n" +
+                                "event: delta\ndata: {\"text\":\"，请看引用\"}\n\n" +
+                                "event: done\ndata: {\"message_id\":\"m-1\",\"status\":\"completed\",\"citations\":[]}\n\n"
+                            "text/event-stream; charset=utf-8" to sse
+                        }
+                        path.endsWith("/tasks/t-1") -> {
+                            "application/json; charset=utf-8" to """
+                                {
+                                  "id": "t-1",
+                                  "day": 1,
+                                  "skill_id": "s-1",
+                                  "skill_name": "上线指标",
+                                  "task_type": "quiz",
+                                  "title": "阶段测验",
+                                  "activity": "完成测验",
+                                  "minutes": 20,
+                                  "difficulty": "medium",
+                                  "source_path": null,
+                                  "status": "completed"
+                                }
+                            """.trimIndent()
+                        }
+                        else -> "application/json" to "{}"
+                    }
+
+                    val bodyBytes = respBody.toByteArray(Charsets.UTF_8)
+                    val head = (
+                        "HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: $contentType\r\n" +
+                            "Content-Length: ${bodyBytes.size}\r\n" +
+                            "Connection: close\r\n\r\n"
+                        ).toByteArray(Charsets.US_ASCII)
+                    sock.getOutputStream().apply {
+                        write(head)
+                        write(bodyBytes)
+                        flush()
+                    }
+                }
+            }
+        }
+
+        try {
+            val api = CareerPilotApi("http://127.0.0.1:${serverSocket.localPort}/api/v1")
+
+            // 1. Run SSE drop + Last-Event-ID reconnect deduplication
+            val firstPass = api.streamRunEvents("tok", "run-1", lastEventId = 0).toList()
+            assertEquals(2, firstPass.size)
+            assertEquals(1, (firstPass[0] as RunStreamEvent.Frame).event.seq)
+            val firstEnd = firstPass[1] as RunStreamEvent.End
+            assertEquals(1, firstEnd.lastSeq)
+            assertFalse(firstEnd.reachedTerminal)
+
+            val secondPass = api.streamRunEvents("tok", "run-1", lastEventId = firstEnd.lastSeq).toList()
+            assertEquals(listOf(null, "1"), seenLastEventIds)
+            assertEquals(2, secondPass.size)
+            val frame2 = (secondPass[0] as RunStreamEvent.Frame).event
+            assertEquals(2, frame2.seq)
+            assertEquals("published", frame2.status)
+            assertEquals("res-1", frame2.resourceId)
+            assertTrue((secondPass[1] as RunStreamEvent.End).reachedTerminal)
+
+            // 2. Tutor SSE streaming meta/delta/done
+            val tutorEvents = api.streamTutorMessage("tok", "c-1", "cm-1", "hi").toList()
+            assertEquals(4, tutorEvents.size)
+            assertTrue(tutorEvents[0] is TutorStreamEvent.Meta)
+            assertEquals("你好", (tutorEvents[1] as TutorStreamEvent.Delta).text)
+            assertEquals("，请看引用", (tutorEvents[2] as TutorStreamEvent.Delta).text)
+            assertEquals("completed", (tutorEvents[3] as TutorStreamEvent.Done).status)
+
+            // 3. PATCH task status via fallback socket transport
+            val updatedTask = api.updateTaskStatus("tok", "t-1", "completed")
+            assertEquals("completed", updatedTask.status)
+            assertTrue("PATCH" in seenMethods)
+            assertTrue(seenBodies.last().contains("\"completed\""))
+        } finally {
+            serverSocket.close()
+            serverThread.join(1_000)
+        }
+    }
+
+    private fun readLineAscii(input: InputStream): String? {
+        val out = ByteArrayOutputStream()
+        while (true) {
+            val b = input.read()
+            if (b == -1) return if (out.size() == 0) null else out.toByteArray().toString(Charsets.US_ASCII)
+            if (b == '\n'.code) break
+            if (b != '\r'.code) out.write(b)
+        }
+        return out.toByteArray().toString(Charsets.US_ASCII)
+    }
+
+    private fun readExact(input: InputStream, length: Int): ByteArray {
+        val buf = ByteArray(length)
+        var offset = 0
+        while (offset < length) {
+            val n = input.read(buf, offset, length - offset)
+            if (n == -1) break
+            offset += n
+        }
+        return if (offset == length) buf else buf.copyOf(offset)
+    }
+}
