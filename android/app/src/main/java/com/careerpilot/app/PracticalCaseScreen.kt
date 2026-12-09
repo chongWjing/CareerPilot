@@ -1,0 +1,465 @@
+package com.careerpilot.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import java.util.Locale
+import java.util.UUID
+
+@Composable
+internal fun PracticalCaseScreen(
+    api: CareerPilotApi,
+    token: String,
+    roleId: String,
+    initialSkillId: String?,
+    initialTaskId: String?,
+    initialQuestionId: String?,
+    onBack: () -> Unit,
+    onDataChanged: () -> Unit,
+    onViewPlan: () -> Unit,
+    onUnauthorized: suspend (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var reloadKey by remember { mutableIntStateOf(0) }
+    var cases by remember { mutableStateOf<List<PracticalCaseSummary>>(emptyList()) }
+    var casesLoaded by remember { mutableStateOf(false) }
+
+    var attemptId by rememberSaveable { mutableStateOf<String?>(null) }
+    var startKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var submitKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var draftAnswer by rememberSaveable { mutableStateOf("") }
+    var attempt by remember { mutableStateOf<TrainingAttempt?>(null) }
+
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    suspend fun runRequest(block: suspend () -> Unit) {
+        error = null
+        try {
+            block()
+        } catch (failure: CareerPilotApiException) {
+            if (failure.status == 401) onUnauthorized(failure.message) else error = failure.message
+        } finally {
+            busy = false
+        }
+    }
+
+    fun openAttempt(next: TrainingAttempt) {
+        attempt = next
+        attemptId = next.id
+        if (next.result != null) onDataChanged()
+    }
+
+    fun startCaseAttempt(skillId: String?, taskId: String?, questionId: String?) {
+        val key = UUID.randomUUID().toString()
+        startKey = key
+        attemptId = null
+        submitKey = null
+        draftAnswer = ""
+        attempt = null
+        busy = true
+        scope.launch {
+            runRequest {
+                openAttempt(
+                    api.startAttempt(
+                        token = token,
+                        kind = "practical_case",
+                        idempotencyKey = key,
+                        skillId = skillId,
+                        taskId = taskId,
+                        questionId = questionId,
+                    ),
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(roleId, reloadKey) {
+        runRequest {
+            cases = api.cases(token = token, roleId = roleId)
+            casesLoaded = true
+            val savedId = attemptId
+            val pendingStart = startKey
+            if (savedId != null) {
+                try {
+                    openAttempt(api.getAttempt(token, savedId))
+                } catch (failure: CareerPilotApiException) {
+                    if (failure.status != 404) throw failure
+                    attemptId = null
+                    startKey = null
+                    submitKey = null
+                }
+            } else if (pendingStart != null) {
+                openAttempt(
+                    api.startAttempt(
+                        token = token,
+                        kind = "practical_case",
+                        idempotencyKey = pendingStart,
+                        skillId = initialSkillId,
+                        taskId = initialTaskId,
+                        questionId = initialQuestionId,
+                    ),
+                )
+            } else if (initialTaskId != null || initialQuestionId != null) {
+                val key = UUID.randomUUID().toString()
+                startKey = key
+                openAttempt(
+                    api.startAttempt(
+                        token = token,
+                        kind = "practical_case",
+                        idempotencyKey = key,
+                        skillId = initialSkillId,
+                        taskId = initialTaskId,
+                        questionId = initialQuestionId,
+                    ),
+                )
+            }
+        }
+    }
+
+    BackHandler(enabled = !busy) {
+        if (attempt != null && initialTaskId == null) {
+            attempt = null
+            attemptId = null
+            startKey = null
+            submitKey = null
+        } else {
+            onBack()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        ScreenHeader(
+            title = "岗位实战任务",
+            subtitle = "阅读评分规范（Rubric），提交结构化实战方案并获取逐条反馈",
+            onBack = {
+                if (attempt != null && initialTaskId == null) {
+                    attempt = null
+                    attemptId = null
+                    startKey = null
+                    submitKey = null
+                } else {
+                    onBack()
+                }
+            },
+            backEnabled = !busy,
+        )
+        if (busy || (!casesLoaded && error == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
+        error?.let {
+            ErrorBanner(
+                message = it,
+                onRetry = if (!casesLoaded) ({ reloadKey++ }) else null,
+                onDismiss = { error = null },
+            )
+        }
+
+        val currentAttempt = attempt
+        val result = currentAttempt?.result
+        when {
+            !casesLoaded && currentAttempt == null -> Unit
+            currentAttempt == null -> {
+                if (cases.isEmpty()) {
+                    EmptyStateCard(
+                        title = "暂无已审核发布的岗位实战案例",
+                        description = "管理员在工作台审核发布实战案例后，即可在此阅读评分规范并提交作答。",
+                    )
+                } else {
+                    cases.forEach { item ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (item.skillName.isNotBlank()) StatusBadge(item.skillName, BadgeTone.PRIMARY)
+                                    StatusBadge(formatDifficultyLabel(item.difficulty), BadgeTone.NEUTRAL)
+                                }
+                                Text(item.prompt, style = MaterialTheme.typography.bodyLarge)
+                                if (item.rubric.isNotEmpty()) {
+                                    val totalMax = item.rubric.sumOf { r -> r.maxScore }
+                                    Text(
+                                        "评分维度（${item.rubric.size} 项 · 满分 $totalMax 分）：" +
+                                            item.rubric.joinToString("、") { "${it.criterion}(${it.maxScore}分)" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                item.sourcePath?.let { path ->
+                                    Text(
+                                        "参考材料：$path",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Button(
+                                    enabled = !busy,
+                                    onClick = {
+                                        startCaseAttempt(
+                                            skillId = item.skillId.ifBlank { null },
+                                            taskId = initialTaskId,
+                                            questionId = item.id,
+                                        )
+                                    },
+                                ) {
+                                    Text("查看评分规范并作答")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            else -> {
+                val question = currentAttempt.questions.firstOrNull()
+                if (question == null) {
+                    EmptyStateCard(
+                        title = "未加载到实战题目",
+                        description = "请返回案例列表重试。",
+                        actionLabel = "返回列表",
+                        onAction = {
+                            attempt = null
+                            attemptId = null
+                        },
+                    )
+                } else {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (question.skillName.isNotBlank()) StatusBadge(question.skillName, BadgeTone.PRIMARY)
+                                if (question.difficulty.isNotBlank()) {
+                                    StatusBadge(formatDifficultyLabel(question.difficulty), BadgeTone.NEUTRAL)
+                                }
+                            }
+                            Text("案例任务", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(question.prompt, style = MaterialTheme.typography.bodyLarge)
+                            question.sourcePath?.let { path ->
+                                Text(
+                                    "参考资料：$path",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    if (question.rubric.isNotEmpty()) {
+                        Text("评分规范（Rubric）", style = MaterialTheme.typography.titleMedium)
+                        question.rubric.forEachIndexed { idx, criterion ->
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            "${idx + 1}. ${criterion.criterion}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        StatusBadge("满分 ${criterion.maxScore} 分", BadgeTone.PRIMARY)
+                                    }
+                                    if (criterion.guidance.isNotBlank()) {
+                                        Text(criterion.guidance, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (result == null) {
+                        OutlinedTextField(
+                            value = draftAnswer,
+                            onValueChange = { if (submitKey == null) draftAnswer = it.take(6000) },
+                            label = { Text("你的实战方案作答") },
+                            placeholder = { Text("建议按评分规范逐条结构化作答…") },
+                            supportingText = { Text("${draftAnswer.length} / 6000 字") },
+                            minLines = 6,
+                            maxLines = 14,
+                            enabled = !busy && submitKey == null,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Button(
+                            enabled = !busy && draftAnswer.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                val key = submitKey ?: UUID.randomUUID().toString().also { submitKey = it }
+                                busy = true
+                                scope.launch {
+                                    runRequest {
+                                        openAttempt(
+                                            api.submitAttempt(
+                                                token = token,
+                                                attemptId = currentAttempt.id,
+                                                idempotencyKey = key,
+                                                answers = mapOf(question.id to draftAnswer.trim()),
+                                            ),
+                                        )
+                                    }
+                                }
+                            },
+                        ) {
+                            Text(if (submitKey == null) "提交实战方案" else "重试提交")
+                        }
+                    } else {
+                        PracticalCaseResultSection(result = result)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = onViewPlan,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("查看更新后计划")
+                            }
+                            Button(
+                                onClick = {
+                                    attempt = null
+                                    attemptId = null
+                                    startKey = null
+                                    submitKey = null
+                                    draftAnswer = ""
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("返回案例列表")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PracticalCaseResultSection(result: AttemptResult) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("实战评分结果", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                val mode = result.gradingMode
+                if (!mode.isNullOrBlank()) {
+                    StatusBadge(
+                        if (mode == "rule_pending_review") "规则校验 · 待人工复核" else "AI Rubric 评分",
+                        if (mode == "rule_pending_review") BadgeTone.WARNING else BadgeTone.SUCCESS,
+                    )
+                }
+            }
+            if (result.totalScore != null && result.maxScore != null) {
+                Text(
+                    "总分：${formatScore(result.totalScore)} / ${formatScore(result.maxScore)}",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            if (result.gradingMode == "rule_pending_review") {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    ),
+                ) {
+                    Text(
+                        "提示：服务端未配置大模型密钥（LLM_API_KEY），本次采用确定性规则覆盖检查评分，已标记为待人工复核队列，不伪造 AI 评语。",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    if (result.rubricBreakdown.isNotEmpty()) {
+        Text("分项评分明细", style = MaterialTheme.typography.titleMedium)
+        result.rubricBreakdown.forEach { item ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            item.criterion,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        StatusBadge("${formatScore(item.score)} / ${formatScore(item.maxScore)}", BadgeTone.PRIMARY)
+                    }
+                    if (item.comment.isNotBlank()) {
+                        Text(item.comment, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+    }
+
+    if (result.suggestions.isNotEmpty()) {
+        Text("改进建议", style = MaterialTheme.typography.titleMedium)
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                result.suggestions.forEachIndexed { idx, suggestion ->
+                    Text("${idx + 1}. $suggestion", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
+
+    result.plan?.let { PlanSummary(it) }
+}
+
+private fun formatScore(value: Double): String =
+    if (value % 1.0 == 0.0) value.toInt().toString() else String.format(Locale.US, "%.1f", value)
