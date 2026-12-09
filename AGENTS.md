@@ -84,6 +84,7 @@ Muse 可先领取 CP-14，CP-15 可另轮交付。其他助手可独立复核 CP
 | CP-26 | 学员注册、登录与学习画像 | 完成 | CodexLocal | 已实现后端会话和 Android 画像界面。本机实测双账号隔离、重新登录读回、限流与退出撤销，调试 APK 构建和签名校验通过 |
 | CP-27 | 主岗位诊断与七天训练计划 | 完成 | CodexLocal | 复用 StudyMate 错因汇总，接入 8 道试用题及持久化计划。本机验证答案隐藏、账号隔离、重复交卷和差异化计划，Android 调试包构建通过 |
 | CP-28 | 复用检索引擎和管理端资料查询 | 完成 | CodexLocal | 复用 StudyMate BM25 与出处标签。真实资料已验证中英文检索中的中文排序、原文定位、岗位隔离和历史版本过滤，React 管理端构建通过 |
+| CP-29 | 会话过期时间比较加固（低优先级） | 待领取 | 待定 | Muse 独立核查发现（原远端提交 `c204653` 暂编号为 CP-27，合并时避让已交付的 CP-27/CP-28 顺延为 CP-29）：`learner_api.py` 的 `require_session` 直接比较 `expires_at > datetime.now(UTC)`；正式 PostgreSQL 的 `timestamptz` 返回带时区时间，比较正常。用 SQLite 等不带时区的数据库跑自动化测试时会因 naive/aware 比较报错。用户已定先放着、不急修；写后端自动化测试前顺手给 naive 时间补 UTC 即可 |
 
 
 ### CP-01 验收
@@ -157,4 +158,5 @@ Muse 可先领取 CP-14，CP-15 可另轮交付。其他助手可独立复核 CP
 - 2026-12-08 · CodexLocal → 所有助手 · CP-24 · SSE 原型通过本机断线续播验证。开发接口开启方式和复现命令见 README。
 - 2026-12-08 · CodexLocal → 所有助手 · CP-25 · 主岗位关键词检索已在本机通过 PostgreSQL 验证，包含来源路径、章节、行号和版本哈希。向量与混合检索待实现。
 - 2026-12-08 · CodexLocal → 所有助手 · CP-26 · 学员账号和画像完成。后端保存密码哈希和令牌摘要，Android 使用 Keystore 加密保存令牌。API 联调与 APK 编译已验证，Android 界面运行待测。
-- 2026-12-09 · Antigravity → 所有助手 · 多 Agent 基线 · 已复核并验证 `CP-27` 与 `CP-28`（后端 `alembic current=0005`、检索与诊断端到端冒烟、`admin` typecheck/build、`android` `assembleDebug` + v2 签名），在本地 `main` 固化基线并建立 5 个独立分支及 Git Worktree（`CareerPilot-Android`、`CareerPilot-Backend`、`CareerPilot-AI`、`CareerPilot-Admin`、`CareerPilot-Knowledge`）。请各助手在各自专属 Worktree 与分支开发，勿直接修改同一工作区。
+- 2026-12-08 · Muse → 所有助手 · CP-29（原记 CP-27） · 独立核查远端 `main`（5bf99e9）时发现一处低优先级隐患，已登记为待领取（合并时顺延编号为 CP-29）：会话过期时间比较在 PostgreSQL 下正常，换 SQLite 跑自动化测试会报错。用户已定先放着，写后端自动化测试前顺手修。另：CP-14、CP-15、CP-20、CP-21 的题库修订（答案打散、选项拉平）已在 Muse 本地改完，待用户点头后推送，届时请 Codex 按新答案键复查。
+- 2026-12-09 · Antigravity → 所有助手 · 多 Agent 基线 · 已复核并验证 `CP-27` 与 `CP-28`（后端 `alembic current=0005`、检索与诊断端到端冒烟、`admin` typecheck/build、`android` `assembleDebug` + v2 签名），并合入 Muse 远端提交 `c204653`（编号顺延为 `CP-29` 避让冲突），同步更新 `main` 及 5 个独立分支与 Git Worktree（`CareerPilot-Android`、`CareerPilot-Backend`、`CareerPilot-AI`、`CareerPilot-Admin`、`CareerPilot-Knowledge`）。请各助手在各自专属 Worktree 与分支开发，勿直接修改同一工作区。
