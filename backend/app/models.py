@@ -104,3 +104,20 @@ class LearningProfile(Base):
     goal: Mapped[str] = mapped_column(String(500))
     daily_minutes: Mapped[int]
     preferences: Mapped[str] = mapped_column(String(500))
+
+
+class DiagnosticAttempt(Base):
+    __tablename__ = "diagnostic_attempts"
+    __table_args__ = (
+        UniqueConstraint("user_id", "start_key", name="uq_diagnostic_attempt_start"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    role_id: Mapped[str] = mapped_column(ForeignKey("roles.id"))
+    start_key: Mapped[UUID] = mapped_column(Uuid)
+    questions: Mapped[list[dict]] = mapped_column(JSON)
+    submit_key: Mapped[UUID | None] = mapped_column(Uuid)
+    answers: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -22,6 +22,7 @@ pip-wheel-metadata/
 
 # Android / Gradle
 .gradle/
+.kotlin/
 **/build/
 local.properties
 *.iml

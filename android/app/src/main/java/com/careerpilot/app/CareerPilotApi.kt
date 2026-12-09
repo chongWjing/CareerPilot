@@ -73,6 +73,25 @@ internal class CareerPilotApi(private val baseUrl: String) {
         }
     }
 
+    suspend fun currentPlan(token: String): TrainingPlan? = request("/plans/current", token = token) { body ->
+        JSONObject(body).optJSONObject("plan")?.let(::decodeTrainingPlan)
+    }
+
+    suspend fun startDiagnosis(token: String, key: String): DiagnosticAttempt = request(
+        "/attempts", method = "POST", token = token, idempotencyKey = key,
+        payload = JSONObject().put("kind", "diagnostic"), decode = ::decodeDiagnosticAttempt,
+    )
+
+    suspend fun diagnosis(token: String, attemptId: String): DiagnosticAttempt =
+        request("/attempts/${Uri.encode(attemptId)}", token = token, decode = ::decodeDiagnosticAttempt)
+
+    suspend fun submitDiagnosis(
+        token: String, attemptId: String, key: String, answers: Map<String, String>,
+    ): DiagnosticAttempt = request(
+        "/attempts/${Uri.encode(attemptId)}/submit", method = "POST", token = token, idempotencyKey = key,
+        payload = JSONObject().put("answers", JSONObject(answers)), decode = ::decodeDiagnosticAttempt,
+    )
+
     private fun decodeProfile(body: String): LearningProfile? {
         val response = JSONObject(body)
         if (response.has("profile") && response.isNull("profile")) return null
@@ -91,6 +110,7 @@ internal class CareerPilotApi(private val baseUrl: String) {
         method: String = "GET",
         token: String? = null,
         payload: JSONObject? = null,
+        idempotencyKey: String? = null,
         decode: (String) -> T,
     ): T = withContext(Dispatchers.IO) {
         var connection: HttpURLConnection? = null
@@ -103,6 +123,7 @@ internal class CareerPilotApi(private val baseUrl: String) {
             request.readTimeout = 8_000
             request.setRequestProperty("Accept", "application/json")
             if (token != null) request.setRequestProperty("Authorization", "Bearer $token")
+            if (idempotencyKey != null) request.setRequestProperty("Idempotency-Key", idempotencyKey)
             if (payload != null) {
                 val bytes = payload.toString().toByteArray(Charsets.UTF_8)
                 request.doOutput = true

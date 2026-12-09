@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import KnowledgeSearch from './KnowledgeSearch';
 
 type State = 'loading' | 'healthy' | 'unavailable';
 
@@ -61,6 +62,7 @@ export default function App() {
           {state === 'unavailable' && <p className="error-message" role="status">无法连接或服务尚未就绪，请确认 API 服务后重试。</p>}
           <div className="card-footer"><span>最近检查</span><span>{checkedAt ?? '—'}</span></div>
         </article>
+        <KnowledgeSearch />
       </section>
     </main>
   );

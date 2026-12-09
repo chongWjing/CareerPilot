@@ -6,16 +6,19 @@ from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlalchemy import case, or_, select
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import get_session
+from app.diagnostic_api import router as diagnostic_router
+from app.knowledge_search import BM25Engine, SearchSection
 from app.learner_api import router as learner_router
 from app.models import Chunk, Document, Role, RoleSkill, Skill
 
 app = FastAPI(title="CareerPilot API", version="0.1.0")
 app.include_router(learner_router)
+app.include_router(diagnostic_router)
 if os.getenv("CAREERPILOT_ENABLE_DEV_STREAM") == "1":
     from app.catalog_check_api import router as catalog_check_router
 
@@ -135,15 +138,14 @@ def search_knowledge(
     if session.get(Role, role_id) is None:
         return JSONResponse(status_code=404, content={"code": "role_not_found", "message": "岗位不存在"})
 
-    heading_match = Chunk.heading.icontains(phrase, autoescape=True)
-    body_match = Chunk.text.icontains(phrase, autoescape=True)
-    matches = session.execute(
+    rows = session.execute(
         select(Chunk, Document)
         .join(Document, Document.id == Chunk.document_id)
-        .where(Document.role_id == role_id, Document.active.is_(True), or_(heading_match, body_match))
-        .order_by(case((heading_match, 0), else_=1), Document.source_path, Chunk.start_line, Chunk.id)
-        .limit(limit)
-    )
+        .where(Document.role_id == role_id, Document.active.is_(True))
+    ).all()
+    by_id = {chunk.id: (chunk, document) for chunk, document in rows}
+    engine = BM25Engine([SearchSection(chunk.id, chunk.heading, chunk.text) for chunk, _ in rows])
+    matches = (by_id[chunk_id] for chunk_id in engine.search(phrase, limit))
     return [
         KnowledgeHit(
             chunk_id=chunk.id,

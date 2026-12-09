@@ -23,11 +23,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -53,8 +55,11 @@ internal fun AccountScreen() {
     var error by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf(false) }
     var catalog by rememberSaveable { mutableStateOf(false) }
+    var showDiagnosis by rememberSaveable { mutableStateOf(false) }
+    val diagnosisState = key(token) { rememberSaveableStateHolder() }
 
     suspend fun discardSession(message: String?) {
+        profile?.roleId?.let(diagnosisState::removeState)
         try {
             sessions.clear()
             error = message
@@ -67,6 +72,7 @@ internal fun AccountScreen() {
         profile = null
         saved = false
         catalog = false
+        showDiagnosis = false
     }
 
     LaunchedEffect(storageAttempt) {
@@ -93,6 +99,14 @@ internal fun AccountScreen() {
     if (activeToken != null && catalog && roles != null) {
         BackHandler { catalog = false }
         RoleCatalogScreen(api, profile?.roleId) { catalog = false }
+        return
+    }
+
+    val diagnosisRole = profile?.roleId
+    if (activeToken != null && showDiagnosis && diagnosisRole != null && roles != null) {
+        diagnosisState.SaveableStateProvider(diagnosisRole) {
+            DiagnosticScreen(api, activeToken, onBack = { showDiagnosis = false }, onUnauthorized = ::discardSession)
+        }
         return
     }
 
@@ -171,6 +185,9 @@ internal fun AccountScreen() {
                         }
                     }
                     if (saved) Text("画像已保存")
+                    if (diagnosisRole != null) {
+                        Button(enabled = !busy, onClick = { showDiagnosis = true }) { Text("能力诊断与训练计划") }
+                    }
                     OutlinedButton(enabled = !busy, onClick = { catalog = true }) { Text("查看岗位能力") }
                 }
                 TextButton(enabled = !busy, onClick = {

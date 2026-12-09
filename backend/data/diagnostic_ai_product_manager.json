@@ -1,0 +1,122 @@
+[
+  {
+    "id": "ai-pm-pilot-01",
+    "skill_id": "ai-pm-requirements-discovery",
+    "prompt": "某团队收到需求：『给客服加个 AI，让它更智能。』以下哪一句场景描述最适合作为拆解起点？",
+    "options": [
+      {"id": "a", "text": "车主夜间发现充电桩无法启动时，需要确认是桩故障还是车辆问题。热线排队过久，车主只能反复重试或离开，造成充电失败和投诉。"},
+      {"id": "b", "text": "用户希望客服更智能，响应更快。"},
+      {"id": "c", "text": "智能客服应接入大模型，支持多轮对话与知识库问答。"},
+      {"id": "d", "text": "客服系统需要支持 AI 问答、工单创建和满意度评价。"}
+    ],
+    "correct_option_id": "a",
+    "explanation": "场景句应写清角色、触发条件、目标、阻碍与可观察后果，便于通过证据验证。参见《场景与需求拆解》中的「写成一句可反驳的场景句」。",
+    "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+    "error_tags": {"b": "把抽象愿望当场景", "c": "把方案当需求", "d": "用功能清单代替场景"}
+  },
+  {
+    "id": "ai-pm-pilot-02",
+    "skill_id": "ai-pm-requirements-discovery",
+    "prompt": "知识库助理回答入职问题时，以下哪条验收条件可以直接验证？",
+    "options": [
+      {"id": "a", "text": "助理的回答要准确、友好，员工满意度高。"},
+      {"id": "b", "text": "助理要尽量回答所有问题，减少员工等待。"},
+      {"id": "c", "text": "在预先标注的 100 条无依据样本中，至少 95 条明确说明未找到依据，并给出反馈或转人工入口。"},
+      {"id": "d", "text": "助理上线后，HR 的咨询量要明显下降。"}
+    ],
+    "correct_option_id": "c",
+    "explanation": "可测条件包含输入、预期行为和通过线。这一选项明确了样本范围、拒答行为和数量门槛。参见《场景与需求拆解》中的「示意场景：知识库助理回答入职问题」。",
+    "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+    "error_tags": {"a": "用形容词代替验收口径", "b": "忽略拒答要求", "d": "混淆业务指标和行为验收"}
+  },
+  {
+    "id": "ai-pm-pilot-03",
+    "skill_id": "ai-pm-feature-design",
+    "prompt": "员工可以快速核对自己的票据，AI 有时会识别错金额。为员工填写报销单时，以下哪种功能形态最合适？",
+    "options": [
+      {"id": "a", "text": "自动完成：AI 直接提交，员工事后抽查。"},
+      {"id": "b", "text": "辅助完成：AI 生成草稿，员工检查、修改后确认提交。"},
+      {"id": "c", "text": "只给建议：AI 只提示报销政策，不预填任何字段。"},
+      {"id": "d", "text": "完全人工填写，因为涉及金额的环节一律不用 AI。"}
+    ],
+    "correct_option_id": "b",
+    "explanation": "金额错误有实际后果，员工又能快速复核。预填加提交前确认能节省录入时间，并让错误在进入财务流程前被发现。参见《AI 功能设计》中的「先定自动化程度」。",
+    "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+    "error_tags": {"a": "把复核放在提交之后", "c": "未利用可复核的预填机会", "d": "把风险控制等同于禁用"}
+  },
+  {
+    "id": "ai-pm-pilot-04",
+    "skill_id": "ai-pm-feature-design",
+    "prompt": "知识库助理检索到两篇互相矛盾的制度文档，其中一篇更新时间较新，但没有标注生效日期。系统也无法确认哪篇是当前正式制度。应如何回答？",
+    "options": [
+      {"id": "a", "text": "按更新时间较新的文档回答，省略两篇文档的冲突。"},
+      {"id": "b", "text": "将两篇内容合并成一个规则，用肯定语气回答。"},
+      {"id": "c", "text": "提示系统繁忙，请用户稍后重试。"},
+      {"id": "d", "text": "列出冲突和各自出处，说明暂无法确认现行规则，引导用户向制度发布部门核对当前正式生效的版本。"}
+    ],
+    "correct_option_id": "d",
+    "explanation": "更新时间不足以证明制度已经生效。应展示冲突和出处，在权威来源确认当前有效版本前避免给出确定结论。参见《AI 功能设计》中的「失败与降级设计」。",
+    "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+    "error_tags": {"a": "把更新时间当作生效依据", "b": "合并冲突信息以掩盖不确定性", "c": "把知识冲突误作服务故障"}
+  },
+  {
+    "id": "ai-pm-pilot-05",
+    "skill_id": "ai-pm-quality-and-risk",
+    "prompt": "为企业知识库助理准备上线评测集时，以下哪种样本组合最适合发现不同类型的失败？",
+    "options": [
+      {"id": "a", "text": "覆盖高频可回答问题、缺少依据或资料冲突的边界问题，以及试图套取他人信息的对抗问题。"},
+      {"id": "b", "text": "抽取 100 条高频典型问题，确保每条都有明确标准答案。"},
+      {"id": "c", "text": "从线上日志随机抽取 80 条真实提问，只汇总整体分数。"},
+      {"id": "d", "text": "请产品经理写 30 条理想提问，统一使用规范术语。"}
+    ],
+    "correct_option_id": "a",
+    "explanation": "典型问题检验常规效果，边界问题检验拒答和不确定性处理，对抗问题检验隐私与越界防护。参见《质量与风险评估》中的「质量评估：用评测集而不是感觉」。",
+    "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+    "error_tags": {"b": "评测只覆盖顺利路径", "c": "汇总分数掩盖子组失败", "d": "用理想问法代替真实分布"}
+  },
+  {
+    "id": "ai-pm-pilot-06",
+    "skill_id": "ai-pm-quality-and-risk",
+    "prompt": "灰度期间，助理在一条对抗样本中泄露了某位员工的薪酬字段。正确的处置顺序是？",
+    "options": [
+      {"id": "a", "text": "先观察一周，等统计到足够多的泄露样本再决定。"},
+      {"id": "b", "text": "给回答加隐私免责声明，继续灰度收集数据。"},
+      {"id": "c", "text": "从评测集中删除该样本，避免它拉低整体通过率。"},
+      {"id": "d", "text": "暂停相关问答范围，定位日志与原因，修复后复跑评测，并将该样本纳入回归集。"}
+    ],
+    "correct_option_id": "d",
+    "explanation": "涉及个人薪酬字段的泄露突破了隐私护栏。先控制影响，再定位、修复、复测并保留回归样本。参见《质量与风险评估》中的「上线门槛与持续监测」。",
+    "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+    "error_tags": {"a": "把隐私红线当普通缺陷观察", "b": "以提示文案代替实际处置", "c": "删掉失败样本改变评测口径"}
+  },
+  {
+    "id": "ai-pm-pilot-07",
+    "skill_id": "ai-pm-launch-metrics",
+    "prompt": "知识库助理上线两周后，会话量上涨 40%，一次解决率从 62% 降到 48%，转人工率上升。现阶段最合理的判断是什么？",
+    "options": [
+      {"id": "a", "text": "会话量大涨，已经说明用户获得更多价值，应扩大推广。"},
+      {"id": "b", "text": "一次解决率只是次要指标，应以会话量判断上线效果。"},
+      {"id": "c", "text": "会话增长可能来自反复追问，应按问题类型和引用有效性等指标定位原因，再决定是否扩大。"},
+      {"id": "d", "text": "转人工率上升说明助理失去价值，应立即关闭整个功能。"}
+    ],
+    "correct_option_id": "c",
+    "explanation": "使用量、解决效果和人工兜底应一起观察。会话升而解决率降时，应拆分问题类型和驱动指标查找原因。参见《上线指标》中的「指标的常见陷阱」。",
+    "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+    "error_tags": {"a": "用使用量代替用户价值", "b": "忽视核心价值指标", "d": "尚未定位问题就全量下线"}
+  },
+  {
+    "id": "ai-pm-pilot-08",
+    "skill_id": "ai-pm-launch-metrics",
+    "prompt": "新版提示词准备上线，以下哪种做法符合灰度实验与变更纪律？",
+    "options": [
+      {"id": "a", "text": "全量上线后观察一周总体指标，出现问题再回滚。"},
+      {"id": "b", "text": "先用固定评测集离线对比，再用 10% 流量做对照，只变更提示词，护栏破线立即回滚。"},
+      {"id": "c", "text": "同时更换模型和提示词，缩短发布流程。"},
+      {"id": "d", "text": "先上线，再用本次真实请求补建评测集和基线。"}
+    ],
+    "correct_option_id": "b",
+    "explanation": "离线对比建立基线，小流量控制影响范围，单变量让结果可归因。发布前明确护栏与回滚条件。参见《上线指标》中的「灰度、实验与上线节奏」。",
+    "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+    "error_tags": {"a": "跳过小流量灰度", "c": "同时变更多个变量", "d": "先发布后建立基线"}
+  }
+]

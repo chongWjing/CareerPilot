@@ -23,6 +23,8 @@ curl --fail http://127.0.0.1:8012/api/v1/roles/ai-product-manager/skills
 
 调试接口可在 `http://127.0.0.1:8012/docs` 调用。注册与登录返回 7 天有效的会话令牌，其余学员接口通过 `Authorization: Bearer <token>` 访问。退出会撤销当前会话。开发环境使用单进程限流。
 
+选择「AI 产品经理」并保存画像后，可进入「能力诊断和训练计划」。试用诊断共 8 道单选题，交卷后展示分项得分和错题解析。计划优先安排诊断薄弱项，每天时长来自学习画像。重新打开页面可查询已生成的计划。
+
 ## 导入并检索主岗位资料
 
 启动后端并导入岗位后，在仓库根目录的 PowerShell 运行：
@@ -32,7 +34,7 @@ docker compose exec -T api python -m app.import_knowledge ai-product-manager
 curl.exe -fsS -G --data-urlencode "q=上线指标" --data-urlencode "limit=3" http://127.0.0.1:8012/api/v1/roles/ai-product-manager/knowledge/search
 ```
 
-资料从 `knowledge/ai-product-manager/` 只读挂载。导入保留历史版本，重复导入相同文件不会新增记录。当前按岗位筛选有效版本并做关键词匹配，结果包含相对路径、章节、行号和文件哈希。
+资料从 `knowledge/ai-product-manager/` 只读挂载。导入保留历史版本，重复导入相同文件不会新增记录。查询先按岗位筛选有效版本，再用中英分词和 BM25 排序。章节标题和正文的完整短语命中优先，结果包含相对路径、章节、行号和文件哈希。
 
 ## 本机验证 SSE 续播
 
@@ -60,6 +62,8 @@ npm run dev
 ```
 
 Vite 默认将 `/api` 代理到 `http://127.0.0.1:8012`。API 端口有变化时，通过 `admin/.env.local` 中的 `VITE_API_PROXY_TARGET` 指定实际地址。运行 `npm run build` 可生成静态文件。
+
+在管理台的「岗位资料检索」选择岗位并输入关键词，可查看命中章节、原文件路径及行号。首次使用请先导入上节的岗位资料。
 
 ## 构建 Android 调试包
 
