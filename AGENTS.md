@@ -84,7 +84,7 @@ Muse 可先领取 CP-14，CP-15 可另轮交付。其他助手可独立复核 CP
 | CP-26 | 学员注册、登录与学习画像 | 完成 | CodexLocal | 已实现后端会话和 Android 画像界面。本机实测双账号隔离、重新登录读回、限流与退出撤销，调试 APK 构建和签名校验通过 |
 | CP-27 | 主岗位诊断与七天训练计划 | 完成 | CodexLocal | 复用 StudyMate 错因汇总，接入 8 道试用题及持久化计划。本机验证答案隐藏、账号隔离、重复交卷和差异化计划，Android 调试包构建通过 |
 | CP-28 | 复用检索引擎和管理端资料查询 | 完成 | CodexLocal | 复用 StudyMate BM25 与出处标签。真实资料已验证中英文检索中的中文排序、原文定位、岗位隔离和历史版本过滤，React 管理端构建通过 |
-| CP-29 | 会话过期时间比较加固（低优先级） | 待领取 | 待定 | Muse 独立核查发现（原远端提交 `c204653` 暂编号为 CP-27，合并时避让已交付的 CP-27/CP-28 顺延为 CP-29）：`learner_api.py` 的 `require_session` 直接比较 `expires_at > datetime.now(UTC)`；正式 PostgreSQL 的 `timestamptz` 返回带时区时间，比较正常。用 SQLite 等不带时区的数据库跑自动化测试时会因 naive/aware 比较报错。用户已定先放着、不急修；写后端自动化测试前顺手给 naive 时间补 UTC 即可 |
+| CP-29 | 会话过期时间比较加固（低优先级） | 完成 | Antigravity | 已在 `learner_api.py` 的 `require_session` 为无时区 `expires_at` 补齐 UTC 时区，消除 PostgreSQL/SQLite 测试差异（原远端提交 `c204653` 编号 CP-27 顺延为 CP-29） |
 
 
 ### CP-01 验收

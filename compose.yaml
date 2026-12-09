@@ -27,6 +27,17 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-careerpilot}
       POSTGRES_USER: ${POSTGRES_USER:-careerpilot}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-careerpilot-dev-only}
+      LLM_PROVIDER: ${LLM_PROVIDER:-deepseek}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-60}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-qwen}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-v3}
+      CAREERPILOT_ADMIN_EMAIL: ${CAREERPILOT_ADMIN_EMAIL:-admin@careerpilot.local}
+      CAREERPILOT_ADMIN_PASSWORD: ${CAREERPILOT_ADMIN_PASSWORD:-careerpilot-admin-dev-only}
     depends_on:
       postgres:
         condition: service_healthy

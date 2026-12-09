@@ -96,8 +96,10 @@ def require_session(
 ) -> LoginSession:
     if credentials and len(credentials.credentials) == 43:
         login = session.get(LoginSession, token_digest(credentials.credentials))
-        if login and login.revoked_at is None and login.expires_at > datetime.now(UTC):
-            return login
+        if login and login.revoked_at is None:
+            expires_at = login.expires_at if login.expires_at.tzinfo else login.expires_at.replace(tzinfo=UTC)
+            if expires_at > datetime.now(UTC):
+                return login
     raise HTTPException(401, "请重新登录", headers={"WWW-Authenticate": "Bearer"})
 
 
