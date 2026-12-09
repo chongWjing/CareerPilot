@@ -8,5 +8,15 @@
       {"id": "ai-pm-quality-and-risk", "name": "质量与风险评估", "weight": 1, "target_mastery": 0.8},
       {"id": "ai-pm-launch-metrics", "name": "上线指标", "weight": 1, "target_mastery": 0.8}
     ]
+  },
+  {
+    "id": "llm-evaluation-engineer",
+    "name": "大模型评测工程师",
+    "skills": [
+      {"id": "llm-eval-task-dataset", "name": "任务与数据集设计", "weight": 1, "target_mastery": 0.8},
+      {"id": "llm-eval-metrics-rubrics", "name": "指标与评分规范", "weight": 1, "target_mastery": 0.8},
+      {"id": "llm-eval-judge-calibration", "name": "人工与模型判分校准", "weight": 1, "target_mastery": 0.8},
+      {"id": "llm-eval-regression-analysis", "name": "回归分析", "weight": 1, "target_mastery": 0.8}
+    ]
   }
 ]

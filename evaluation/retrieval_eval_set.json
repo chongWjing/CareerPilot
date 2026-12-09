@@ -1,0 +1,558 @@
+[
+  {
+    "id": "R-01",
+    "category": "direct_term",
+    "query": "什么是拒答正确率",
+    "target_role_id": "ai-product-manager",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+        "heading": "案例：知识库助理的上线指标",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "heading": "质量评估：用评测集而不是感觉",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+        "heading": "示意场景：知识库助理回答入职问题",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+        "heading": "指标要对应具体任务"
+      }
+    ],
+    "rationale": "术语直查：直接定义或把拒答正确率作为质量指标与上线门槛的章节判 2 分；仅讲无依据拒答验收行为判 1 分；通用指标选取原则为 0 分干扰项。"
+  },
+  {
+    "id": "R-02",
+    "category": "paraphrase",
+    "query": "AI 回答时引用了文档，但引用的内容和原文对不上，这类问题怎么测",
+    "target_role_id": "ai-product-manager",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "heading": "质量评估：用评测集而不是感觉",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+        "heading": "指标分三层：价值、质量、护栏",
+        "grade": 1
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+        "heading": "把能力边界和不确定性呈现出来",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+        "heading": "先校准人工标注"
+      }
+    ],
+    "rationale": "同义改写（不出现「引用有效性」原词）：直接说明评测集样本与引用有效性测量判 2 分；仅谈质量层位置或界面展开核对降为 1 分补充。"
+  },
+  {
+    "id": "R-03",
+    "category": "cross_role",
+    "query": "让模型当评委时，它会不会偏爱排在前面的答案，怎么避免",
+    "target_role_id": "llm-evaluation-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+        "heading": "验证模型评审者",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+        "heading": "把评分规则写成可复核标准",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "heading": "质量评估：用评测集而不是感觉"
+      }
+    ],
+    "rationale": "跨岗混淆：目标岗位为 llm-evaluation-engineer；ai-product-manager 片段仅泛提模型判分并校准而不讲位置偏误，在岗位过滤下不得进入前 K。"
+  },
+  {
+    "id": "R-04",
+    "category": "direct_term",
+    "query": "灰度发布的回滚条件应该怎么定",
+    "target_role_id": "ai-product-manager",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+        "heading": "灰度、实验与上线节奏",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "heading": "上线门槛与持续监测",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+        "heading": "形成可复查的结论"
+      }
+    ],
+    "rationale": "术语直查：灰度、扩大与回滚条件章节判 2 分；离线回归发布门槛仅作 0 分干扰对照。"
+  },
+  {
+    "id": "R-05",
+    "category": "paraphrase",
+    "query": "老板只说了一句「给客服加个 AI」，怎么把它变成能验收的要求",
+    "target_role_id": "ai-product-manager",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+        "heading": "这篇材料解决什么问题",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+        "heading": "把场景翻译成需求清单",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+        "heading": "区分场景、任务、需求与功能",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+        "heading": "这篇材料解决什么问题"
+      }
+    ],
+    "rationale": "同义改写：直接讲如何把模糊客服 AI 请求拆解为五层需求与验收标准判 2 分；ai-feature-design 开头仅回顾需求终点，固定判 0 分。"
+  },
+  {
+    "id": "R-06",
+    "category": "cross_role",
+    "query": "两个版本的输出哪个好，怎么系统地比较",
+    "target_role_id": "llm-evaluation-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+        "heading": "比较变化并定位样例",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+        "heading": "固定比较条件",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+        "heading": "让分数能解释",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+        "heading": "灰度、实验与上线节奏"
+      }
+    ],
+    "rationale": "跨岗混淆：目标岗位为 llm-evaluation-engineer，侧重离线固定评测集的版本回归对比；线上流量 A/B 灰度章节属于 ai-product-manager 干扰项。"
+  },
+  {
+    "id": "R-07",
+    "category": "direct_term",
+    "query": "自动完成、辅助完成和只给建议三种形态怎么选",
+    "target_role_id": "ai-product-manager",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+        "heading": "先定自动化程度：自动完成、辅助完成还是只给建议",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+        "heading": "判断 AI 是否值得用并划定自动化边界",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+        "heading": "先定义成功，再选指标"
+      }
+    ],
+    "rationale": "术语直查：直接对比三种形态适用条件与判断顺序判 2 分；前期自动化与增强边界判 1 分。"
+  },
+  {
+    "id": "R-08",
+    "category": "direct_term",
+    "query": "OWASP 大模型应用十大风险和风险枚举六类来源包括哪些",
+    "target_role_id": "ai-product-manager",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "heading": "风险枚举：按来源过一遍",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "heading": "参考资料",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+        "heading": "把岗位问题写成可测任务"
+      }
+    ],
+    "rationale": "术语直查：直接列出内容/数据/交互/滥用/系统/合规六类来源及 OWASP 清单。"
+  },
+  {
+    "id": "R-09",
+    "category": "paraphrase",
+    "query": "大模型服务超时或者知识库挂了的时候，页面应该给用户留什么退路",
+    "target_role_id": "ai-product-manager",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+        "heading": "失败与降级设计",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+        "heading": "案例：知识库助理的功能设计",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+        "heading": "定义指标、评估集与出错路径",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+        "heading": "用任务分析拆出任务链"
+      }
+    ],
+    "rationale": "同义改写：不出现「优雅失败」「降级」等标题关键词直接描述服务故障页面退路，命中降级设计与案例章节。"
+  },
+  {
+    "id": "R-10",
+    "category": "cross_role",
+    "query": "为什么会话量涨了但一次解决率跌了，怎样用三层指标拆解排查",
+    "target_role_id": "ai-product-manager",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+        "heading": "指标分三层：价值、质量、护栏",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+        "heading": "北极星指标与指标树",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+        "heading": "指标的常见陷阱",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+        "heading": "比较变化并定位样例"
+      },
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+        "heading": "让分数能解释"
+      }
+    ],
+    "rationale": "跨岗混淆：目标岗位为 ai-product-manager；评测工程师的回归子组对比与得分解释易与线上产品指标树混淆。"
+  },
+  {
+    "id": "R-11",
+    "category": "cross_role",
+    "query": "产品上线前评测集怎么配比典型、边界和对抗样本并卡住上线门槛",
+    "target_role_id": "ai-product-manager",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "heading": "质量评估：用评测集而不是感觉",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "heading": "上线门槛与持续监测",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "heading": "案例：知识库助理的质量与风险评估",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+        "heading": "把岗位问题写成可测任务"
+      },
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+        "heading": "让分数能解释"
+      }
+    ],
+    "rationale": "跨岗混淆：查询面向产品上线前典型/边界/对抗三类样本与上线硬门槛；评测工程师的通用任务维度与阈值规范为跨岗干扰。"
+  },
+  {
+    "id": "R-12",
+    "category": "cross_role",
+    "query": "线上出现泄露员工个人信息的严重事件后，先观察还是先止血，标准处置顺序是什么",
+    "target_role_id": "ai-product-manager",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "heading": "上线门槛与持续监测",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+        "heading": "常见误区",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+        "heading": "形成可复查的结论"
+      },
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+        "heading": "把评分规则写成可复核标准"
+      }
+    ],
+    "rationale": "跨岗混淆：目标岗位为 ai-product-manager 的线上事件止血→定位→修复→复跑→复盘流程；评测工程师离线归因与否决项为跨岗干扰。"
+  },
+  {
+    "id": "R-13",
+    "category": "paraphrase",
+    "query": "调优提示词和评分标准时用过的样本，为什么不能直接拿来当最终上线验收证据",
+    "target_role_id": "llm-evaluation-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+        "heading": "维护可追溯的样本",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+        "heading": "保留校准记录",
+        "grade": 2
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+        "heading": "用评测驱动迭代，而不是靠感觉"
+      }
+    ],
+    "rationale": "同义改写：聚焦调试集与回归集隔离、未参与调参的留出样本重校准，不含「调试集」「留出样本」原词。"
+  },
+  {
+    "id": "R-14",
+    "category": "direct_term",
+    "query": "位置偏误、冗长偏误和自我偏好风险怎么验证",
+    "target_role_id": "llm-evaluation-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+        "heading": "验证模型评审者",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+        "heading": "参考资料",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "heading": "质量评估：用评测集而不是感觉"
+      }
+    ],
+    "rationale": "术语直查：直接命中模型评审偏误类型与 Zheng 等 2023 年参考出处。"
+  },
+  {
+    "id": "R-15",
+    "category": "direct_term",
+    "query": "评测样本的可追溯字段要记哪些，怎么控制干扰样本",
+    "target_role_id": "llm-evaluation-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+        "heading": "维护可追溯的样本",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+        "heading": "把岗位问题写成可测任务",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "heading": "质量评估：用评测集而不是感觉"
+      }
+    ],
+    "rationale": "术语直查：直接列出稳定 ID、任务标签、来源、版本以及含相似但无关段落的干扰样本。"
+  },
+  {
+    "id": "R-16",
+    "category": "direct_term",
+    "query": "盲化重复标注和争议裁决流程怎么校准人工评分",
+    "target_role_id": "llm-evaluation-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+        "heading": "先校准人工标注",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+        "heading": "保留校准记录",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+        "heading": "把评分规则写成可复核标准"
+      }
+    ],
+    "rationale": "术语直查：直接匹配试评讨论分歧、盲化重复标注、指定人员裁决与版本标记。"
+  },
+  {
+    "id": "R-17",
+    "category": "paraphrase",
+    "query": "回答的结论碰巧对了但所引用的原文并不支撑它，评分规范该怎么打分才不会混在一起",
+    "target_role_id": "llm-evaluation-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+        "heading": "把评分规则写成可复核标准",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+        "heading": "指标要对应具体任务",
+        "grade": 1
+      },
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+        "heading": "验证模型评审者",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+        "heading": "把能力边界和不确定性呈现出来"
+      }
+    ],
+    "rationale": "同义改写：映射「结论正确但引用无关，应保留两项独立判断，而不是给一个笼统的质量分」。"
+  },
+  {
+    "id": "R-18",
+    "category": "paraphrase",
+    "query": "为了避免跑完测试看到得分不理想才临时压低及格线，阈值与规则修改应该怎么管理",
+    "target_role_id": "llm-evaluation-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+        "heading": "让分数能解释",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+        "heading": "保留校准记录",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+        "heading": "指标的常见陷阱"
+      }
+    ],
+    "rationale": "同义改写：映射「阈值应在查看正式测试结果前确定，并记录评分规范版本」。"
+  },
+  {
+    "id": "R-19",
+    "category": "paraphrase",
+    "query": "检索排序改完之后一些题答偏了，怎么判断究竟是证据没排上来还是生成模型写错了",
+    "target_role_id": "llm-evaluation-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+        "heading": "比较变化并定位样例",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+        "heading": "形成可复查的结论",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+        "heading": "提示词与上下文也是功能设计的一部分"
+      }
+    ],
+    "rationale": "同义改写：映射「抽查排名发生变化的问句，核对目标证据是否被挤出前列，并区分召回问题与答案生成问题」。"
+  },
+  {
+    "id": "R-20",
+    "category": "cross_role",
+    "query": "上游大模型只提供了滚动别名无法锁定具体快照版本时，回归实验怎么记录才不至于把环境波动当代码效果",
+    "target_role_id": "llm-evaluation-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+        "heading": "固定比较条件",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+        "heading": "形成可复查的结论",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+        "heading": "灰度、实验与上线节奏"
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "heading": "风险枚举：按来源过一遍"
+      }
+    ],
+    "rationale": "跨岗混淆：目标岗位为 llm-evaluation-engineer；ai-product-manager 讨论的变更单变量纪律与第三方模型系统风险属于跨岗干扰。"
+  }
+]

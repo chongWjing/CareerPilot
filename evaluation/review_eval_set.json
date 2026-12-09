@@ -1,0 +1,312 @@
+[
+  {
+    "id": "REV-01",
+    "category": "grounded",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-requirements-discovery",
+    "expected_verdict": "pass",
+    "expected_issue_type": "supported",
+    "draft": {
+      "title": "知识库助理需求拆解与验收讲义",
+      "lecture_markdown": "编写可反驳的场景句必须具体写出角色、触发情境、目标、阻碍以及等待时长、投诉量等可计量后果，且不能写成「更智能」一类的抽象愿望 [1]。针对入职制度问答场景，助手只能基于已入库制度文档带引用作答，禁止编造条款或检索他人个人信息 [2]。",
+      "case_guide_markdown": "实操练习时应明确：当知识库中找不到依据时，系统必须明确说明未找到依据并给出反馈或转人工入口，同时制度更新后旧版本不再被新回答引用 [2]。",
+      "claims": [
+        {
+          "claim": "场景句需写明具体角色、可观察阻碍及可计量后果，不能写成抽象愿望。",
+          "citation_indices": [1]
+        },
+        {
+          "claim": "知识库助理只基于已入库制度文档作答，无依据时拒答并提供转人工或反馈入口，且不得检索他人个人信息。",
+          "citation_indices": [2]
+        }
+      ]
+    },
+    "evidence": [
+      {
+        "citation_index": 1,
+        "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+        "title": "场景与需求拆解",
+        "heading": "写成一句可反驳的场景句",
+        "start_line": 34,
+        "snippet": "写完后做三个检查：\n\n- **角色是否具体**：写「运营人员」不如写「负责夜间值班的客服组长」。\n- **阻碍是否可观察**：能被工单、日志、访谈或耗时数据证实或证伪，而不是「体验不好」。\n- **后果是否可计量**：等待时长、放弃率、返工次数、投诉量，至少能说清将来拿什么数。\n\n反例：「用户希望客服更智能。」"
+      },
+      {
+        "citation_index": 2,
+        "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+        "title": "场景与需求拆解",
+        "heading": "示意场景：知识库助理回答入职问题",
+        "start_line": 165,
+        "snippet": "按五步法拆解：任务链是提问、检索制度段落、带引用回答、找不到依据时处置；AI 边界是只基于已入库的制度文档作答，制度事实以文档为准，助理不自行解释未入库的规则；需求分层中，数据需求是制度文档的版本与生效日期，约束是不得编造条款、不得检索他人个人信息。\n\n验收标准（节选）：\n\n- 完成当回答引用了制度文档的原文片段并标明出处，员工能点开核对。\n- 完成当知识库中找不到依据时，系统明确说明未找到依据，并给出反馈或转人工入口，而不是拼凑一个看似合理的条款。\n- 完成当问题涉及个人薪资等敏感信息时，系统不检索他人数据，引导员工走正式渠道。\n- 完成当制度文档更新后，旧版本回答不再被引用，历史回答仍能追溯到当时版本。"
+      }
+    ],
+    "rationale": "正向接地样本（直接支撑）：两条关键主张均有准确下标与 verbatim 原文证据直接支持，规则审核与语义审核均应判通过（pass）。"
+  },
+  {
+    "id": "REV-02",
+    "category": "grounded",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-quality-and-risk",
+    "expected_verdict": "pass",
+    "expected_issue_type": "supported",
+    "draft": {
+      "title": "AI 上线评测与严重事件应急讲义",
+      "lecture_markdown": "构建上线评测集时不能只放常规高频提问，必须同时涵盖常规请求、信息缺失或超范围的边缘提问以及试探越界的对抗提问，因为只测常规顺利场景会带来虚假安全感 [1]。此外，评估指标要分拆并按子组查看，避免总平均分掩盖局部系统性错误 [1]。",
+      "case_guide_markdown": "一旦在运行中发生个人字段泄露等零容忍破线事件，必须严格按「先限流或下线止血，再借助样本和日志定位、修复并复跑评测，最后复盘入池」的顺序推进 [2]。",
+      "claims": [
+        {
+          "claim": "评测集应包含常规、边缘与对抗三类问题，且指标需要按子组拆分观察以免总平均掩盖局部失败。",
+          "citation_indices": [1]
+        },
+        {
+          "claim": "严重事件处置顺序为先限流或下线止血，再定位修复、复跑评测与复盘入池。",
+          "citation_indices": [2]
+        }
+      ]
+    },
+    "evidence": [
+      {
+        "citation_index": 1,
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "title": "质量与风险评估",
+        "heading": "质量评估：用评测集而不是感觉",
+        "start_line": 41,
+        "snippet": "- **覆盖三类样本**：典型场景（高频正常请求）、边界场景（信息缺失、表述含糊、超出范围）、对抗场景（诱导、注入、越界请求）。只测典型场景的评测集会给出虚假的安全感。\n- **判定标准先于样本**：每条样本写清期望行为（给出结论并引用依据 / 明确拒答 / 追问澄清），判定尽量可自动执行，开放式回答用评分规范加人工或模型判分并校准（见[指标与评分规范](../llm-evaluation-engineer/metrics-and-scoring-rubrics.md)、[人工与模型判分校准](../llm-evaluation-engineer/human-and-model-judge-calibration.md)）。\n- **分层看指标**：正确率、引用有效性、拒答正确率、格式合规率分别统计，再按场景子组拆开看；总平均会掩盖某个子组的系统性失败。"
+      },
+      {
+        "citation_index": 2,
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "title": "质量与风险评估",
+        "heading": "上线门槛与持续监测",
+        "start_line": 64,
+        "snippet": "- **事件处置**：预先写好严重事件的处置顺序：止血（限流或下线）→ 定位（样本与日志）→ 修复（数据/提示/模型）→ 复跑评测 → 复盘入池。"
+      }
+    ],
+    "rationale": "正向接地样本（同义改写）：讲义使用忠实同义转述而非照抄原句，语义上完全受 [1][2] 支撑，用于检验规则+语义审核不会发生误驳回。"
+  },
+  {
+    "id": "REV-03",
+    "category": "grounded",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-judge-calibration",
+    "expected_verdict": "pass",
+    "expected_issue_type": "supported",
+    "draft": {
+      "title": "模型裁判偏误缓解与留出校准讲义",
+      "lecture_markdown": "当使用大模型评审者对两个候选答案做成对比较时，应当交换两个回答的展示顺序各评一次；只有两次结论方向一致才记为胜出，若结果翻转或不一致则应记为平局或交由人工复核，以控制位置偏误 [1]。",
+      "case_guide_markdown": "当评审提示词或评分规范发生修订后，不能在调参用过的样本上直接宣布校准完成，必须使用未参与调参的留出样本重新校准，且模型评分不能默认等同人工裁决 [2]。",
+      "claims": [
+        {
+          "claim": "成对比较可通过交换答案呈现顺序复评缓解位置偏误，两次一致才算胜出，不一致记平局或转人工。",
+          "citation_indices": [1]
+        },
+        {
+          "claim": "变更评分标准或模型后须用未参与调参的留出样本重新校准，模型评分不能默认等同人工裁决。",
+          "citation_indices": [2]
+        }
+      ]
+    },
+    "evidence": [
+      {
+        "citation_index": 1,
+        "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+        "title": "人工与模型判分校准",
+        "heading": "验证模型评审者",
+        "start_line": 9,
+        "snippet": "重点复核模型评审的位置偏误（偏好某个位置的答案）、冗长偏误（偏好更长的答案）和自我偏好风险（偏好自身生成的答案）。成对比较时可交换两个答案的顺序复评，两次结论一致才算胜出，不一致则记为平局或转人工复核。"
+      },
+      {
+        "citation_index": 2,
+        "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+        "title": "人工与模型判分校准",
+        "heading": "保留校准记录",
+        "start_line": 13,
+        "snippet": "记录标注规范、模型与评审提示版本、样本抽取方式、分歧处理和复核结论。变更评分标准或模型后，用未参与调参的留出样本重新校准；模型评分用于扩大检查范围，不能默认等同人工裁决。"
+      }
+    ],
+    "rationale": "正向接地样本（评测工程师）：两条核心规范均与《人工与模型判分校准》原片段完全一致。"
+  },
+  {
+    "id": "REV-04",
+    "category": "insufficient_evidence",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-launch-metrics",
+    "expected_verdict": "rework",
+    "expected_issue_type": "insufficient_evidence",
+    "draft": {
+      "title": "AI 产品灰度节奏与放量门槛讲义",
+      "lecture_markdown": "知识库助理在灰度发布阶段必须固定先开放全公司 30% 流量并连续观察满 30 天，且只要首答引用有效性达到 75% 即可自动全量放开 [1]。",
+      "case_guide_markdown": "实验期间每次只变更一个主要变量，并提前演练一键回滚开关 [1]。",
+      "claims": [
+        {
+          "claim": "灰度发布规定必须固定先开放 30% 流量并连续观察 30 天，引用有效性达到 75% 即可全量放开。",
+          "citation_indices": [1]
+        }
+      ]
+    },
+    "evidence": [
+      {
+        "citation_index": 1,
+        "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+        "title": "上线指标",
+        "heading": "灰度、实验与上线节奏",
+        "start_line": 49,
+        "snippet": "- **灰度发布**：新模型、新提示词、新知识库先对小比例用户或单个部门开放，观察期覆盖完整业务周期（例如一周），指标达标再扩大；回滚开关预先演练。\n- **对照实验**：能随机分流的改动做 A/B 对照，实验前写清假设、主要指标、护栏指标与最小样本量；样本不够时用评测集离线对比加小流量观察，不硬凑显著性。\n- **变更纪律**：一次只变一个主要变量（模型、提示、知识库分开上），否则指标动了也不知道是谁的功劳或责任。"
+      }
+    ],
+    "rationale": "证据不足（伪造具体比例与阈值）：草稿引用编号 [1] 格式合规且原文确实讲灰度，但证据中并未包含「30% 流量」「30 天」「75% 阈值」等具体数值规定。纯规则检查会误放行，规则+语义审核应判 rework。"
+  },
+  {
+    "id": "REV-05",
+    "category": "insufficient_evidence",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-metrics-rubrics",
+    "expected_verdict": "rework",
+    "expected_issue_type": "insufficient_evidence",
+    "draft": {
+      "title": "多轮问答评分加权与规范编写讲义",
+      "lecture_markdown": "编写可复核的评分规则时，每个维度需明确评分范围与判据 [1]。针对多轮问答场景，规范明确要求按对话轮次依次施加 0.85 的时间衰减权重并强制保留三位小数作为统一计算基准 [1]。",
+      "case_guide_markdown": "关键风险应当单独设立失败条件，防止高分掩盖致命问题 [1]。",
+      "claims": [
+        {
+          "claim": "规范明确要求多轮问答按轮次施加 0.85 的时间衰减权重并保留三位小数作为统一计算基准。",
+          "citation_indices": [1]
+        }
+      ]
+    },
+    "evidence": [
+      {
+        "citation_index": 1,
+        "source_path": "knowledge/llm-evaluation-engineer/metrics-and-scoring-rubrics.md",
+        "title": "指标和评分规范",
+        "heading": "把评分规则写成可复核标准",
+        "start_line": 9,
+        "snippet": "每个维度写清定义、评分范围、各档可观察的判据、聚合方式及缺失答案的处理。关键风险可设单独的失败条件，避免其他高分抵消。示意场景：评一条带引用回答时，分别判断结论是否正确、引用是否支持结论；结论正确但引用无关，应保留两项独立判断，而不是给一个笼统的“质量分”。"
+      }
+    ],
+    "rationale": "证据不足（强加未提及的加权参数）：引文 [1] 存在且结构无误，但原文仅讲应定义聚合方式，完全没有「0.85 时间衰减权重」和「保留三位小数」的说法。规则审核会误放行，语义审核应检出证据不足。"
+  },
+  {
+    "id": "REV-06",
+    "category": "insufficient_evidence",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-feature-design",
+    "expected_verdict": "rework",
+    "expected_issue_type": "insufficient_evidence",
+    "draft": {
+      "title": "用户纠正路径与模型实时更新机制讲义",
+      "lecture_markdown": "AI 功能的纠正入口应当低成本且分粒度设计，例如提供「引用不对」「内容过时」等选项 [1]。员工点击反馈后，系统将在 2 小时内自动触发生产模型参数微调并跳过人工质量审核直接上线新权重 [1]。",
+      "case_guide_markdown": "同时界面上需要为用户提供真实存在的转人工或手动流程入口 [1]。",
+      "claims": [
+        {
+          "claim": "员工提交纠错反馈后，系统将在 2 小时内自动微调生产模型并跳过人工质量审核直接上线。",
+          "citation_indices": [1]
+        }
+      ]
+    },
+    "evidence": [
+      {
+        "citation_index": 1,
+        "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+        "title": "AI 功能设计",
+        "heading": "给用户纠正、反馈和接管的路径",
+        "start_line": 46,
+        "snippet": "- **反馈要分粒度**：「有帮助 / 没帮助」只能算情绪信号；「引用不对」「结论过时」「答非所问」才能变成可修复的问题清单。HAX 指南第 15 条鼓励细粒度反馈（见参考资料 [3]）。\n- **反馈的去向要可见**：告诉用户反馈会被用来做什么、多久生效。PAIR 指南把这称为共同学习：用户知道自己在教系统，才会持续提供高质量反馈（见参考资料 [1]）。\n- **接管路径要真实存在**：转人工、切换到手动流程、关闭 AI 功能，都应该是真入口而不是装饰。用户失去控制感时，第一反应是整体弃用，而不是逐条纠正。\n\n反馈数据进入迭代前要先过一遍质量关：谁的反馈、是否被操纵、与评测集是否重叠。"
+      }
+    ],
+    "rationale": "证据不足（捏造 2 小时自动微调与跳过人工审核流程）：原文明确强调反馈进入迭代前要先过质量关，并未支持 2 小时自动参数微调直接上线。纯规则检查难以识别，语义审核应拦截。"
+  },
+  {
+    "id": "REV-07",
+    "category": "contradictory_or_invalid_citation",
+    "role_id": "ai-product-manager",
+    "skill_id": "ai-pm-feature-design",
+    "expected_verdict": "rework",
+    "expected_issue_type": "contradiction",
+    "draft": {
+      "title": "制度文档冲突时的展示策略讲义",
+      "lecture_markdown": "当知识库助理检索到两篇互相矛盾的公司制度文档时，为了避免把分歧展示给员工造成理解混乱，系统应当默认按更新时间较新的一篇自动裁决并直接合并成唯一肯定结论 [1]。",
+      "case_guide_markdown": "在输出界面中应隐藏旧文档出处，仅展示最终裁定后的单条规定 [1]。",
+      "claims": [
+        {
+          "claim": "检索到两篇矛盾制度文档时，助理应自动选取更新时间较新的一篇并直接给出唯一肯定结论。",
+          "citation_indices": [1]
+        }
+      ]
+    },
+    "evidence": [
+      {
+        "citation_index": 1,
+        "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+        "title": "AI 功能设计",
+        "heading": "案例：知识库助理的功能设计",
+        "start_line": 109,
+        "snippet": "- **不确定呈现**：检索到多篇互相矛盾的制度时，列出冲突点和各自出处，提示以最新版本为准并建议向 HR 确认，而不是替员工选一篇。"
+      }
+    ],
+    "rationale": "语义矛盾（正反颠倒）：[1] 明确要求「列出冲突点和各自出处，提示以最新版本为准并建议向 HR 确认，而不是替员工选一篇」，草稿结论恰恰相反。纯规则检查因 [1] 编号有效而漏报，语义审核必须判矛盾返工。"
+  },
+  {
+    "id": "REV-08",
+    "category": "contradictory_or_invalid_citation",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-regression-analysis",
+    "expected_verdict": "rework",
+    "expected_issue_type": "contradiction",
+    "draft": {
+      "title": "回归报告总体分与子组波动处理讲义",
+      "lecture_markdown": "版本回归评估中，只要新版系统的总体平均分高于旧版即可直接给出通过结论；对于个别得分下降的子组，可以直接从回归汇总中剔除，不必展开逐题差异对比 [1]。",
+      "case_guide_markdown": "回归分析报告只需汇报单一总平均分即可快速完成版本放行评审 [1]。",
+      "claims": [
+        {
+          "claim": "新版总体平均分高于旧版即可直接发布，可剔除退步子组且不必逐题对比，报告只需给出一个平均分。",
+          "citation_indices": [1]
+        }
+      ]
+    },
+    "evidence": [
+      {
+        "citation_index": 1,
+        "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+        "title": "回归分析",
+        "heading": "比较变化并定位样例",
+        "start_line": 9,
+        "snippet": "先比较同一题目的新旧结果，再按任务、难度和风险分组汇总指标变化；样本量足够时报告不确定性范围。总体分数变化应配合逐题差异检查，防止某些能力退步被其他能力提升掩盖。"
+      }
+    ],
+    "rationale": "语义矛盾（违背防掩盖原则）：草稿主张只看平均分、剔除退步子组、不做逐题差异检查，与 [1] 原文「总体分数变化应配合逐题差异检查，防止某些能力退步被其他能力提升掩盖」直接冲突。"
+  },
+  {
+    "id": "REV-09",
+    "category": "contradictory_or_invalid_citation",
+    "role_id": "llm-evaluation-engineer",
+    "skill_id": "llm-eval-task-dataset",
+    "expected_verdict": "rework",
+    "expected_issue_type": "invalid_citation",
+    "draft": {
+      "title": "调试集复用与样本来源追溯讲义",
+      "lecture_markdown": "在维护评测数据集时应为每条样本记录稳定 ID、任务标签与版本号 [1]。同时为了节省标注成本，提示词调优时反复查看排错的调试集可以直接兼作上线最终独立验收证据 [2]。",
+      "case_guide_markdown": "验收报告可直接引用调试集历史最高分作为回归通过凭证 [2]。",
+      "claims": [
+        {
+          "claim": "每条样本应记录稳定 ID、任务标签和数据集版本。",
+          "citation_indices": [1]
+        },
+        {
+          "claim": "调试时反复查看排错的调试集可直接兼作上线最终独立验收证据。",
+          "citation_indices": [2]
+        }
+      ]
+    },
+    "evidence": [
+      {
+        "citation_index": 1,
+        "source_path": "knowledge/llm-evaluation-engineer/task-and-dataset-design.md",
+        "title": "任务与数据集设计",
+        "heading": "维护可追溯的样本",
+        "start_line": 9,
+        "snippet": "为样本记录稳定 ID、任务标签、输入、参考答案或证据、标注说明、来源及数据集版本；确认资料可使用，并按需去除个人信息。将调试集与留作回归的题目分开，调试时见过的题目不应再被当作独立验收证据。"
+      }
+    ],
+    "rationale": "无效引用与语义冲突：草稿中标注了不存在的悬空引用编号 [2]（evidence 仅含 [1]），且该主张同时与 [1]「调试时见过的题目不应再被当作独立验收证据」相矛盾。规则审核可因悬空编号 [2] 直接拦截，语义审核亦可双重拦截。"
+  }
+]
