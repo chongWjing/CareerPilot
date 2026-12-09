@@ -1,17 +1,19 @@
 package com.careerpilot.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -95,6 +97,8 @@ internal fun DiagnosticScreen(
 
     BackHandler(enabled = !busy) { onBack() }
 
+    val cp = CpTheme.colors
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -116,21 +120,31 @@ internal fun DiagnosticScreen(
         val result = current?.result
         when {
             !loaded -> if (!busy && error != null) {
-                Button(onClick = { loadCount++ }) { Text("重试") }
+                Button(onClick = { loadCount++ }, shape = RoundedCornerShape(12.dp)) { Text("重试") }
             }
             current == null || result != null -> {
                 if (result != null) {
                     AttemptResultFeedbackSection(result)
                 }
                 plan?.let {
-                    OutlinedButton(onClick = onViewPlan, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = onViewPlan,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, cp.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 46.dp),
+                    ) {
                         Text("前往「今日」查看并执行计划")
                     }
                     PlanSummary(it)
                 }
                 Button(
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp),
                     onClick = {
                         val key = if (result != null) UUID.randomUUID().toString() else
                             startKey ?: UUID.randomUUID().toString()

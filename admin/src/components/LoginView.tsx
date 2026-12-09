@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { checkHealthReady, loginAdmin } from '../api';
 import type { AdminUser, HealthState } from '../types';
+import { BrandLogo } from './Icons';
 import { StatusBadge } from './StatusBadge';
 
 interface LoginViewProps {
@@ -53,11 +54,19 @@ export function LoginView({ notice, onSuccess }: LoginViewProps) {
 
   return (
     <main className="shell login-shell">
-      <header className="topbar">
-        <div className="brand">
-          CareerPilot<span className="brand-tag">管理与审核工作台</span>
+      <header className="topbar-wrap">
+        <div className="topbar">
+          <div className="brand">
+            <span className="brand-mark">
+              <BrandLogo className="brand-svg" />
+            </span>
+            <span className="brand-copy">
+              CareerPilot
+              <span className="brand-tag">ADMIN WORKBENCH</span>
+            </span>
+          </div>
+          <StatusBadge status={health} />
         </div>
-        <StatusBadge status={health} />
       </header>
 
       <section className="login-wrap" aria-labelledby="login-heading">
@@ -66,7 +75,7 @@ export function LoginView({ notice, onSuccess }: LoginViewProps) {
             <span className="eyebrow">ADMIN ACCESS</span>
             <h1 id="login-heading">管理员登录</h1>
             <p className="muted-copy">
-              登录后可管理岗位知识库、审核题目与实战案例、查看多智能体运行轨迹并查看真实评测结果。
+              登录后可管理岗位知识库、审核题目与实战案例、监控多智能体运行轨迹并查看基准评测结果。
             </p>
           </div>
 

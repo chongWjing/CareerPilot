@@ -2,6 +2,7 @@ package com.careerpilot.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,15 +10,13 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,13 +30,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 
 internal enum class MainTab(val label: String, val icon: ImageVector) {
-    TODAY("今日", Icons.Default.Home),
-    TRAINING("训练", Icons.Default.PlayArrow),
-    TUTOR("助教", Icons.Default.Email),
-    CAPABILITY("能力", Icons.Default.Star),
-    PROFILE("我的", Icons.Default.Person),
+    TODAY("今日", CareerPilotIcons.CalendarCheck),
+    TRAINING("训练", CareerPilotIcons.Target),
+    TUTOR("助教", CareerPilotIcons.Sparkles),
+    CAPABILITY("能力", CareerPilotIcons.BarChart),
+    PROFILE("我的", CareerPilotIcons.UserCircle),
 }
 
 internal sealed interface TrainingRoute {
@@ -137,28 +138,57 @@ internal fun AppScaffold(
         currentTabName = MainTab.TODAY.name
     }
 
+    val scheme = MaterialTheme.colorScheme
+    val cp = CpTheme.colors
+
     Scaffold(
+        containerColor = scheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
             if (showBottomBar) {
-                NavigationBar {
-                    MainTab.entries.forEach { tab ->
-                        NavigationBarItem(
-                            selected = currentTab == tab,
-                            onClick = {
-                                if (tab != currentTab) {
-                                    currentTabName = tab.name
-                                }
-                                if (tab == MainTab.TRAINING) {
-                                    trainingRoute = TrainingRoute.Hub
-                                }
-                                if (tab == MainTab.PROFILE) {
-                                    showCatalog = false
-                                }
-                            },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label) },
-                        )
+                Column {
+                    HorizontalDivider(thickness = 1.dp, color = cp.cardBorder)
+                    NavigationBar(
+                        containerColor = scheme.surface,
+                        tonalElevation = 0.dp,
+                    ) {
+                        MainTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = {
+                                    if (tab != currentTab) {
+                                        currentTabName = tab.name
+                                    }
+                                    if (tab == MainTab.TRAINING) {
+                                        trainingRoute = TrainingRoute.Hub
+                                    }
+                                    if (tab == MainTab.PROFILE) {
+                                        showCatalog = false
+                                    }
+                                },
+                                icon = {
+                                    Icon(
+                                        tab.icon,
+                                        contentDescription = tab.label,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        tab.label,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    )
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = scheme.primary,
+                                    selectedTextColor = scheme.primary,
+                                    indicatorColor = scheme.primaryContainer,
+                                    unselectedIconColor = scheme.onSurfaceVariant,
+                                    unselectedTextColor = scheme.onSurfaceVariant,
+                                ),
+                            )
+                        }
                     }
                 }
             }

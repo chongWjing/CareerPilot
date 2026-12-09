@@ -1,21 +1,28 @@
 package com.careerpilot.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,6 +34,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -48,6 +57,13 @@ internal fun ProfileTabScreen(
     var error by remember { mutableStateOf<String?>(null) }
 
     val roleName = roles.firstOrNull { it.id == profile.roleId }?.name ?: profile.roleId
+    val levelLabel = when (profile.level.lowercase()) {
+        "intermediate" -> "进阶"
+        "advanced" -> "熟练"
+        else -> "入门"
+    }
+    val cp = CpTheme.colors
+    val scheme = MaterialTheme.colorScheme
 
     Column(
         modifier = Modifier
@@ -62,24 +78,57 @@ internal fun ProfileTabScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("个人中心", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-            StatusBadge(roleName, BadgeTone.PRIMARY)
+            Text("个人中心", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            StatusBadge(roleName, BadgeTone.PRIMARY, showDot = true)
+        }
+
+        SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                BrandLogoMark(size = 44.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        roleName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        "$levelLabel · 每天 ${profile.dailyMinutes} 分钟 · ${profile.goal}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
 
         error?.let { ErrorBanner(it, onDismiss = { error = null }) }
         if (saved) {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            SurfaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = cp.successContainer,
+                borderColor = cp.success.copy(alpha = 0.30f),
+                cornerRadius = 14.dp,
+            ) {
                 Text(
                     "学习画像已保存。如切换了目标岗位，建议前往「训练 → 能力诊断」重新生成计划。",
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(12.dp),
+                    color = cp.onSuccessContainer,
+                    modifier = Modifier.padding(14.dp),
                 )
             }
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+        SurfaceCard(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("编辑学习画像与切换岗位", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -115,15 +164,27 @@ internal fun ProfileTabScreen(
         OutlinedButton(
             enabled = !busy,
             onClick = onOpenCatalog,
-            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, cp.cardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
         ) {
-            Text("浏览岗位与能力目录")
+            Icon(
+                imageVector = CareerPilotIcons.BookOpen,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("浏览岗位与能力目录", style = MaterialTheme.typography.labelLarge)
         }
 
         ConnectionCheck(api)
 
-        TextButton(
+        OutlinedButton(
             enabled = !busy,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.35f)),
             onClick = {
                 busy = true
                 error = null
@@ -138,9 +199,18 @@ internal fun ProfileTabScreen(
                     }
                 }
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
         ) {
-            Text("退出登录", color = MaterialTheme.colorScheme.error)
+            Icon(
+                imageVector = CareerPilotIcons.LogOut,
+                contentDescription = null,
+                tint = scheme.error,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("退出登录", color = scheme.error, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -163,6 +233,8 @@ internal fun RoleCatalogScreen(
 
     BackHandler(onBack = onBack)
 
+    val cp = CpTheme.colors
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -177,7 +249,7 @@ internal fun RoleCatalogScreen(
         )
 
         if (!api.isConfigured) {
-            Text("尚未配置服务地址")
+            ErrorBanner("尚未配置服务地址")
             return@Column
         }
 
@@ -210,11 +282,15 @@ internal fun RoleCatalogScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(role.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        Text(role.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         StatusBadge(role.id, BadgeTone.PRIMARY)
                     }
                     result.data.filter { it.id != role.id }.forEach { other ->
-                        OutlinedButton(onClick = { selectedId = other.id }) {
+                        OutlinedButton(
+                            onClick = { selectedId = other.id },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, cp.cardBorder),
+                        ) {
                             Text("切换到 ${other.name}")
                         }
                     }
@@ -235,6 +311,9 @@ private fun RoleSkillsSection(api: CareerPilotApi, roleId: String) {
         skills = loadSafely { api.skills(roleId) }
     }
 
+    val cp = CpTheme.colors
+    val scheme = MaterialTheme.colorScheme
+
     when (val result = skills) {
         LoadState.Loading -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         is LoadState.Failed -> ErrorBanner(result.message) {
@@ -246,15 +325,38 @@ private fun RoleSkillsSection(api: CareerPilotApi, roleId: String) {
                 EmptyStateCard("该岗位暂无能力项", "等待管理员配置能力树。")
             } else {
                 result.data.forEach { skill ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(skill.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    skill.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                StatusBadge("目标 ${formatPercent(skill.targetMastery)}", BadgeTone.PRIMARY)
+                            }
+                            LinearProgressIndicator(
+                                progress = { skill.targetMastery.toFloat().coerceIn(0f, 1f) },
+                                trackColor = cp.subtleSurface,
+                                strokeCap = StrokeCap.Round,
+                                gapSize = 0.dp,
+                                drawStopIndicator = {},
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(CircleShape),
+                            )
                             Text(
-                                "目标掌握度 ${formatPercent(skill.targetMastery)} · 权重 ${skill.weight}",
-                                style = MaterialTheme.typography.bodyMedium,
+                                "权重 ${skill.weight}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
                             )
                         }
                     }

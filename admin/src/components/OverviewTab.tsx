@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { checkHealthReady } from '../api';
 import type { AdminRoleSummary, HealthState, TabId } from '../types';
+import {
+  ArrowRightIcon,
+  CheckCircleIcon,
+  EvalIcon,
+  KnowledgeIcon,
+  QuestionsIcon,
+  RefreshIcon,
+} from './Icons';
 import { StatusBadge } from './StatusBadge';
 
 interface OverviewTabProps {
@@ -76,10 +84,12 @@ export function OverviewTab({
             onClick={() => void checkHealth()}
             disabled={healthState === 'loading'}
           >
-            <span className={healthState === 'loading' ? 'spinner' : 'refresh'} aria-hidden="true">
-              {healthState === 'loading' ? '' : '↻'}
-            </span>
-            {healthState === 'loading' ? '检查中…' : '重新检查'}
+            {healthState === 'loading' ? (
+              <span className="spinner" aria-hidden="true" />
+            ) : (
+              <RefreshIcon className="btn-icon" />
+            )}
+            <span>{healthState === 'loading' ? '检查中…' : '重新检查'}</span>
           </button>
         </div>
         {healthState === 'unavailable' && (
@@ -95,22 +105,42 @@ export function OverviewTab({
 
       <section className="kpi-grid" aria-label="内容资产汇总">
         <article className="kpi-card">
-          <span className="kpi-label">配置岗位</span>
+          <div className="kpi-top">
+            <span className="kpi-label">配置岗位</span>
+            <span className="kpi-icon kpi-icon-primary">
+              <CheckCircleIcon />
+            </span>
+          </div>
           <strong className="kpi-value">{rolesStatus === 'ready' ? roles.length : '—'}</strong>
           <span className="kpi-sub">GET /api/v1/admin/roles</span>
         </article>
         <article className="kpi-card">
-          <span className="kpi-label">能力项总数</span>
+          <div className="kpi-top">
+            <span className="kpi-label">能力项总数</span>
+            <span className="kpi-icon kpi-icon-accent">
+              <EvalIcon />
+            </span>
+          </div>
           <strong className="kpi-value">{rolesStatus === 'ready' ? totalSkills : '—'}</strong>
           <span className="kpi-sub">覆盖岗位技能树节点</span>
         </article>
         <article className="kpi-card">
-          <span className="kpi-label">知识文档数</span>
+          <div className="kpi-top">
+            <span className="kpi-label">知识文档数</span>
+            <span className="kpi-icon kpi-icon-success">
+              <KnowledgeIcon />
+            </span>
+          </div>
           <strong className="kpi-value">{rolesStatus === 'ready' ? totalDocs : '—'}</strong>
           <span className="kpi-sub">已入库文档与版本</span>
         </article>
         <article className="kpi-card">
-          <span className="kpi-label">题库总数</span>
+          <div className="kpi-top">
+            <span className="kpi-label">题库总数</span>
+            <span className="kpi-icon kpi-icon-warning">
+              <QuestionsIcon />
+            </span>
+          </div>
           <strong className="kpi-value">{rolesStatus === 'ready' ? totalQuestions : '—'}</strong>
           <span className="kpi-sub">单选题与岗位实战案例</span>
         </article>
@@ -203,21 +233,24 @@ export function OverviewTab({
                           className="btn btn-ghost btn-sm"
                           onClick={() => onJumpToTab('knowledge', role.id)}
                         >
-                          知识库
+                          <span>知识库</span>
+                          <ArrowRightIcon className="btn-icon-xs" />
                         </button>
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
                           onClick={() => onJumpToTab('questions', role.id)}
                         >
-                          题库
+                          <span>题库</span>
+                          <ArrowRightIcon className="btn-icon-xs" />
                         </button>
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
                           onClick={() => onJumpToTab('runs', role.id)}
                         >
-                          运行记录
+                          <span>运行记录</span>
+                          <ArrowRightIcon className="btn-icon-xs" />
                         </button>
                       </div>
                     </td>

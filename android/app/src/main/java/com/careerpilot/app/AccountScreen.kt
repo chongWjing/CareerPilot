@@ -2,14 +2,17 @@ package com.careerpilot.app
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
@@ -27,8 +30,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -130,90 +135,158 @@ internal fun AccountScreen() {
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        Text("CareerPilot", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            BrandLogoMark(size = 44.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "CareerPilot",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "AI 岗位实战训练平台",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
         if (!api.isConfigured) {
-            Text("尚未配置服务地址")
+            ErrorBanner("尚未配置服务地址，请检查构建配置")
             return@Column
         }
 
         when {
             !sessionLoaded -> {
-                if (error == null) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                } else {
-                    Button(onClick = { error = null; storageAttempt++ }) { Text("重试") }
+                SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (error == null) {
+                            Text("正在恢复本地登录状态…", style = MaterialTheme.typography.bodyMedium)
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        } else {
+                            Button(
+                                onClick = { error = null; storageAttempt++ },
+                                shape = RoundedCornerShape(12.dp),
+                            ) { Text("重试") }
+                        }
+                    }
                 }
             }
+
             activeToken == null -> {
-                SignInForm(busy = busy, onModeChange = { error = null }) { email, password, register ->
-                    busy = true
-                    error = null
-                    scope.launch {
-                        try {
-                            val newToken = api.authenticate(email, password, register)
-                            sessions.save(newToken)
-                            token = newToken
-                        } catch (failure: CareerPilotApiException) {
-                            error = failure.message
-                        } catch (failure: Exception) {
-                            if (failure is CancellationException) throw failure
-                            error = "无法在本机保存登录记录"
-                        } finally {
-                            busy = false
+                SurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        SignInForm(busy = busy, onModeChange = { error = null }) { email, password, register ->
+                            busy = true
+                            error = null
+                            scope.launch {
+                                try {
+                                    val newToken = api.authenticate(email, password, register)
+                                    sessions.save(newToken)
+                                    token = newToken
+                                } catch (failure: CareerPilotApiException) {
+                                    error = failure.message
+                                } catch (failure: Exception) {
+                                    if (failure is CancellationException) throw failure
+                                    error = "无法在本机保存登录记录"
+                                } finally {
+                                    busy = false
+                                }
+                            }
                         }
                     }
                 }
                 ConnectionCheck(api)
             }
+
             !profileLoaded || availableRoles == null -> {
-                Text("正在同步账号信息…", style = MaterialTheme.typography.titleMedium)
-                if (error == null) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                } else {
-                    Button(enabled = !busy, onClick = { error = null; requestAttempt++ }) { Text("重新加载") }
+                SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text("正在同步账号信息…", style = MaterialTheme.typography.titleMedium)
+                        if (error == null) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        } else {
+                            Button(
+                                enabled = !busy,
+                                onClick = { error = null; requestAttempt++ },
+                                shape = RoundedCornerShape(12.dp),
+                            ) { Text("重新加载") }
+                        }
+                        TextButton(
+                            enabled = !busy,
+                            onClick = { scope.launch { discardSession(null) } },
+                        ) { Text("切换账号") }
+                    }
                 }
-                TextButton(enabled = !busy, onClick = {
-                    scope.launch { discardSession(null) }
-                }) { Text("切换账号") }
             }
+
             else -> {
-                Text("建立学习画像", style = MaterialTheme.typography.headlineLarge)
-                Text(
-                    "选择目标岗位与每日投入时间后，即可开启诊断、实战训练与 AI 助教。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                ProfileForm(
-                    roles = availableRoles,
-                    profile = null,
-                    busy = busy,
-                    submitLabel = "保存画像并开始训练",
-                    onEdit = { error = null },
-                ) { updated ->
-                    busy = true
-                    error = null
-                    scope.launch {
-                        try {
-                            profile = api.saveProfile(activeToken, updated)
-                        } catch (failure: CareerPilotApiException) {
-                            if (failure.status == 401) discardSession(failure.message) else error = failure.message
-                        } finally {
-                            busy = false
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "建立学习画像",
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        "选择目标岗位与每日投入时间后，即可开启诊断、实战训练与 AI 助教。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                SurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        ProfileForm(
+                            roles = availableRoles,
+                            profile = null,
+                            busy = busy,
+                            submitLabel = "保存画像并开始训练",
+                            onEdit = { error = null },
+                        ) { updated ->
+                            busy = true
+                            error = null
+                            scope.launch {
+                                try {
+                                    profile = api.saveProfile(activeToken, updated)
+                                } catch (failure: CareerPilotApiException) {
+                                    if (failure.status == 401) discardSession(failure.message) else error = failure.message
+                                } finally {
+                                    busy = false
+                                }
+                            }
                         }
                     }
                 }
+
                 OutlinedButton(
                     enabled = !busy,
                     onClick = { onboardingCatalog = true },
-                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
                 ) {
                     Text("查看岗位与能力目录")
                 }
+
                 TextButton(
                     enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         busy = true
                         error = null
@@ -228,7 +301,9 @@ internal fun AccountScreen() {
                             }
                         }
                     },
-                ) { Text("退出登录") }
+                ) {
+                    Text("退出登录", color = MaterialTheme.colorScheme.error)
+                }
             }
         }
         error?.let { ErrorBanner(it, onDismiss = { error = null }) }

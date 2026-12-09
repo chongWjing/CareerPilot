@@ -1,22 +1,26 @@
 package com.careerpilot.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,7 +31,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -156,6 +164,9 @@ internal fun PracticalCaseScreen(
         }
     }
 
+    val cp = CpTheme.colors
+    val scheme = MaterialTheme.colorScheme
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -200,10 +211,10 @@ internal fun PracticalCaseScreen(
                     )
                 } else {
                     cases.forEach { item ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                             Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (item.skillName.isNotBlank()) StatusBadge(item.skillName, BadgeTone.PRIMARY)
@@ -212,22 +223,30 @@ internal fun PracticalCaseScreen(
                                 Text(item.prompt, style = MaterialTheme.typography.bodyLarge)
                                 if (item.rubric.isNotEmpty()) {
                                     val totalMax = item.rubric.sumOf { r -> r.maxScore }
-                                    Text(
-                                        "评分维度（${item.rubric.size} 项 · 满分 $totalMax 分）：" +
-                                            item.rubric.joinToString("、") { "${it.criterion}(${it.maxScore}分)" },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Surface(
+                                        color = cp.subtleSurface,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            "评分维度（${item.rubric.size} 项 · 满分 $totalMax 分）：" +
+                                                item.rubric.joinToString("、") { "${it.criterion}(${it.maxScore}分)" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(10.dp),
+                                        )
+                                    }
                                 }
                                 item.sourcePath?.let { path ->
                                     Text(
                                         "参考材料：$path",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = scheme.onSurfaceVariant,
                                     )
                                 }
                                 Button(
                                     enabled = !busy,
+                                    shape = RoundedCornerShape(12.dp),
                                     onClick = {
                                         startCaseAttempt(
                                             skillId = item.skillId.ifBlank { null },
@@ -256,10 +275,10 @@ internal fun PracticalCaseScreen(
                         },
                     )
                 } else {
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (question.skillName.isNotBlank()) StatusBadge(question.skillName, BadgeTone.PRIMARY)
@@ -267,40 +286,51 @@ internal fun PracticalCaseScreen(
                                     StatusBadge(formatDifficultyLabel(question.difficulty), BadgeTone.NEUTRAL)
                                 }
                             }
-                            Text("案例任务", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text("案例任务", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(question.prompt, style = MaterialTheme.typography.bodyLarge)
                             question.sourcePath?.let { path ->
-                                Text(
-                                    "参考资料：$path",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Surface(
+                                    color = cp.subtleSurface,
+                                    shape = RoundedCornerShape(8.dp),
+                                ) {
+                                    Text(
+                                        "参考资料：$path",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = scheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
                             }
                         }
                     }
 
                     if (question.rubric.isNotEmpty()) {
-                        Text("评分规范（Rubric）", style = MaterialTheme.typography.titleMedium)
+                        Text("评分规范（Rubric）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         question.rubric.forEachIndexed { idx, criterion ->
-                            Card(modifier = Modifier.fillMaxWidth()) {
+                            SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                                 Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
                                             "${idx + 1}. ${criterion.criterion}",
                                             style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Medium,
+                                            fontWeight = FontWeight.SemiBold,
                                             modifier = Modifier.weight(1f),
                                         )
                                         StatusBadge("满分 ${criterion.maxScore} 分", BadgeTone.PRIMARY)
                                     }
                                     if (criterion.guidance.isNotBlank()) {
-                                        Text(criterion.guidance, style = MaterialTheme.typography.bodySmall)
+                                        Text(
+                                            criterion.guidance,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onSurfaceVariant,
+                                        )
                                     }
                                 }
                             }
@@ -317,11 +347,15 @@ internal fun PracticalCaseScreen(
                             minLines = 6,
                             maxLines = 14,
                             enabled = !busy && submitKey == null,
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Button(
                             enabled = !busy && draftAnswer.isNotBlank(),
-                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp),
                             onClick = {
                                 val key = submitKey ?: UUID.randomUUID().toString().also { submitKey = it }
                                 busy = true
@@ -339,7 +373,7 @@ internal fun PracticalCaseScreen(
                                 }
                             },
                         ) {
-                            Text(if (submitKey == null) "提交实战方案" else "重试提交")
+                            Text(if (submitKey == null) "提交实战方案" else "重试提交", style = MaterialTheme.typography.labelLarge)
                         }
                     } else {
                         PracticalCaseResultSection(result = result)
@@ -349,11 +383,14 @@ internal fun PracticalCaseScreen(
                         ) {
                             OutlinedButton(
                                 onClick = onViewPlan,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, cp.cardBorder),
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Text("查看更新后计划")
                             }
                             Button(
+                                shape = RoundedCornerShape(12.dp),
                                 onClick = {
                                     attempt = null
                                     attemptId = null
@@ -375,69 +412,114 @@ internal fun PracticalCaseScreen(
 
 @Composable
 private fun PracticalCaseResultSection(result: AttemptResult) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+    val cp = CpTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    val total = result.totalScore ?: 0.0
+    val max = result.maxScore ?: 20.0
+    val ratio = if (max > 0.0) (total / max).toFloat() else 0f
+
+    HeroBannerCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("实战评分结果", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                val mode = result.gradingMode
-                if (!mode.isNullOrBlank()) {
-                    StatusBadge(
-                        if (mode == "rule_pending_review") "规则校验 · 待人工复核" else "AI Rubric 评分",
-                        if (mode == "rule_pending_review") BadgeTone.WARNING else BadgeTone.SUCCESS,
-                    )
-                }
-            }
-            if (result.totalScore != null && result.maxScore != null) {
-                Text(
-                    "总分：${formatScore(result.totalScore)} / ${formatScore(result.maxScore)}",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-            if (result.gradingMode == "rule_pending_review") {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    ),
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        "提示：服务端未配置大模型密钥（LLM_API_KEY），本次采用确定性规则覆盖检查评分，已标记为待人工复核队列，不伪造 AI 评语。",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(10.dp),
+                        "实战评分结果",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = cp.heroOnSurface,
+                    )
+                    val mode = result.gradingMode
+                    if (!mode.isNullOrBlank()) {
+                        StatusBadge(
+                            if (mode == "rule_pending_review") "规则校验 · 待人工复核" else "AI Rubric 评分",
+                            if (mode == "rule_pending_review") BadgeTone.WARNING else BadgeTone.SUCCESS,
+                            showDot = true,
+                        )
+                    }
+                    if (result.totalScore != null && result.maxScore != null) {
+                        Text(
+                            "总分：${formatScore(result.totalScore)} / ${formatScore(result.maxScore)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = cp.heroOnSurface,
+                        )
+                    }
+                }
+                if (result.totalScore != null && result.maxScore != null) {
+                    ProgressRing(
+                        progress = ratio,
+                        centerLabel = formatScore(total),
+                        subLabel = "/${formatScore(max)}",
+                        size = 70.dp,
+                        activeColor = if (ratio >= 0.7f) cp.success else cp.heroAccent,
                     )
                 }
             }
         }
     }
 
+    if (result.gradingMode == "rule_pending_review") {
+        SurfaceCard(
+            modifier = Modifier.fillMaxWidth(),
+            containerColor = cp.warningContainer,
+            borderColor = cp.warning.copy(alpha = 0.30f),
+            cornerRadius = 14.dp,
+        ) {
+            Text(
+                "提示：服务端未配置大模型密钥（LLM_API_KEY），本次采用确定性规则覆盖检查评分，已标记为待人工复核队列，不伪造 AI 评语。",
+                style = MaterialTheme.typography.bodySmall,
+                color = cp.onWarningContainer,
+                modifier = Modifier.padding(14.dp),
+            )
+        }
+    }
+
     if (result.rubricBreakdown.isNotEmpty()) {
-        Text("分项评分明细", style = MaterialTheme.typography.titleMedium)
+        Text("分项评分明细", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         result.rubricBreakdown.forEach { item ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+            val itemRatio = if (item.maxScore > 0.0) (item.score / item.maxScore).toFloat() else 0f
+            SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             item.criterion,
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f),
                         )
                         StatusBadge("${formatScore(item.score)} / ${formatScore(item.maxScore)}", BadgeTone.PRIMARY)
                     }
+                    LinearProgressIndicator(
+                        progress = { itemRatio.coerceIn(0f, 1f) },
+                        color = if (itemRatio >= 0.7f) cp.success else scheme.primary,
+                        trackColor = cp.subtleSurface,
+                        strokeCap = StrokeCap.Round,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {},
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape),
+                    )
                     if (item.comment.isNotBlank()) {
-                        Text(item.comment, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            item.comment,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -445,11 +527,11 @@ private fun PracticalCaseResultSection(result: AttemptResult) {
     }
 
     if (result.suggestions.isNotEmpty()) {
-        Text("改进建议", style = MaterialTheme.typography.titleMedium)
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Text("改进建议", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        SurfaceCard(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 result.suggestions.forEachIndexed { idx, suggestion ->
                     Text("${idx + 1}. $suggestion", style = MaterialTheme.typography.bodyMedium)

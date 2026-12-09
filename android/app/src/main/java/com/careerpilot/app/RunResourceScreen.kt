@@ -1,25 +1,31 @@
 package com.careerpilot.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,7 +36,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -188,7 +196,6 @@ internal fun RunResourceScreen(
                     }
                 }
             }
-            // Reconcile snapshot after stream ends (handles 204, terminal done, or silent EOF)
             runCatching { api.getRun(token, activeRunId) }.onSuccess { snapshot ->
                 mergeRunSnapshot(snapshot)
                 val terminal = snapshot.status in setOf("published", "failed", "interrupted")
@@ -244,6 +251,9 @@ internal fun RunResourceScreen(
         onBack()
     }
 
+    val cp = CpTheme.colors
+    val scheme = MaterialTheme.colorScheme
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -265,20 +275,21 @@ internal fun RunResourceScreen(
         if (activeRunId == null) {
             val taskId = selectedTaskId
             if (taskId != null) {
-                Card(modifier = Modifier.fillMaxWidth()) {
+                SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text("准备启动多智能体生成", style = MaterialTheme.typography.titleMedium)
+                        Text("准备启动多智能体生成", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(
                             "任务 ID：$taskId",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = scheme.onSurfaceVariant,
                         )
                         Button(
                             enabled = !busy,
                             onClick = { startNewRun(taskId) },
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text("创建训练运行并订阅进度")
@@ -293,21 +304,26 @@ internal fun RunResourceScreen(
                         description = "请先完成能力诊断生成七天计划，或从「今日」任务列表中点击“开始训练”。",
                     )
                 } else {
-                    Text("选择任务启动生成", style = MaterialTheme.typography.titleMedium)
+                    Text("选择任务启动生成", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     tasks.forEach { task ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                             Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     StatusBadge("第 ${task.day} 天", BadgeTone.NEUTRAL)
                                     StatusBadge(formatTaskTypeLabel(task.taskType), BadgeTone.PRIMARY)
                                 }
-                                Text(task.title, style = MaterialTheme.typography.titleSmall)
-                                Text(task.activity, style = MaterialTheme.typography.bodySmall)
+                                Text(task.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    task.activity,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
                                 Button(
                                     enabled = !busy,
+                                    shape = RoundedCornerShape(10.dp),
                                     onClick = {
                                         selectedTaskId = task.id
                                         selectedTaskTitle = task.title
@@ -322,21 +338,24 @@ internal fun RunResourceScreen(
                     }
                 }
 
-                Card(modifier = Modifier.fillMaxWidth()) {
+                SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text("恢复已有运行 ID", style = MaterialTheme.typography.titleSmall)
+                        Text("恢复已有运行 ID", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         OutlinedTextField(
                             value = manualRunInput,
                             onValueChange = { manualRunInput = it.trim() },
                             label = { Text("Run UUID") },
                             singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                         )
                         OutlinedButton(
                             enabled = manualRunInput.isNotBlank(),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, cp.cardBorder),
                             onClick = {
                                 runId = manualRunInput
                                 events = emptyList()
@@ -352,42 +371,50 @@ internal fun RunResourceScreen(
             }
         } else {
             val detail = runDetail
-            Card(modifier = Modifier.fillMaxWidth()) {
+            SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("运行状态", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text("运行状态", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         StatusBadge(
                             formatRunStatusLabel(detail?.status ?: "queued"),
                             runStatusTone(detail?.status ?: "queued"),
+                            showDot = true,
                         )
                     }
-                    Text(
-                        "运行 ID：$activeRunId",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Surface(
+                        color = cp.subtleSurface,
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Text(
+                            "运行 ID：$activeRunId",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        )
+                    }
                     Text(
                         "当前阶段：${detail?.stage?.ifBlank { "等待调度" } ?: "连接中"}  ·  返工次数：${detail?.reworkCount ?: 0}  ·  事件游标：#$lastSeq",
                         style = MaterialTheme.typography.bodyMedium,
                     )
 
                     detail?.errorMessage?.let { errMsg ->
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            ),
+                        Surface(
+                            color = scheme.errorContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
                                 "运行失败原因：$errMsg",
                                 style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(10.dp),
+                                color = scheme.onErrorContainer,
+                                modifier = Modifier.padding(12.dp),
                             )
                         }
                     }
@@ -399,6 +426,7 @@ internal fun RunResourceScreen(
                         if (streamDisconnected || (!streaming && detail?.status in setOf("queued", "running"))) {
                             Button(
                                 enabled = !busy,
+                                shape = RoundedCornerShape(10.dp),
                                 onClick = { streamAttempt++ },
                             ) {
                                 Text("从 #$lastSeq 续播")
@@ -406,6 +434,8 @@ internal fun RunResourceScreen(
                         }
                         OutlinedButton(
                             enabled = !busy,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, cp.cardBorder),
                             onClick = { snapshotAttempt++ },
                         ) {
                             Text("刷新运行快照")
@@ -414,6 +444,7 @@ internal fun RunResourceScreen(
                         if (taskForRetry != null && detail?.status in setOf("failed", "interrupted")) {
                             Button(
                                 enabled = !busy,
+                                shape = RoundedCornerShape(10.dp),
                                 onClick = { startNewRun(taskForRetry, retryOfRunId = activeRunId) },
                             ) {
                                 Text("重试生成")
@@ -424,13 +455,19 @@ internal fun RunResourceScreen(
             }
 
             if (events.isNotEmpty()) {
-                Text("多智能体真实事件序列（${events.size}）", style = MaterialTheme.typography.titleMedium)
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Text("多智能体真实事件序列（${events.size}）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        events.forEach { ev ->
+                        events.forEachIndexed { idx, ev ->
+                            val dotColor = when (ev.status) {
+                                "published" -> cp.success
+                                "failed" -> scheme.error
+                                "interrupted" -> cp.warning
+                                else -> scheme.primary
+                            }
                             val desc = buildString {
                                 append("#${ev.seq} · ${ev.kind}")
                                 if (ev.stage.isNotBlank()) append(" [${ev.stage}]")
@@ -439,14 +476,48 @@ internal fun RunResourceScreen(
                                 ev.message?.let { append("：$it") }
                                 ev.errorMessage?.let { append(" · 错误：$it") }
                             }
-                            Text(desc, style = MaterialTheme.typography.bodySmall)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.fillMaxHeight(),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 5.dp)
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor),
+                                    )
+                                    if (idx < events.lastIndex) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(2.dp)
+                                                .weight(1f)
+                                                .padding(top = 4.dp)
+                                                .background(cp.cardBorder),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    desc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(bottom = if (idx < events.lastIndex) 6.dp else 0.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
 
             if (activeResourceId != null) {
-                Text("生成学习资源", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text("生成学习资源", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 if (resourceLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 resourceError?.let {
                     ErrorBanner(it, onRetry = { resourceAttempt++ })
@@ -471,37 +542,36 @@ private fun ResourceReaderSection(
     onSelectTab: (Int) -> Unit,
     onSelectCitation: (CitationItem) -> Unit,
 ) {
-    val tabs = listOf("讲义", "实战指南", "练习题", "审核与引用")
-    Card(modifier = Modifier.fillMaxWidth()) {
+    val tabs = listOf("讲义", "实战指南", "练习题", "审核引用")
+    val cp = CpTheme.colors
+    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     resource.title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
                 )
                 StatusBadge(
                     if (resource.published) "已审核发布" else "未发布",
                     if (resource.published) BadgeTone.SUCCESS else BadgeTone.WARNING,
+                    showDot = true,
                 )
             }
 
-            TabRow(selectedTabIndex = selectedTab.coerceIn(0, tabs.lastIndex)) {
-                tabs.forEachIndexed { idx, title ->
-                    Tab(
-                        selected = selectedTab == idx,
-                        onClick = { onSelectTab(idx) },
-                        text = { Text(title, maxLines = 1) },
-                    )
-                }
-            }
+            SegmentedPillTabs(
+                titles = tabs,
+                selectedIndex = selectedTab.coerceIn(0, tabs.lastIndex),
+                onSelect = onSelectTab,
+            )
 
             when (selectedTab.coerceIn(0, tabs.lastIndex)) {
                 0 -> {
@@ -527,8 +597,9 @@ private fun ResourceReaderSection(
                         Text("暂无配套练习", style = MaterialTheme.typography.bodyMedium)
                     } else {
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = MaterialTheme.shapes.small,
+                            color = cp.subtleSurface,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, cp.cardBorder),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
@@ -544,10 +615,11 @@ private fun ResourceReaderSection(
                         Text("人工复核备注：$note", style = MaterialTheme.typography.bodyMedium)
                     }
                     if (resource.reviewReportText.isNotBlank()) {
-                        Text("审核报告", style = MaterialTheme.typography.titleSmall)
+                        Text("审核报告", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = MaterialTheme.shapes.small,
+                            color = cp.subtleSurface,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, cp.cardBorder),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(

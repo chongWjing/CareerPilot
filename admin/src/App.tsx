@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   ApiError,
   fetchAdminMe,
@@ -8,6 +8,15 @@ import {
   setUnauthorizedHandler,
 } from './api';
 import { EvaluationsTab } from './components/EvaluationsTab';
+import {
+  BrandLogo,
+  EvalIcon,
+  KnowledgeIcon,
+  LogOutIcon,
+  OverviewIcon,
+  QuestionsIcon,
+  RunsIcon,
+} from './components/Icons';
 import { KnowledgeTab } from './components/KnowledgeTab';
 import { LoginView } from './components/LoginView';
 import { OverviewTab } from './components/OverviewTab';
@@ -15,12 +24,12 @@ import { QuestionsTab } from './components/QuestionsTab';
 import { RunsTab } from './components/RunsTab';
 import type { AdminRoleSummary, AdminUser, TabId } from './types';
 
-const TABS: Array<{ id: TabId; label: string }> = [
-  { id: 'overview', label: '运行概览' },
-  { id: 'knowledge', label: '知识库与检索' },
-  { id: 'questions', label: '题库与实战案例' },
-  { id: 'runs', label: '训练运行与复核' },
-  { id: 'evaluations', label: '实验与评测' },
+const TABS: Array<{ id: TabId; label: string; desc: string; icon: ReactNode }> = [
+  { id: 'overview', label: '运行概览', desc: '服务状态、岗位配置与核心指标汇总', icon: <OverviewIcon className="nav-icon" /> },
+  { id: 'knowledge', label: '知识库与检索', desc: '上传岗位材料、切片入库并验证召回原文', icon: <KnowledgeIcon className="nav-icon" /> },
+  { id: 'questions', label: '题库与实战案例', desc: '客观题与 Rubric 实战案例审核维护', icon: <QuestionsIcon className="nav-icon" /> },
+  { id: 'runs', label: '训练运行与复核', desc: '多智能体执行轨迹监控与人工复核处理', icon: <RunsIcon className="nav-icon" /> },
+  { id: 'evaluations', label: '实验与评测', desc: '检索对比实验与审核准确率基线评测', icon: <EvalIcon className="nav-icon" /> },
 ];
 
 export default function App() {
@@ -131,7 +140,13 @@ export default function App() {
       <main className="shell login-shell">
         <header className="topbar">
           <div className="brand">
-            CareerPilot<span className="brand-tag">管理与审核工作台</span>
+            <span className="brand-mark">
+              <BrandLogo className="brand-svg" />
+            </span>
+            <span className="brand-copy">
+              CareerPilot
+              <span className="brand-tag">ADMIN WORKBENCH</span>
+            </span>
           </div>
         </header>
         <section className="login-wrap">
@@ -158,104 +173,123 @@ export default function App() {
     );
   }
 
-  return (
-    <div className="shell">
-      <header className="topbar-wrap">
-        <div className="topbar">
-          <div className="brand">
-            CareerPilot<span className="brand-tag">管理与审核工作台</span>
-          </div>
+  const activeTabMeta = TABS.find((t) => t.id === activeTab) ?? TABS[0];
 
-          <div className="topbar-right">
-            <div className="user-chip" title={`角色：${user.account_role}`}>
-              <span className="user-dot" aria-hidden="true" />
-              <span>{user.email}</span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => void handleLogout()}
-              disabled={signingOut}
-            >
-              {signingOut ? '退出中…' : '退出登录'}
-            </button>
+  return (
+    <div className="workbench-layout">
+      <aside className="sidebar" aria-label="管理台导航">
+        <div className="sidebar-brand">
+          <span className="brand-mark">
+            <BrandLogo className="brand-svg" />
+          </span>
+          <div className="sidebar-brand-text">
+            <span className="brand-name">CareerPilot</span>
+            <span className="brand-tag">ADMIN WORKBENCH</span>
           </div>
         </div>
 
-        <nav className="tab-nav" aria-label="管理台功能模块">
-          <div className="tab-list" role="tablist">
-            {TABS.map((tab) => {
-              const selected = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  id={`tab-${tab.id}`}
-                  role="tab"
-                  type="button"
-                  aria-selected={selected}
-                  aria-controls={`panel-${tab.id}`}
-                  className={`tab-btn ${selected ? 'is-active' : ''}`}
-                  onClick={() => setActiveTab(tab.id)}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
+        <div className="sidebar-section-label">工作模块</div>
+        <nav className="sidebar-nav" role="tablist" aria-label="管理台功能模块">
+          {TABS.map((tab) => {
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                id={`tab-${tab.id}`}
+                role="tab"
+                type="button"
+                aria-selected={selected}
+                aria-controls={`panel-${tab.id}`}
+                className={`tab-btn ${selected ? 'is-active' : ''}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
         </nav>
-      </header>
 
-      <main className="content">
-        {activeTab !== 'overview' && rolesStatus === 'error' && (
-          <div className="alert alert-warning row-between" role="status">
-            <span>{rolesError ?? '岗位目录加载失败，筛选与新建下拉可能为空。'}</span>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => void loadRoles()}
-            >
-              重试加载岗位
-            </button>
+        <div className="sidebar-footer">
+          <div className="user-chip" title={`角色：${user.account_role}`}>
+            <span className="user-dot" aria-hidden="true" />
+            <span className="user-email">{user.email}</span>
           </div>
-        )}
-        <section
-          id={`panel-${activeTab}`}
-          role="tabpanel"
-          aria-labelledby={`tab-${activeTab}`}
-        >
-          {activeTab === 'overview' && (
-            <OverviewTab
-              roles={roles}
-              rolesStatus={rolesStatus}
-              rolesError={rolesError}
-              onRetryRoles={() => void loadRoles()}
-              onJumpToTab={handleJumpToTab}
-            />
-          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm btn-logout"
+            onClick={() => void handleLogout()}
+            disabled={signingOut}
+          >
+            <LogOutIcon className="btn-icon" />
+            <span>{signingOut ? '退出中…' : '退出登录'}</span>
+          </button>
+        </div>
+      </aside>
 
-          {activeTab === 'knowledge' && (
-            <KnowledgeTab
-              roles={roles}
-              initialRoleFilter={tabRoleFilter.knowledge}
-              onDataChanged={() => void loadRoles()}
-            />
-          )}
+      <div className="workbench-main">
+        <header className="context-bar">
+          <div className="context-title-wrap">
+            <span className="context-title">{activeTabMeta.label}</span>
+            <span className="context-desc">{activeTabMeta.desc}</span>
+          </div>
+          <div className="context-right">
+            <span className="pill-meta">{roles.length} 个已配置岗位</span>
+          </div>
+        </header>
 
-          {activeTab === 'questions' && (
-            <QuestionsTab
-              roles={roles}
-              initialRoleFilter={tabRoleFilter.questions}
-              onDataChanged={() => void loadRoles()}
-            />
+        <main className="content">
+          {activeTab !== 'overview' && rolesStatus === 'error' && (
+            <div className="alert alert-warning row-between" role="status">
+              <span>{rolesError ?? '岗位目录加载失败，筛选与新建下拉可能为空。'}</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => void loadRoles()}
+              >
+                重试加载岗位
+              </button>
+            </div>
           )}
+          <section
+            id={`panel-${activeTab}`}
+            role="tabpanel"
+            aria-labelledby={`tab-${activeTab}`}
+          >
+            {activeTab === 'overview' && (
+              <OverviewTab
+                roles={roles}
+                rolesStatus={rolesStatus}
+                rolesError={rolesError}
+                onRetryRoles={() => void loadRoles()}
+                onJumpToTab={handleJumpToTab}
+              />
+            )}
 
-          {activeTab === 'runs' && (
-            <RunsTab roles={roles} initialRoleFilter={tabRoleFilter.runs} />
-          )}
+            {activeTab === 'knowledge' && (
+              <KnowledgeTab
+                roles={roles}
+                initialRoleFilter={tabRoleFilter.knowledge}
+                onDataChanged={() => void loadRoles()}
+              />
+            )}
 
-          {activeTab === 'evaluations' && <EvaluationsTab />}
-        </section>
-      </main>
+            {activeTab === 'questions' && (
+              <QuestionsTab
+                roles={roles}
+                initialRoleFilter={tabRoleFilter.questions}
+                onDataChanged={() => void loadRoles()}
+              />
+            )}
+
+            {activeTab === 'runs' && (
+              <RunsTab roles={roles} initialRoleFilter={tabRoleFilter.runs} />
+            )}
+
+            {activeTab === 'evaluations' && <EvaluationsTab />}
+          </section>
+        </main>
+      </div>
     </div>
   );
 }

@@ -1,6 +1,9 @@
 package com.careerpilot.app
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -8,18 +11,20 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,9 +37,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -59,7 +71,7 @@ internal fun CapabilityScreen(
     var skills by remember { mutableStateOf<List<SkillSummary>>(emptyList()) }
 
     var filterSkillId by rememberSaveable { mutableStateOf<String?>(null) }
-    var filterResolved by rememberSaveable { mutableStateOf("unresolved") } // "unresolved" | "all" | "resolved"
+    var filterResolved by rememberSaveable { mutableStateOf("unresolved") }
     var busyMistakeId by remember { mutableStateOf<String?>(null) }
     var mistakeActionError by remember { mutableStateOf<String?>(null) }
 
@@ -144,31 +156,29 @@ internal fun CapabilityScreen(
     }
 
     val sectionTitles = listOf("能力掌握度", "错题本", "成长报告")
+    val scheme = MaterialTheme.colorScheme
+    val cp = CpTheme.colors
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("能力画像", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                StatusBadge(roleName, BadgeTone.PRIMARY)
+                Text("能力画像", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                StatusBadge(roleName, BadgeTone.PRIMARY, showDot = true)
             }
-            TabRow(selectedTabIndex = selectedSection) {
-                sectionTitles.forEachIndexed { idx, title ->
-                    Tab(
-                        selected = selectedSection == idx,
-                        onClick = { selectedSection = idx },
-                        text = { Text(title, maxLines = 1) },
-                    )
-                }
-            }
+            SegmentedPillTabs(
+                titles = sectionTitles,
+                selectedIndex = selectedSection,
+                onSelect = { selectedSection = it },
+            )
         }
 
         LazyColumn(
@@ -193,44 +203,115 @@ internal fun CapabilityScreen(
                                     )
                                 }
                             } else {
+                                val totalWeight = itemsList.sumOf { it.weight.coerceAtLeast(0.01) }
+                                val weightedAvg = if (totalWeight > 0.0) {
+                                    itemsList.sumOf { it.score * it.weight.coerceAtLeast(0.01) } / totalWeight
+                                } else {
+                                    0.0
+                                }
+                                val weightedTarget = if (totalWeight > 0.0) {
+                                    itemsList.sumOf { it.targetMastery * it.weight.coerceAtLeast(0.01) } / totalWeight
+                                } else {
+                                    0.8
+                                }
+                                val reachedCount = itemsList.count { it.score >= it.targetMastery }
+
+                                item {
+                                    HeroBannerCard(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Text(
+                                                    "岗位综合胜任度",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = cp.heroOnSurface,
+                                                )
+                                                Text(
+                                                    "$reachedCount / ${itemsList.size} 项达标 · 目标 ${formatPercent(weightedTarget)}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = cp.heroMuted,
+                                                )
+                                                Text(
+                                                    "综合诊断、阶段测验与岗位实战实时加权更新",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = cp.heroMuted,
+                                                )
+                                            }
+                                            ProgressRing(
+                                                progress = weightedAvg.toFloat(),
+                                                centerLabel = formatPercent(weightedAvg),
+                                                subLabel = "当前",
+                                                size = 72.dp,
+                                                activeColor = if (weightedAvg >= weightedTarget) cp.success else cp.heroAccent,
+                                            )
+                                        }
+                                    }
+                                }
+
                                 items(itemsList, key = { it.skillId }) { item ->
-                                    Card(modifier = Modifier.fillMaxWidth()) {
+                                    val barColor = when {
+                                        item.score >= item.targetMastery -> cp.success
+                                        item.score >= 0.5 -> scheme.primary
+                                        else -> cp.warning
+                                    }
+                                    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                                         Column(
-                                            modifier = Modifier.padding(14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                Text(
-                                                    item.skillName,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.Medium,
-                                                    modifier = Modifier.weight(1f),
-                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        item.skillName,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                    Text(
+                                                        "当前掌握 ${formatPercent(item.score)}",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = barColor,
+                                                        fontWeight = FontWeight.Bold,
+                                                    )
+                                                }
                                                 StatusBadge(
                                                     formatConfidenceLabel(item.confidence),
                                                     confidenceTone(item.confidence),
+                                                    showDot = true,
                                                 )
                                             }
-                                            LinearProgressIndicator(
-                                                progress = { item.score.toFloat().coerceIn(0f, 1f) },
-                                                modifier = Modifier.fillMaxWidth(),
+
+                                            MasteryBarWithTarget(
+                                                score = item.score.toFloat(),
+                                                target = item.targetMastery.toFloat(),
+                                                fillColor = barColor,
+                                                trackColor = cp.subtleSurface,
+                                                tickColor = scheme.onSurface.copy(alpha = 0.55f),
                                             )
+
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                             ) {
                                                 Text(
-                                                    "当前掌握：${formatPercent(item.score)} / 目标 ${formatPercent(item.targetMastery)}",
+                                                    "目标线 ${formatPercent(item.targetMastery)}",
                                                     style = MaterialTheme.typography.bodySmall,
+                                                    color = scheme.onSurfaceVariant,
                                                 )
                                                 Text(
                                                     "样本 ${item.sampleCount} · 权重 ${item.weight}",
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    color = scheme.onSurfaceVariant,
                                                 )
                                             }
                                         }
@@ -249,6 +330,11 @@ internal fun CapabilityScreen(
                                     FilterChip(
                                         selected = filterResolved == "unresolved",
                                         onClick = { filterResolved = "unresolved" },
+                                        shape = CircleShape,
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = scheme.primaryContainer,
+                                            selectedLabelColor = scheme.onPrimaryContainer,
+                                        ),
                                         label = { Text("未解决") },
                                     )
                                 }
@@ -256,6 +342,11 @@ internal fun CapabilityScreen(
                                     FilterChip(
                                         selected = filterResolved == "all",
                                         onClick = { filterResolved = "all" },
+                                        shape = CircleShape,
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = scheme.primaryContainer,
+                                            selectedLabelColor = scheme.onPrimaryContainer,
+                                        ),
                                         label = { Text("全部") },
                                     )
                                 }
@@ -263,6 +354,11 @@ internal fun CapabilityScreen(
                                     FilterChip(
                                         selected = filterResolved == "resolved",
                                         onClick = { filterResolved = "resolved" },
+                                        shape = CircleShape,
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = scheme.primaryContainer,
+                                            selectedLabelColor = scheme.onPrimaryContainer,
+                                        ),
                                         label = { Text("已解决") },
                                     )
                                 }
@@ -273,6 +369,11 @@ internal fun CapabilityScreen(
                                         FilterChip(
                                             selected = filterSkillId == null,
                                             onClick = { filterSkillId = null },
+                                            shape = CircleShape,
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = scheme.primaryContainer,
+                                                selectedLabelColor = scheme.onPrimaryContainer,
+                                            ),
                                             label = { Text("全部能力") },
                                         )
                                     }
@@ -280,6 +381,11 @@ internal fun CapabilityScreen(
                                         FilterChip(
                                             selected = filterSkillId == skill.id,
                                             onClick = { filterSkillId = skill.id },
+                                            shape = CircleShape,
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = scheme.primaryContainer,
+                                                selectedLabelColor = scheme.onPrimaryContainer,
+                                            ),
                                             label = { Text(skill.name) },
                                         )
                                     }
@@ -306,10 +412,10 @@ internal fun CapabilityScreen(
                                 }
                             } else {
                                 items(list, key = { it.id }) { item ->
-                                    Card(modifier = Modifier.fillMaxWidth()) {
+                                    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                                         Column(
-                                            modifier = Modifier.padding(14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(16.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
                                             FlowRow(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -319,27 +425,52 @@ internal fun CapabilityScreen(
                                                 StatusBadge(
                                                     if (item.resolved) "已解决" else "待复习",
                                                     if (item.resolved) BadgeTone.SUCCESS else BadgeTone.WARNING,
+                                                    showDot = true,
                                                 )
                                                 item.errorTags.forEach { tag -> StatusBadge(tag, BadgeTone.NEUTRAL) }
                                             }
-                                            Text(item.prompt, style = MaterialTheme.typography.titleSmall)
                                             Text(
-                                                "你的答案：${item.selectedAnswer}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.error,
+                                                item.prompt,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
                                             )
-                                            Text(
-                                                "正确答案：${item.correctAnswer}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.primary,
-                                            )
+                                            Surface(
+                                                color = scheme.errorContainer,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(
+                                                    "你的答案：${item.selectedAnswer}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = scheme.onErrorContainer,
+                                                    modifier = Modifier.padding(10.dp),
+                                                )
+                                            }
+                                            Surface(
+                                                color = cp.successContainer,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(
+                                                    "正确答案：${item.correctAnswer}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = cp.onSuccessContainer,
+                                                    modifier = Modifier.padding(10.dp),
+                                                )
+                                            }
                                             if (item.explanation.isNotBlank()) {
-                                                Text(item.explanation, style = MaterialTheme.typography.bodyMedium)
+                                                Text(
+                                                    item.explanation,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = scheme.onSurfaceVariant,
+                                                )
                                             }
                                             val updating = busyMistakeId == item.id
                                             if (item.resolved) {
                                                 OutlinedButton(
                                                     enabled = busyMistakeId == null,
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    border = BorderStroke(1.dp, cp.cardBorder),
                                                     onClick = { toggleMistakeResolved(item) },
                                                 ) {
                                                     Text(if (updating) "更新中…" else "恢复待复习")
@@ -347,6 +478,7 @@ internal fun CapabilityScreen(
                                             } else {
                                                 Button(
                                                     enabled = busyMistakeId == null,
+                                                    shape = RoundedCornerShape(10.dp),
                                                     onClick = { toggleMistakeResolved(item) },
                                                 ) {
                                                     Text(if (updating) "更新中…" else "标记已解决")
@@ -366,30 +498,47 @@ internal fun CapabilityScreen(
                         is LoadState.Failed -> item { ErrorBanner(state.message, onRetry = { reloadKey++ }) }
                         is LoadState.Loaded -> {
                             val report = state.data
+                            val ratio = if (report.totalTasks > 0) {
+                                report.completedTasks.toFloat() / report.totalTasks.toFloat()
+                            } else {
+                                0f
+                            }
                             item {
-                                Card(modifier = Modifier.fillMaxWidth()) {
+                                SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                                     Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        Text("任务完成概览", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                        val ratio = if (report.totalTasks > 0) {
-                                            report.completedTasks.toFloat() / report.totalTasks.toFloat()
-                                        } else 0f
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("任务完成概览", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                            StatusBadge(formatPercent(ratio.toDouble()), BadgeTone.PRIMARY)
+                                        }
                                         LinearProgressIndicator(
                                             progress = { ratio.coerceIn(0f, 1f) },
-                                            modifier = Modifier.fillMaxWidth(),
+                                            trackColor = cp.subtleSurface,
+                                            strokeCap = StrokeCap.Round,
+                                            gapSize = 0.dp,
+                                            drawStopIndicator = {},
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(8.dp)
+                                                .clip(CircleShape),
                                         )
                                         Text(
                                             "已完成 ${report.completedTasks} / ${report.totalTasks} 项任务（${formatPercent(ratio.toDouble())}）",
                                             style = MaterialTheme.typography.bodyMedium,
+                                            color = scheme.onSurfaceVariant,
                                         )
                                     }
                                 }
                             }
 
                             item {
-                                Text("掌握度变化轨迹", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text("掌握度变化轨迹", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
                             if (report.changes.isEmpty()) {
                                 item {
@@ -400,35 +549,55 @@ internal fun CapabilityScreen(
                                 }
                             } else {
                                 items(report.changes, key = { it.id }) { change ->
-                                    Card(modifier = Modifier.fillMaxWidth()) {
+                                    val deltaPct = ((change.afterScore - change.beforeScore) * 100.0).roundToInt()
+                                    val deltaLabel = when {
+                                        deltaPct > 0 -> "+$deltaPct%"
+                                        deltaPct < 0 -> "$deltaPct%"
+                                        else -> "0%"
+                                    }
+                                    val deltaTone = when {
+                                        deltaPct > 0 -> BadgeTone.SUCCESS
+                                        deltaPct < 0 -> BadgeTone.ERROR
+                                        else -> BadgeTone.NEUTRAL
+                                    }
+                                    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                                         Column(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 Text(
                                                     change.skillName,
                                                     style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Medium,
+                                                    fontWeight = FontWeight.SemiBold,
                                                 )
-                                                StatusBadge(change.sourceType, BadgeTone.PRIMARY)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    StatusBadge(deltaLabel, deltaTone)
+                                                    StatusBadge(formatSourceTypeLabel(change.sourceType), BadgeTone.PRIMARY)
+                                                }
                                             }
                                             Text(
                                                 "${formatPercent(change.beforeScore)} → ${formatPercent(change.afterScore)}",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
                                             )
                                             if (change.reason.isNotBlank()) {
-                                                Text(change.reason, style = MaterialTheme.typography.bodySmall)
-                                            }
-                                            if (change.createdAt.isNotBlank()) {
                                                 Text(
-                                                    change.createdAt,
+                                                    change.reason,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = scheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            val formattedTime = formatShortTimestamp(change.createdAt)
+                                            if (formattedTime.isNotBlank()) {
+                                                Text(
+                                                    formattedTime,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    color = scheme.onSurfaceVariant,
                                                 )
                                             }
                                         }
@@ -437,7 +606,7 @@ internal fun CapabilityScreen(
                             }
 
                             item {
-                                Text("计划调整历史", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text("计划调整历史", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             }
                             if (report.planHistory.isEmpty()) {
                                 item {
@@ -448,33 +617,40 @@ internal fun CapabilityScreen(
                                 }
                             } else {
                                 items(report.planHistory, key = { it.id }) { hist ->
-                                    Card(modifier = Modifier.fillMaxWidth()) {
+                                    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                                         Column(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 Text(
                                                     "版本 v${hist.version} · 每天 ${hist.dailyMinutes} 分钟",
                                                     style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Medium,
+                                                    fontWeight = FontWeight.SemiBold,
                                                 )
                                                 StatusBadge(
                                                     if (hist.active) "当前生效" else "历史版本",
                                                     if (hist.active) BadgeTone.SUCCESS else BadgeTone.NEUTRAL,
+                                                    showDot = true,
                                                 )
                                             }
                                             if (hist.replanReason.isNotBlank()) {
-                                                Text(hist.replanReason, style = MaterialTheme.typography.bodySmall)
-                                            }
-                                            if (hist.createdAt.isNotBlank()) {
                                                 Text(
-                                                    hist.createdAt,
+                                                    hist.replanReason,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = scheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            val formattedTime = formatShortTimestamp(hist.createdAt)
+                                            if (formattedTime.isNotBlank()) {
+                                                Text(
+                                                    formattedTime,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    color = scheme.onSurfaceVariant,
                                                 )
                                             }
                                         }
@@ -485,6 +661,50 @@ internal fun CapabilityScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MasteryBarWithTarget(
+    score: Float,
+    target: Float,
+    fillColor: Color,
+    trackColor: Color,
+    tickColor: Color,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(14.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val barHeight = 8.dp.toPx()
+            val topY = (size.height - barHeight) / 2f
+            val radius = CornerRadius(barHeight / 2f, barHeight / 2f)
+            drawRoundRect(
+                color = trackColor,
+                topLeft = Offset(0f, topY),
+                size = Size(size.width, barHeight),
+                cornerRadius = radius,
+            )
+            val fillWidth = (size.width * score.coerceIn(0f, 1f)).coerceAtLeast(if (score > 0f) barHeight else 0f)
+            if (fillWidth > 0f) {
+                drawRoundRect(
+                    color = fillColor,
+                    topLeft = Offset(0f, topY),
+                    size = Size(fillWidth, barHeight),
+                    cornerRadius = radius,
+                )
+            }
+            val targetX = size.width * target.coerceIn(0.05f, 0.98f)
+            drawLine(
+                color = tickColor,
+                start = Offset(targetX, 0f),
+                end = Offset(targetX, size.height),
+                strokeWidth = 2.dp.toPx(),
+            )
         }
     }
 }

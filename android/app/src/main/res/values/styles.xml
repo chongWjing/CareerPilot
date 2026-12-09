@@ -1,6 +1,7 @@
 <resources>
     <style name="Theme.CareerPilot" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#3559E0</item>
+        <item name="android:colorAccent">#2563EB</item>
+        <item name="android:windowBackground">#F6F8FC</item>
     </style>
 </resources>

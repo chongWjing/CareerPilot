@@ -1,26 +1,39 @@
 package com.careerpilot.app
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,10 +47,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -127,25 +143,28 @@ internal fun TodayScreen(
         )
     }
 
+    val cp = CpTheme.colors
+    val scheme = MaterialTheme.colorScheme
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("今日训练", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                    StatusBadge(roleName, BadgeTone.PRIMARY)
+                    Text("今日训练", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    StatusBadge(roleName, BadgeTone.PRIMARY, showDot = true)
                 }
                 Text(
                     "目标：${profile.goal}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = scheme.onSurfaceVariant,
                 )
             }
         }
@@ -159,9 +178,14 @@ internal fun TodayScreen(
         when (val current = planState) {
             LoadState.Loading -> {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("正在加载训练计划…", style = MaterialTheme.typography.bodyMedium)
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("正在加载训练计划…", style = MaterialTheme.typography.bodyMedium)
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
                     }
                 }
             }
@@ -191,40 +215,71 @@ internal fun TodayScreen(
                     }
 
                     item {
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
+                        HeroBannerCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        "七天计划 v${plan.version} · 每天 ${plan.dailyMinutes} 分钟",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Medium,
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            "七天计划 v${plan.version} · 每天 ${plan.dailyMinutes} 分钟",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = cp.heroOnSurface,
+                                        )
+                                        Text(
+                                            "$completedCount / ${plan.tasks.size} 项已完成",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = cp.heroMuted,
+                                        )
+                                        if (plan.replanReason.isNotBlank()) {
+                                            Text(
+                                                "重排依据：${plan.replanReason}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = cp.heroMuted,
+                                            )
+                                        }
+                                    }
+                                    ProgressRing(
+                                        progress = progress,
+                                        centerLabel = "${(progress * 100f).roundToInt()}%",
+                                        subLabel = "进度",
+                                        size = 66.dp,
+                                        activeColor = if (progress >= 0.99f) cp.success else cp.heroAccent,
                                     )
-                                    Text("$completedCount / ${plan.tasks.size}", style = MaterialTheme.typography.labelLarge)
                                 }
-                                LinearProgressIndicator(
-                                    progress = { progress.coerceIn(0f, 1f) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                if (plan.replanReason.isNotBlank()) {
-                                    Text(
-                                        "重排依据：${plan.replanReason}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                OutlinedButton(
-                                    enabled = !replanBusy && busyTaskId == null,
+
+                                Surface(
                                     onClick = { showReplanDialog = true },
+                                    enabled = !replanBusy && busyTaskId == null,
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text("调整每日时间并重排计划")
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = CareerPilotIcons.Sliders,
+                                            contentDescription = null,
+                                            tint = cp.heroOnSurface,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            "调整每日时间并重排计划",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = cp.heroOnSurface,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -237,6 +292,11 @@ internal fun TodayScreen(
                                     FilterChip(
                                         selected = selectedDay == 0,
                                         onClick = { selectedDay = 0 },
+                                        shape = CircleShape,
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = scheme.primaryContainer,
+                                            selectedLabelColor = scheme.onPrimaryContainer,
+                                        ),
                                         label = { Text("全部 (${plan.tasks.size})") },
                                     )
                                 }
@@ -244,6 +304,11 @@ internal fun TodayScreen(
                                     FilterChip(
                                         selected = selectedDay == day,
                                         onClick = { selectedDay = day },
+                                        shape = CircleShape,
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = scheme.primaryContainer,
+                                            selectedLabelColor = scheme.onPrimaryContainer,
+                                        ),
                                         label = { Text("第 $day 天") },
                                     )
                                 }
@@ -267,68 +332,113 @@ internal fun TodayScreen(
                     } else {
                         items(filteredTasks, key = { "${it.id}_${it.day}_${it.title}" }) { task ->
                             val isUpdating = busyTaskId == task.id
-                            Card(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        StatusBadge("第 ${task.day} 天", BadgeTone.NEUTRAL)
-                                        StatusBadge(formatTaskTypeLabel(task.taskType), BadgeTone.PRIMARY)
-                                        StatusBadge(formatDifficultyLabel(task.difficulty), BadgeTone.NEUTRAL)
-                                        StatusBadge(formatTaskStatusLabel(task.status), taskStatusTone(task.status))
-                                    }
-                                    Text(
-                                        task.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Medium,
+                            val stripeColor = when (task.taskType) {
+                                "practical_case" -> cp.aiAccent
+                                "quiz" -> cp.success
+                                else -> scheme.primary
+                            }
+                            SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                                Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(4.dp)
+                                            .fillMaxHeight()
+                                            .background(stripeColor),
                                     )
-                                    Text(
-                                        "${task.skillName} · ${task.minutes} 分钟",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    if (task.activity.isNotBlank()) {
-                                        Text(task.activity, style = MaterialTheme.typography.bodyMedium)
-                                    }
-                                    task.sourcePath?.let { path ->
-                                        Text(
-                                            "资料参考：$path",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(9.dp),
                                     ) {
-                                        Button(
-                                            enabled = busyTaskId == null && task.id.isNotBlank(),
-                                            onClick = { onStartTask(task) },
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
-                                            Text("开始训练")
+                                            StatusBadge("第 ${task.day} 天", BadgeTone.NEUTRAL)
+                                            StatusBadge(formatTaskTypeLabel(task.taskType), BadgeTone.PRIMARY)
+                                            StatusBadge(formatDifficultyLabel(task.difficulty), BadgeTone.NEUTRAL)
+                                            StatusBadge(
+                                                formatTaskStatusLabel(task.status),
+                                                taskStatusTone(task.status),
+                                                showDot = true,
+                                            )
                                         }
-                                        if (task.id.isNotBlank()) {
-                                            if (task.status == "pending") {
-                                                OutlinedButton(
-                                                    enabled = busyTaskId == null,
-                                                    onClick = { changeTaskStatus(task.id, "completed") },
-                                                ) {
-                                                    Text(if (isUpdating) "更新中…" else "标记完成")
-                                                }
-                                                TextButton(
-                                                    enabled = busyTaskId == null,
-                                                    onClick = { changeTaskStatus(task.id, "skipped") },
-                                                ) { Text("跳过") }
-                                            } else {
-                                                OutlinedButton(
-                                                    enabled = busyTaskId == null,
-                                                    onClick = { changeTaskStatus(task.id, "pending") },
-                                                ) {
-                                                    Text(if (isUpdating) "更新中…" else "恢复待办")
+                                        Text(
+                                            task.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = CareerPilotIcons.Clock,
+                                                contentDescription = null,
+                                                tint = scheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Text(
+                                                "${task.skillName} · ${task.minutes} 分钟",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = scheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        if (task.activity.isNotBlank()) {
+                                            Text(
+                                                task.activity,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = scheme.onSurface,
+                                            )
+                                        }
+                                        task.sourcePath?.let { path ->
+                                            Surface(
+                                                color = cp.subtleSurface,
+                                                shape = RoundedCornerShape(8.dp),
+                                            ) {
+                                                Text(
+                                                    "资料参考：$path",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                                    color = scheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Button(
+                                                enabled = busyTaskId == null && task.id.isNotBlank(),
+                                                shape = RoundedCornerShape(10.dp),
+                                                onClick = { onStartTask(task) },
+                                            ) {
+                                                Text("开始训练")
+                                            }
+                                            if (task.id.isNotBlank()) {
+                                                if (task.status == "pending") {
+                                                    OutlinedButton(
+                                                        enabled = busyTaskId == null,
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        border = BorderStroke(1.dp, cp.cardBorder),
+                                                        onClick = { changeTaskStatus(task.id, "completed") },
+                                                    ) {
+                                                        Text(if (isUpdating) "更新中…" else "标记完成")
+                                                    }
+                                                    TextButton(
+                                                        enabled = busyTaskId == null,
+                                                        onClick = { changeTaskStatus(task.id, "skipped") },
+                                                    ) { Text("跳过") }
+                                                } else {
+                                                    OutlinedButton(
+                                                        enabled = busyTaskId == null,
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        border = BorderStroke(1.dp, cp.cardBorder),
+                                                        onClick = { changeTaskStatus(task.id, "pending") },
+                                                    ) {
+                                                        Text(if (isUpdating) "更新中…" else "恢复待办")
+                                                    }
                                                 }
                                             }
                                         }
@@ -354,15 +464,19 @@ private fun ReplanDialog(
     var reasonInput by rememberSaveable { mutableStateOf("") }
     val parsedMinutes = minutesInput.toIntOrNull()
     val valid = parsedMinutes != null && parsedMinutes in 5..480
+    val fieldShape = RoundedCornerShape(12.dp)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("调整每日时间并重排计划") },
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text("调整每日时间并重排计划", fontWeight = FontWeight.SemiBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     "系统会保留已完成任务，按当前掌握度缺口与新时长重新编排未完成任务。",
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
                     value = minutesInput,
@@ -370,6 +484,7 @@ private fun ReplanDialog(
                     label = { Text("每日学习分钟数（5–480）") },
                     singleLine = true,
                     enabled = !busy,
+                    shape = fieldShape,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -380,6 +495,7 @@ private fun ReplanDialog(
                     placeholder = { Text("例如：工作日时间压缩，优先补齐上线指标") },
                     maxLines = 3,
                     enabled = !busy,
+                    shape = fieldShape,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -387,6 +503,7 @@ private fun ReplanDialog(
         confirmButton = {
             Button(
                 enabled = !busy && valid,
+                shape = RoundedCornerShape(10.dp),
                 onClick = { if (valid) onConfirm(parsedMinutes, reasonInput.trim().ifBlank { null }) },
             ) {
                 Text(if (busy) "正在重排…" else "确认重排")

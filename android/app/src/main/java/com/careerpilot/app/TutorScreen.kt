@@ -1,27 +1,33 @@
 package com.careerpilot.app
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -264,7 +270,6 @@ internal fun TutorScreen(
                     }
                 }
 
-                // EOF without done/error: reconcile with server history
                 if (!receivedTerminal) {
                     val synced = runCatching { syncMessages(convId) }.getOrNull()
                     val persisted = synced?.firstOrNull {
@@ -282,7 +287,6 @@ internal fun TutorScreen(
                     }
                 }
             } catch (cancel: CancellationException) {
-                // User clicked Stop: keep received partial output
                 messages = messages.map { msg ->
                     if (msg.status == "streaming") {
                         msg.copy(status = "interrupted", errorDetail = "已停止生成，可点击同步历史核对")
@@ -298,7 +302,6 @@ internal fun TutorScreen(
                 }
                 val targetConvId = convId
                 if (failure.status == 409 && targetConvId != null) {
-                    // Duplicate client_message_id: reconcile history
                     runCatching { syncMessages(targetConvId) }.onFailure { err ->
                         error = err.message ?: failure.message
                     }
@@ -340,6 +343,9 @@ internal fun TutorScreen(
         )
     }
 
+    val scheme = MaterialTheme.colorScheme
+    val cp = CpTheme.colors
+
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -352,13 +358,33 @@ internal fun TutorScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("AI 助教", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "基于 $roleName 知识库检索与引用问答",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        color = cp.aiAccentContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = CareerPilotIcons.Sparkles,
+                                contentDescription = null,
+                                tint = cp.aiAccent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("AI 助教", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            "基于 $roleName 知识库检索与引用问答",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 IconButton(
                     enabled = !streaming && activeConversationId != null,
@@ -368,9 +394,11 @@ internal fun TutorScreen(
                 }
                 OutlinedButton(
                     enabled = !streaming && !creatingConv,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, cp.cardBorder),
                     onClick = { startNewConversation() },
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Text("新对话")
                 }
             }
@@ -380,6 +408,11 @@ internal fun TutorScreen(
                     items(conversations, key = { it.id }) { conv ->
                         FilterChip(
                             selected = conv.id == activeConversationId,
+                            shape = CircleShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = scheme.primaryContainer,
+                                selectedLabelColor = scheme.onPrimaryContainer,
+                            ),
                             onClick = {
                                 if (!streaming) activeConversationId = conv.id
                             },
@@ -415,7 +448,7 @@ internal fun TutorScreen(
                 .weight(1f)
                 .fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (messages.isEmpty() && !loadingMessages) {
                 item {
@@ -425,93 +458,161 @@ internal fun TutorScreen(
                     )
                 }
                 item {
-                    Text("示例问题（点击直接提问）：", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "示例问题（点击直接提问）：",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.onSurfaceVariant,
+                    )
                 }
                 val suggestions = listOf(
                     "如何把业务场景拆解为可验证的 AI 产品验收条件？",
                     "上线后一次解决率和引用有效性同时下降应该先查什么？",
                 )
                 items(suggestions) { sample ->
-                    OutlinedButton(
-                        enabled = !streaming,
+                    Surface(
                         onClick = { sendQuestion(sample) },
+                        enabled = !streaming,
+                        shape = RoundedCornerShape(14.dp),
+                        color = scheme.surface,
+                        border = BorderStroke(1.dp, cp.cardBorder),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(sample)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = CareerPilotIcons.Sparkles,
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = sample,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                imageVector = CareerPilotIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             } else {
                 items(messages, key = { it.id.ifBlank { "${it.role}_${it.clientMessageId}_${it.content.hashCode()}" } }) { msg ->
                     val isUser = msg.role == "user"
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isUser) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                        ),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                    if (isUser) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 48.dp),
+                            contentAlignment = Alignment.CenterEnd,
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                            Surface(
+                                shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp),
+                                color = scheme.primary,
+                                contentColor = scheme.onPrimary,
                             ) {
-                                Text(
-                                    if (isUser) "我" else "AI 助教",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    msg.retrievalMode?.let { mode ->
-                                        StatusBadge("检索：$mode", BadgeTone.NEUTRAL)
-                                    }
-                                    if (!isUser && msg.status != "completed") {
-                                        val label = when (msg.status) {
-                                            "streaming" -> "生成中…"
-                                            "interrupted" -> "已中断"
-                                            "failed" -> "失败"
-                                            else -> msg.status
-                                        }
-                                        val tone = when (msg.status) {
-                                            "streaming" -> BadgeTone.PRIMARY
-                                            "failed" -> BadgeTone.ERROR
-                                            else -> BadgeTone.WARNING
-                                        }
-                                        StatusBadge(label, tone)
-                                    }
-                                }
-                            }
-
-                            if (msg.content.isNotBlank()) {
-                                if (isUser) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        "我",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = scheme.onPrimary.copy(alpha = 0.8f),
+                                    )
                                     Text(msg.content, style = MaterialTheme.typography.bodyMedium)
-                                } else {
-                                    MarkdownLiteText(msg.content)
                                 }
-                            } else if (msg.status == "streaming") {
-                                Text("正在检索资料并生成回答…", style = MaterialTheme.typography.bodySmall)
                             }
+                        }
+                    } else {
+                        SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = CareerPilotIcons.Sparkles,
+                                            contentDescription = null,
+                                            tint = cp.aiAccent,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            "AI 助教",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        msg.retrievalMode?.let { mode ->
+                                            StatusBadge("检索：$mode", BadgeTone.NEUTRAL)
+                                        }
+                                        if (msg.status != "completed") {
+                                            val label = when (msg.status) {
+                                                "streaming" -> "生成中…"
+                                                "interrupted" -> "已中断"
+                                                "failed" -> "失败"
+                                                else -> msg.status
+                                            }
+                                            val tone = when (msg.status) {
+                                                "streaming" -> BadgeTone.PRIMARY
+                                                "failed" -> BadgeTone.ERROR
+                                                else -> BadgeTone.WARNING
+                                            }
+                                            StatusBadge(label, tone, showDot = true)
+                                        }
+                                    }
+                                }
 
-                            msg.errorDetail?.let { detail ->
-                                Text(
-                                    detail,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
+                                if (msg.content.isNotBlank()) {
+                                    MarkdownLiteText(msg.content)
+                                } else if (msg.status == "streaming") {
+                                    Text(
+                                        "正在检索资料并生成回答…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                }
 
-                            if (!isUser && msg.citations.isNotEmpty()) {
-                                CitationChipsRow(msg.citations, onSelect = { activeCitation = it })
-                            }
-                            if (!isUser && msg.status == "interrupted" && activeConversationId != null && !streaming) {
-                                TextButton(onClick = { msgReloadKey++ }) {
-                                    Text("同步服务端历史")
+                                msg.errorDetail?.let { detail ->
+                                    Surface(
+                                        color = scheme.errorContainer,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            detail,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onErrorContainer,
+                                            modifier = Modifier.padding(10.dp),
+                                        )
+                                    }
+                                }
+
+                                if (msg.citations.isNotEmpty()) {
+                                    CitationChipsRow(msg.citations, onSelect = { activeCitation = it })
+                                }
+                                if (msg.status == "interrupted" && activeConversationId != null && !streaming) {
+                                    TextButton(onClick = { msgReloadKey++ }) {
+                                        Text("同步服务端历史")
+                                    }
                                 }
                             }
                         }
@@ -520,34 +621,48 @@ internal fun TutorScreen(
             }
         }
 
-        Surface(tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it.take(1500) },
-                    placeholder = { Text("输入问题（支持多轮追问）…") },
-                    maxLines = 4,
-                    enabled = !streaming,
-                    modifier = Modifier.weight(1f),
-                )
-                if (streaming) {
-                    Button(onClick = { streamJob?.cancel() }) {
-                        Icon(Icons.Default.Close, contentDescription = null)
-                        Text("停止")
-                    }
-                } else {
-                    Button(
-                        enabled = inputText.isNotBlank() && !creatingConv,
-                        onClick = { sendQuestion(inputText) },
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
-                        Text("发送")
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(thickness = 1.dp, color = cp.cardBorder)
+            Surface(color = scheme.surface, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { inputText = it.take(1500) },
+                        placeholder = { Text("输入问题（支持多轮追问）…") },
+                        maxLines = 4,
+                        enabled = !streaming,
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (streaming) {
+                        FilledIconButton(
+                            onClick = { streamJob?.cancel() },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = scheme.error,
+                                contentColor = scheme.onError,
+                            ),
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "停止")
+                        }
+                    } else {
+                        FilledIconButton(
+                            enabled = inputText.isNotBlank() && !creatingConv,
+                            onClick = { sendQuestion(inputText) },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = scheme.primary,
+                                contentColor = scheme.onPrimary,
+                            ),
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送")
+                        }
                     }
                 }
             }

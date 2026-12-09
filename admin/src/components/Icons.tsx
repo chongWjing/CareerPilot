@@ -1,0 +1,99 @@
+import type { SVGProps } from 'react';
+
+type IconProps = SVGProps<SVGSVGElement>;
+
+export function BrandLogo(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <polygon points="15.6 8.4 13.8 13.8 8.4 15.6 10.2 10.2 15.6 8.4" />
+    </svg>
+  );
+}
+
+export function OverviewIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <rect x="3" y="3" width="7.5" height="8" rx="2" />
+      <rect x="13.5" y="3" width="7.5" height="5" rx="2" />
+      <rect x="13.5" y="11" width="7.5" height="10" rx="2" />
+      <rect x="3" y="14" width="7.5" height="7" rx="2" />
+    </svg>
+  );
+}
+
+export function KnowledgeIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <path d="M12 6.5C10 4.8 6.8 4.3 3.5 4.8v14c3.3-.5 6.5 0 8.5 1.7" />
+      <path d="M12 6.5c2-1.7 5.2-2.2 8.5-1.7v14c-3.3-.5-6.5 0-8.5 1.7" />
+      <line x1="12" y1="6.5" x2="12" y2="20.5" />
+    </svg>
+  );
+}
+
+export function QuestionsIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <rect x="8" y="2.5" width="8" height="3.2" rx="1.2" />
+      <rect x="5" y="4.2" width="14" height="17.3" rx="2.2" />
+      <path d="M9 13.2l2.2 2.2 4.3-4.4" />
+    </svg>
+  );
+}
+
+export function RunsIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <polyline points="21 12 17.5 12 15 19.5 9 4.5 6.5 12 3 12" />
+    </svg>
+  );
+}
+
+export function EvalIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <line x1="4" y1="20" x2="20" y2="20" />
+      <line x1="7" y1="20" x2="7" y2="13" />
+      <line x1="12" y1="20" x2="12" y2="7" />
+      <line x1="17" y1="20" x2="17" y2="10" />
+    </svg>
+  );
+}
+
+export function LogOutIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <path d="M9.5 20H5.2A1.7 1.7 0 0 1 3.5 18.3V5.7A1.7 1.7 0 0 1 5.2 4h4.3" />
+      <polyline points="15.5 16.5 20 12 15.5 7.5" />
+      <line x1="20" y1="12" x2="9" y2="12" />
+    </svg>
+  );
+}
+
+export function RefreshIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+      <polyline points="21 3 21 9 15 9" />
+    </svg>
+  );
+}
+
+export function ArrowRightIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <line x1="5" y1="12" x2="19" y2="12" />
+      <polyline points="13 6 19 12 13 18" />
+    </svg>
+  );
+}
+
+export function CheckCircleIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <polyline points="8.5 12.2 10.8 14.5 15.8 9.5" />
+    </svg>
+  );
+}
