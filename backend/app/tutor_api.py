@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy import case, select
@@ -30,7 +30,7 @@ from app.rag_hybrid import search_role_knowledge
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1")
+router = APIRouter(prefix="/api/v1", tags=["AI Tutor"])
 
 
 def get_tutor_llm_client() -> Any:
@@ -215,14 +215,22 @@ def create_conversation(
 
 
 @router.get("/conversations")
-def list_conversations(session: DatabaseSession, login: CurrentSession) -> dict[str, Any]:
-    rows = list(
-        session.scalars(
-            select(Conversation)
-            .where(Conversation.user_id == login.user_id)
-            .order_by(Conversation.updated_at.desc(), Conversation.created_at.desc())
-        )
+def list_conversations(
+    session: DatabaseSession,
+    login: CurrentSession,
+    limit: Annotated[int | None, Query(ge=1, le=200)] = None,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+) -> dict[str, Any]:
+    query = (
+        select(Conversation)
+        .where(Conversation.user_id == login.user_id)
+        .order_by(Conversation.updated_at.desc(), Conversation.created_at.desc())
     )
+    if offset:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
+    rows = list(session.scalars(query))
     return {"items": [_serialize_conversation(row) for row in rows]}
 
 
@@ -273,20 +281,26 @@ async def post_message(
     )
 
     role_order = case((ConversationMessage.role == "user", 0), else_=1)
-    prior_rows = list(
+    recent_rows = list(
         session.scalars(
             select(ConversationMessage)
             .where(
                 ConversationMessage.conversation_id == conv.id,
                 ConversationMessage.status == "completed",
+                ConversationMessage.role.in_(("user", "assistant")),
+                ConversationMessage.content != "",
             )
-            .order_by(ConversationMessage.created_at.asc(), role_order, ConversationMessage.id.asc())
+            .order_by(
+                ConversationMessage.created_at.desc(),
+                role_order.desc(),
+                ConversationMessage.id.desc(),
+            )
+            .limit(10)
         )
     )
     history = [
         {"role": msg.role, "content": msg.content}
-        for msg in prior_rows[-10:]
-        if msg.role in {"user", "assistant"} and msg.content
+        for msg in reversed(recent_rows)
     ]
 
     search_fn = rag_search or search_role_knowledge
@@ -342,6 +356,7 @@ async def post_message(
     if conv.title == "新的学习对话":
         conv.title = " ".join(payload.content.split())[:36] or "新的学习对话"
     conv.updated_at = now
+    conversation_id_str = str(conv.id)
 
     try:
         session.add(user_msg)
@@ -349,7 +364,7 @@ async def post_message(
         session.commit()
     except IntegrityError:
         session.rollback()
-        duplicate = _duplicate_message_response(session, conv.id, payload.client_message_id)
+        duplicate = _duplicate_message_response(session, UUID(conversation_id_str), payload.client_message_id)
         if duplicate is not None:
             return duplicate
         raise HTTPException(409, {"code": "duplicate_client_message_id", "message": "消息已提交"}) from None
@@ -361,12 +376,13 @@ async def post_message(
         history=history,
         user_content=payload.content,
     )
+    session.close()
 
     async def event_stream() -> AsyncIterator[str]:
         yield _sse_frame(
             "meta",
             {
-                "conversation_id": str(conv.id),
+                "conversation_id": conversation_id_str,
                 "message_id": str(assistant_id),
                 "client_message_id": str(payload.client_message_id),
                 "retrieval_mode": retrieval_mode,

@@ -1,5 +1,9 @@
 package com.careerpilot.app
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -133,6 +137,11 @@ internal fun ProgressRing(
     subTextColor: Color = CpTheme.colors.heroMuted,
 ) {
     val clamped = progress.coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        label = "progressRing",
+    )
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center,
@@ -146,11 +155,11 @@ internal fun ProgressRing(
                 useCenter = false,
                 style = Stroke(width = strokePx, cap = StrokeCap.Round),
             )
-            if (clamped > 0f) {
+            if (animatedProgress > 0f) {
                 drawArc(
                     color = activeColor,
                     startAngle = -90f,
-                    sweepAngle = 360f * clamped,
+                    sweepAngle = 360f * animatedProgress,
                     useCenter = false,
                     style = Stroke(width = strokePx, cap = StrokeCap.Round),
                 )
@@ -720,7 +729,12 @@ internal fun McqAttemptSection(
     val scheme = MaterialTheme.colorScheme
     if (questions.isNotEmpty()) {
         val ratio = answers.size.toFloat() / questions.size.toFloat()
-        SurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
+        val animatedRatio by animateFloatAsState(
+            targetValue = ratio.coerceIn(0f, 1f),
+            animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
+            label = "mcqProgress",
+        )
+        SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize(), cornerRadius = 14.dp) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -742,7 +756,7 @@ internal fun McqAttemptSection(
                     )
                 }
                 LinearProgressIndicator(
-                    progress = { ratio.coerceIn(0f, 1f) },
+                    progress = { animatedRatio },
                     trackColor = cp.subtleSurface,
                     strokeCap = StrokeCap.Round,
                     gapSize = 0.dp,
@@ -900,6 +914,11 @@ internal fun AttemptResultFeedbackSection(result: AttemptResult) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         result.skills.forEach { skill ->
                             val skillRatio = if (skill.total > 0) skill.correct.toFloat() / skill.total.toFloat() else 0f
+                            val animatedSkillRatio by animateFloatAsState(
+                                targetValue = skillRatio.coerceIn(0f, 1f),
+                                animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+                                label = "attemptSkillBar",
+                            )
                             val suffix = if (skill.score != null) " · ${formatPercent(skill.score)}" else ""
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(
@@ -918,7 +937,7 @@ internal fun AttemptResultFeedbackSection(result: AttemptResult) {
                                     )
                                 }
                                 LinearProgressIndicator(
-                                    progress = { skillRatio.coerceIn(0f, 1f) },
+                                    progress = { animatedSkillRatio },
                                     color = if (skillRatio >= 0.7f) cp.success else cp.heroAccent,
                                     trackColor = Color.White.copy(alpha = 0.14f),
                                     strokeCap = StrokeCap.Round,

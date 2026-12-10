@@ -276,14 +276,14 @@ export default function App() {
             )}
 
             {activeTab === 'questions' && (
-              <>
-              <CaseReviews />
-              <QuestionsTab
-                roles={roles}
-                initialRoleFilter={tabRoleFilter.questions}
-                onDataChanged={() => void loadRoles()}
-              />
-              </>
+              <div className="tab-stack">
+                <CaseReviews />
+                <QuestionsTab
+                  roles={roles}
+                  initialRoleFilter={tabRoleFilter.questions}
+                  onDataChanged={() => void loadRoles()}
+                />
+              </div>
             )}
 
             {activeTab === 'runs' && (

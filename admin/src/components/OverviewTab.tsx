@@ -19,6 +19,20 @@ interface OverviewTabProps {
   onJumpToTab: (tab: TabId, roleId?: string) => void;
 }
 
+function getRoleCoverAsset(roleId: string): { src: string; subtitle: string } {
+  const lower = roleId.toLowerCase();
+  if (lower.includes('eval') || lower.includes('llm')) {
+    return {
+      src: '/assets/role-llmeval.png',
+      subtitle: '评测集设计、模型幻觉/拒答测试与质量门禁',
+    };
+  }
+  return {
+    src: '/assets/role-aipm.png',
+    subtitle: 'AI 需求拆解、功能架构设计、指标体系与上线风控',
+  };
+}
+
 export function OverviewTab({
   roles,
   rolesStatus,
@@ -57,12 +71,55 @@ export function OverviewTab({
 
   return (
     <div className="tab-stack">
-      <div className="page-head">
-        <div>
-          <h1>运行概览</h1>
-          <p className="muted-copy">查看后端服务与数据库就绪状态，以及各岗位技能树、知识库与题库规模。</p>
+      <section className="overview-hero" aria-labelledby="overview-hero-heading">
+        <img
+          src="/assets/hero-briefing.png"
+          alt=""
+          aria-hidden="true"
+          className="overview-hero-bg"
+        />
+        <div className="overview-hero-scrim" aria-hidden="true" />
+
+        <div className="overview-hero-inner">
+          <div className="overview-hero-copy">
+            <span className="overview-hero-eyebrow">CAREERPILOT EXECUTIVE BRIEFING</span>
+            <h1 id="overview-hero-heading">运行概览</h1>
+            <p>
+              实时监测后端服务与数据库就绪状态，统筹管理岗位技能树、知识切片向量化、题库与实战复核流水线。
+            </p>
+            <div className="overview-hero-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => onJumpToTab('questions')}
+              >
+                <span>审核题库与实战</span>
+                <ArrowRightIcon className="btn-icon-xs" />
+              </button>
+              <button
+                type="button"
+                className="btn btn-hero-ghost btn-sm"
+                onClick={() => onJumpToTab('knowledge')}
+              >
+                <span>知识库与检索</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-hero-ghost btn-sm"
+                onClick={() => onJumpToTab('evaluations')}
+              >
+                <span>实验与评测</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="overview-hero-status">
+            <span className="overview-hero-status-label">系统健康探针</span>
+            <StatusBadge status={healthState} />
+            <span className="overview-hero-status-meta">最近检查：{checkedAt ?? '—'}</span>
+          </div>
         </div>
-      </div>
+      </section>
 
       <article className="panel health-card">
         <div className="card-heading">
@@ -145,6 +202,71 @@ export function OverviewTab({
           <span className="kpi-sub">单选题与岗位实战案例</span>
         </article>
       </section>
+
+      {roles.length > 0 && (
+        <section className="role-visual-grid" aria-label="岗位工作台快捷卡片">
+          {roles.map((role) => {
+            const cover = getRoleCoverAsset(role.id);
+            return (
+              <article key={role.id} className="role-visual-card">
+                <div className="role-visual-cover">
+                  <img src={cover.src} alt={`${role.name} 岗位视觉封面`} />
+                  <div className="role-visual-cover-scrim" aria-hidden="true" />
+                  <span className="role-visual-id-pill">{role.id}</span>
+                </div>
+                <div className="role-visual-body">
+                  <div>
+                    <h3>{role.name}</h3>
+                    <p className="muted-copy small">{cover.subtitle}</p>
+                  </div>
+
+                  <div className="role-visual-metrics">
+                    <div className="role-visual-stat">
+                      <strong>{role.skill_count}</strong>
+                      <span>能力项</span>
+                    </div>
+                    <div className="role-visual-stat">
+                      <strong>{role.document_count}</strong>
+                      <span>知识文档</span>
+                    </div>
+                    <div className="role-visual-stat">
+                      <strong>{role.question_count}</strong>
+                      <span>题库规模</span>
+                    </div>
+                  </div>
+
+                  <div className="action-row">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onJumpToTab('knowledge', role.id)}
+                    >
+                      <span>管理知识库</span>
+                      <ArrowRightIcon className="btn-icon-xs" />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onJumpToTab('questions', role.id)}
+                    >
+                      <span>审核题库</span>
+                      <ArrowRightIcon className="btn-icon-xs" />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => onJumpToTab('runs', role.id)}
+                    >
+                      <span>运行轨迹</span>
+                      <ArrowRightIcon className="btn-icon-xs" />
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      )}
 
       <section className="panel" aria-labelledby="roles-overview-heading">
         <div className="panel-header">

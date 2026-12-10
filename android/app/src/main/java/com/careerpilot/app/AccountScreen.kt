@@ -1,11 +1,16 @@
 package com.careerpilot.app
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -18,6 +23,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,7 +38,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -183,6 +194,10 @@ internal fun AccountScreen() {
             }
 
             activeToken == null -> {
+                AccountEditorialHero(
+                    badgeText = "AI 岗位能力驾驶舱",
+                    headline = "精准诊断短板，实战进阶更快",
+                )
                 SurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
                     Column(
                         modifier = Modifier.padding(20.dp),
@@ -236,6 +251,10 @@ internal fun AccountScreen() {
             }
 
             else -> {
+                AccountEditorialHero(
+                    badgeText = "个性化训练配置",
+                    headline = "定制七天岗位实战路径",
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         "建立学习画像",
@@ -307,5 +326,60 @@ internal fun AccountScreen() {
             }
         }
         error?.let { ErrorBanner(it, onDismiss = { error = null }) }
+    }
+}
+
+@Composable
+private fun AccountEditorialHero(
+    badgeText: String,
+    headline: String,
+) {
+    val cp = CpTheme.colors
+    val shape = RoundedCornerShape(20.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        border = BorderStroke(1.dp, cp.cardBorder),
+        color = cp.heroStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(128.dp)
+                .clip(shape),
+        ) {
+            Image(
+                painter = painterResource(R.drawable.cp_login_hero),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                cp.heroStart.copy(alpha = 0.20f),
+                                cp.heroStart.copy(alpha = 0.88f),
+                            ),
+                        ),
+                    ),
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                StatusBadge(badgeText, BadgeTone.PRIMARY, showDot = true)
+                Text(
+                    text = headline,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = cp.heroOnSurface,
+                )
+            }
+        }
     }
 }

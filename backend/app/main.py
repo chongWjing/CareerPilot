@@ -22,7 +22,24 @@ from app.runs_api import _runs_lifespan
 from app.runs_api import router as runs_router
 from app.tutor_api import router as tutor_router
 
-app = FastAPI(title="CareerPilot API", version="0.1.0", lifespan=_runs_lifespan)
+OPENAPI_TAGS = [
+    {"name": "System", "description": "服务存活与数据库就绪状态检查。"},
+    {"name": "Catalog & Knowledge", "description": "岗位目录、能力权重与岗位知识库混合检索。"},
+    {"name": "Auth & Profile", "description": "学员注册、登录、会话注销与学习画像管理。"},
+    {"name": "Assessment", "description": "基线诊断、阶段测验、实战案例列表与提交评分。"},
+    {"name": "Training Plan & Progress", "description": "能力掌握度、错题本、学习报告与 7 天训练计划。"},
+    {"name": "AI Tutor", "description": "基于岗位知识库引用约束的 AI 助教多轮对话与 SSE 流式问答。"},
+    {"name": "Agent Runs & Resources", "description": "多智能体课程生成任务、SSE 事件重放、讲义资源与引用溯源。"},
+    {"name": "Admin", "description": "管理员认证、知识库上传、题库审核、运行审核、案例人工复核与评测结果。"},
+]
+
+app = FastAPI(
+    title="CareerPilot API",
+    description="CareerPilot AI 岗位能力诊断、7 天个性化训练计划、AI 助教与教研管理后端服务。",
+    version="1.0.0",
+    openapi_tags=OPENAPI_TAGS,
+    lifespan=_runs_lifespan,
+)
 app.include_router(learner_router)
 app.include_router(diagnostic_router)
 app.include_router(plan_router)
@@ -86,7 +103,7 @@ async def database_unavailable(_request: Request, error: SQLAlchemyError) -> JSO
     )
 
 
-@app.get("/api/v1/health/live")
+@app.get("/api/v1/health/live", tags=["System"], summary="服务存活探针")
 def liveness() -> HealthStatus:
     return HealthStatus(status="ok")
 
@@ -95,6 +112,8 @@ def liveness() -> HealthStatus:
     "/api/v1/health/ready",
     response_model=HealthStatus,
     responses={503: {"model": HealthStatus}},
+    tags=["System"],
+    summary="服务就绪探针",
 )
 def readiness(session: DatabaseSession) -> HealthStatus | JSONResponse:
     try:
@@ -105,13 +124,18 @@ def readiness(session: DatabaseSession) -> HealthStatus | JSONResponse:
     return HealthStatus(status="ok")
 
 
-@app.get("/api/v1/roles")
+@app.get("/api/v1/roles", tags=["Catalog & Knowledge"], summary="获取岗位列表")
 def list_roles(session: DatabaseSession) -> list[RoleSummary]:
     roles = session.scalars(select(Role).order_by(Role.id))
     return [RoleSummary(id=role.id, name=role.name) for role in roles]
 
 
-@app.get("/api/v1/roles/{role_id}/skills", response_model=list[SkillSummary])
+@app.get(
+    "/api/v1/roles/{role_id}/skills",
+    response_model=list[SkillSummary],
+    tags=["Catalog & Knowledge"],
+    summary="获取岗位能力项及目标掌握度",
+)
 def list_role_skills(role_id: str, session: DatabaseSession) -> list[SkillSummary] | JSONResponse:
     if session.get(Role, role_id) is None:
         return JSONResponse(
@@ -136,7 +160,12 @@ def list_role_skills(role_id: str, session: DatabaseSession) -> list[SkillSummar
     ]
 
 
-@app.get("/api/v1/roles/{role_id}/knowledge/search", response_model=list[KnowledgeHit])
+@app.get(
+    "/api/v1/roles/{role_id}/knowledge/search",
+    response_model=list[KnowledgeHit],
+    tags=["Catalog & Knowledge"],
+    summary="检索岗位知识库片段",
+)
 async def search_knowledge(
     role_id: str,
     session: DatabaseSession,

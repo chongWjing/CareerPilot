@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 from pypdf import PdfReader
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.config import has_embedding_key
@@ -50,7 +50,7 @@ from app.models import (
 from app.question_seed import ensure_bootstrap_admin
 from app.plan_api import serialize_plan, sync_mastery_and_plan
 
-router = APIRouter(prefix="/api/v1/admin")
+router = APIRouter(prefix="/api/v1/admin", tags=["Admin"])
 DatabaseSession = Annotated[Session, Depends(get_session)]
 bearer = HTTPBearer(auto_error=False)
 ADMIN_COOKIE_NAME = "careerpilot_admin_session"
@@ -226,18 +226,15 @@ def admin_list_roles(session: DatabaseSession, _admin: AdminUser) -> dict:
             select(RoleSkill.role_id, func.count(RoleSkill.skill_id)).group_by(RoleSkill.role_id)
         ).all()
     )
-    doc_counts = dict(
-        session.execute(
-            select(Document.role_id, func.count(Document.id)).group_by(Document.role_id)
-        ).all()
-    )
-    active_doc_counts = dict(
-        session.execute(
-            select(Document.role_id, func.count(Document.id))
-            .where(Document.active.is_(True))
-            .group_by(Document.role_id)
-        ).all()
-    )
+    doc_stats = session.execute(
+        select(
+            Document.role_id,
+            func.count(Document.id),
+            func.count(case((Document.active.is_(True), 1))),
+        ).group_by(Document.role_id)
+    ).all()
+    doc_counts = {role_id: total for role_id, total, _ in doc_stats}
+    active_doc_counts = {role_id: active for role_id, _, active in doc_stats}
     chunk_counts = dict(
         session.execute(
             select(Document.role_id, func.count(Chunk.id))
@@ -305,6 +302,8 @@ def admin_list_documents(
     session: DatabaseSession,
     _admin: AdminUser,
     role_id: str | None = None,
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> dict:
     clean_role = (role_id or "").strip()
     query = (
@@ -319,7 +318,12 @@ def admin_list_documents(
     if clean_role:
         query = query.where(Document.role_id == clean_role)
 
-    rows = session.execute(query.order_by(Document.role_id.asc(), Document.id.desc())).all()
+    ordered = query.order_by(Document.role_id.asc(), Document.id.desc())
+    if offset:
+        ordered = ordered.offset(offset)
+    if limit is not None:
+        ordered = ordered.limit(limit)
+    rows = session.execute(ordered).all()
     return {
         "items": [
             _serialize_document_row(doc, chunk_count, vectorized_count)
@@ -333,13 +337,20 @@ def admin_list_imports(
     session: DatabaseSession,
     _admin: AdminUser,
     role_id: str | None = None,
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> dict:
     clean_role = (role_id or "").strip()
     query = select(ImportBatch)
     if clean_role:
         query = query.where(ImportBatch.role_id == clean_role)
 
-    batches = list(session.scalars(query.order_by(ImportBatch.created_at.desc(), ImportBatch.id.desc())))
+    ordered = query.order_by(ImportBatch.created_at.desc(), ImportBatch.id.desc())
+    if offset:
+        ordered = ordered.offset(offset)
+    if limit is not None:
+        ordered = ordered.limit(limit)
+    batches = list(session.scalars(ordered))
     return {"items": [_serialize_import_batch(batch) for batch in batches]}
 
 
@@ -453,12 +464,19 @@ def admin_upload_document(
     if session.get(Role, clean_role) is None:
         raise HTTPException(404, "岗位不存在")
 
-    filename = Path(file.filename or "upload.txt").name
+    raw_name = (file.filename or "upload.txt").replace("\\", "/")
+    filename = Path(raw_name).name
+    if not filename or filename in {".", ".."}:
+        filename = "upload.txt"
     ext = Path(filename).suffix.lower()
     if ext not in {".md", ".txt", ".pdf"}:
+        file.file.close()
         raise HTTPException(422, "仅支持上传 .md、.txt、.pdf 文件")
 
-    raw = file.file.read(MAX_UPLOAD_BYTES + 1)
+    try:
+        raw = file.file.read(MAX_UPLOAD_BYTES + 1)
+    finally:
+        file.file.close()
     if not raw:
         raise HTTPException(422, "上传文件为空")
     if len(raw) > MAX_UPLOAD_BYTES:
@@ -598,6 +616,8 @@ def admin_list_questions(
     role_id: str | None = None,
     question_type: str | None = None,
     review_status: str | None = None,
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> dict:
     query = select(Question, Skill.name).join(Skill, Skill.id == Question.skill_id)
     if (clean_role := (role_id or "").strip()):
@@ -607,7 +627,12 @@ def admin_list_questions(
     if (clean_status := (review_status or "").strip()):
         query = query.where(Question.review_status == clean_status)
 
-    rows = session.execute(query.order_by(Question.created_at.desc(), Question.id.asc())).all()
+    ordered = query.order_by(Question.created_at.desc(), Question.id.asc())
+    if offset:
+        ordered = ordered.offset(offset)
+    if limit is not None:
+        ordered = ordered.limit(limit)
+    rows = session.execute(ordered).all()
     return {"items": [_serialize_question(q, skill_name) for q, skill_name in rows]}
 
 
@@ -790,6 +815,8 @@ def admin_list_runs(
     _admin: AdminUser,
     role_id: str | None = None,
     status: str | None = None,
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> dict:
     query = (
         select(AgentRun, User.email, TrainingTask.title, LearningResource)
@@ -802,7 +829,12 @@ def admin_list_runs(
     if (clean_status := (status or "").strip()):
         query = query.where(AgentRun.status == clean_status)
 
-    rows = session.execute(query.order_by(AgentRun.created_at.desc(), AgentRun.id.desc())).all()
+    ordered = query.order_by(AgentRun.created_at.desc(), AgentRun.id.desc())
+    if offset:
+        ordered = ordered.offset(offset)
+    if limit is not None:
+        ordered = ordered.limit(limit)
+    rows = session.execute(ordered).all()
     return {
         "items": [
             _serialize_run_summary(run, email, task_title, resource)
@@ -902,15 +934,16 @@ class CaseReviewRequest(BaseModel):
 
 
 def _case_review_item(attempt: DiagnosticAttempt) -> dict:
-    result = attempt.result
-    question = attempt.questions[0]
+    result = attempt.result or {}
+    question = attempt.questions[0] if attempt.questions else {}
+    qid = question.get("id")
     return {
         "id": str(attempt.id),
         "role_id": attempt.role_id,
-        "submitted_at": attempt.submitted_at.isoformat(),
+        "submitted_at": attempt.submitted_at.isoformat() if attempt.submitted_at else None,
         "skill_name": result.get("skill_name"),
-        "prompt": question["prompt"],
-        "answer": (attempt.answers or {}).get(question["id"], ""),
+        "prompt": question.get("prompt", ""),
+        "answer": (attempt.answers or {}).get(qid, "") if qid else "",
         "result": result,
     }
 
@@ -920,7 +953,7 @@ def admin_case_submissions(
     session: DatabaseSession,
     _admin: AdminUser,
     status: Literal["pending", "reviewed"] = "pending",
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> dict:
     mode = "rule_pending_review" if status == "pending" else "human_reviewed"
     page_size = 20
@@ -965,18 +998,21 @@ def admin_review_case(
         breakdown.append({**criterion, **proposed.model_dump()})
     total = sum(item["score"] for item in breakdown)
     max_score = sum(item["max_score"] for item in breakdown)
+    if max_score <= 0:
+        raise HTTPException(422, "评分标准满分无效")
     profile = session.get(LearningProfile, attempt.user_id, with_for_update=True)
     # Older rule scores already affected mastery; preserve that history without counting twice.
-    apply_mastery = original.get("mastery_pending") is True
+    skill_id = original.get("skill_id") or (attempt.questions[0].get("skill_id") if attempt.questions else None)
+    apply_mastery = original.get("mastery_pending") is True and bool(skill_id)
     plan_data = original.get("plan")
     if apply_mastery:
         minutes = (
             profile.daily_minutes if profile and profile.role_id == attempt.role_id
-            else original["daily_minutes_at_submission"]
+            else int(original.get("daily_minutes_at_submission") or 30)
         )
         plan = sync_mastery_and_plan(
             session, user_id=attempt.user_id, role_id=attempt.role_id,
-            skill_scores={original["skill_id"]: (total / max_score, 1)},
+            skill_scores={str(skill_id): (total / max_score, 1)},
             source_type="practical_case", source_id=attempt.id, daily_minutes=minutes,
             reason=f"实战案例人工复核（{total}/{max_score} 分）",
         )
@@ -1011,7 +1047,7 @@ def admin_list_evaluations(_admin: AdminUser) -> dict:
             except (OSError, ValueError):
                 continue
             if isinstance(parsed, dict):
-                experiments.append({"filename": path.name, **parsed})
+                experiments.append({**parsed, "filename": path.name})
             else:
                 experiments.append({"filename": path.name, "results": parsed})
         if experiments:

@@ -1,27 +1,37 @@
 package com.careerpilot.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -218,32 +228,151 @@ internal fun PracticalCaseScreen(
         when {
             !casesLoaded && currentAttempt == null -> Unit
             currentAttempt == null -> {
-                Text("我的实战记录", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "我的实战记录",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    history?.takeIf { it.isNotEmpty() }?.let { list ->
+                        StatusBadge("${list.size} 条提交", BadgeTone.NEUTRAL)
+                    }
+                }
                 if (historyError != null) {
                     ErrorBanner(message = historyError.orEmpty(), onRetry = { historyRevision++ })
                 } else if (history == null) {
-                    Text("正在读取作答记录…")
+                    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                "正在读取作答记录…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
+                    }
                 } else if (history.orEmpty().isEmpty()) {
-                    Text("完成实战作答后，可在这里查看复核结果。")
-                }
-                history.orEmpty().forEach { item ->
-                    val mode = caseGradingLabel(item.gradingMode)
-                    val time = formatShortTimestamp(item.submittedAt)
-                    OutlinedButton(
-                        enabled = !busy,
+                    SurfaceCard(
                         modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            busy = true
-                            scope.launch { runRequest { openAttempt(api.getAttempt(token, item.id)) } }
-                        },
+                        containerColor = cp.subtleSurface,
                     ) {
-                        val score = if (item.score != null && item.maxScore != null) {
-                            " · ${formatScore(item.score)}/${formatScore(item.maxScore)}"
-                        } else ""
-                        Text("${item.skillName} · $time\n$mode$score", modifier = Modifier.padding(vertical = 4.dp))
+                        Text(
+                            "完成实战作答后，可在这里查看复核结果。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(14.dp),
+                        )
                     }
                 }
-                Text("可选案例", style = MaterialTheme.typography.titleMedium)
+                history.orEmpty().forEach { item ->
+                    val time = formatShortTimestamp(item.submittedAt)
+                    val (statusLabel, statusTone) = when (item.gradingMode) {
+                        "rule_pending_review" -> "待人工复核" to BadgeTone.WARNING
+                        "human_reviewed" -> "已完成人工复核" to BadgeTone.SUCCESS
+                        "llm_rubric" -> "AI Rubric 评分" to BadgeTone.PRIMARY
+                        else -> caseGradingLabel(item.gradingMode) to BadgeTone.NEUTRAL
+                    }
+                    val scoreRatio = if (item.score != null && item.maxScore != null && item.maxScore > 0.0) {
+                        item.score / item.maxScore
+                    } else {
+                        null
+                    }
+                    val scoreTone = when {
+                        scoreRatio == null -> BadgeTone.NEUTRAL
+                        scoreRatio >= 0.7 -> BadgeTone.SUCCESS
+                        else -> BadgeTone.PRIMARY
+                    }
+                    SurfaceCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(enabled = !busy) {
+                                busy = true
+                                scope.launch { runRequest { openAttempt(api.getAttempt(token, item.id)) } }
+                            },
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        item.skillName.ifBlank { "岗位实战" },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (time.isNotBlank()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = CareerPilotIcons.Clock,
+                                                contentDescription = null,
+                                                tint = scheme.onSurfaceVariant,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                            Text(
+                                                time,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = scheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (item.score != null && item.maxScore != null) {
+                                    StatusBadge(
+                                        "${formatScore(item.score)} / ${formatScore(item.maxScore)} 分",
+                                        scoreTone,
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                StatusBadge(statusLabel, statusTone, showDot = true)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        "查看详情",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = scheme.primary,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Icon(
+                                        imageVector = CareerPilotIcons.ChevronRight,
+                                        contentDescription = null,
+                                        tint = scheme.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Text("可选案例", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 if (cases.isEmpty()) {
                     EmptyStateCard(
                         title = "暂无已审核发布的岗位实战案例",
@@ -522,14 +651,31 @@ private fun PracticalCaseResultSection(result: AttemptResult) {
     }
 
     if (result.gradingMode == "human_reviewed" && result.reviewNotice != null) {
-        Text(result.reviewNotice, style = MaterialTheme.typography.bodyMedium)
+        SurfaceCard(
+            modifier = Modifier.fillMaxWidth().animateContentSize(),
+            containerColor = cp.successContainer,
+            borderColor = cp.success.copy(alpha = 0.30f),
+            cornerRadius = 14.dp,
+        ) {
+            Text(
+                result.reviewNotice,
+                style = MaterialTheme.typography.bodyMedium,
+                color = cp.onSuccessContainer,
+                modifier = Modifier.padding(14.dp),
+            )
+        }
     }
 
     if (result.rubricBreakdown.isNotEmpty()) {
         Text("分项评分明细", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         result.rubricBreakdown.forEach { item ->
             val itemRatio = if (item.maxScore > 0.0) (item.score / item.maxScore).toFloat() else 0f
-            SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+            val animatedItemRatio by animateFloatAsState(
+                targetValue = itemRatio.coerceIn(0f, 1f),
+                animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+                label = "rubricBar",
+            )
+            SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
                 Column(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -548,7 +694,7 @@ private fun PracticalCaseResultSection(result: AttemptResult) {
                         StatusBadge("${formatScore(item.score)} / ${formatScore(item.maxScore)}", BadgeTone.PRIMARY)
                     }
                     LinearProgressIndicator(
-                        progress = { itemRatio.coerceIn(0f, 1f) },
+                        progress = { animatedItemRatio },
                         color = if (itemRatio >= 0.7f) cp.success else scheme.primary,
                         trackColor = cp.subtleSurface,
                         strokeCap = StrokeCap.Round,

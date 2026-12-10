@@ -360,10 +360,20 @@ export function KnowledgeTab({
                         <StatusBadge status={doc.active ? 'active' : 'inactive'} />
                       </td>
                       <td>
-                        <strong>
-                          {doc.vectorized_count} / {doc.chunk_count}
-                        </strong>
-                        <span className="cell-sub">向量覆盖 {pct}%</span>
+                        <div className="metric-cell">
+                          <div className="metric-cell-head">
+                            <strong>
+                              {doc.vectorized_count} / {doc.chunk_count}
+                            </strong>
+                            <span className="muted-copy small">{pct}%</span>
+                          </div>
+                          <div className="metric-bar metric-bar-sm" aria-hidden="true">
+                            <div
+                              className={`metric-bar-fill ${pct >= 80 ? 'tone-success' : pct > 0 ? 'tone-primary' : 'tone-muted'}`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
                       </td>
                     </tr>
                   );

@@ -8,6 +8,8 @@ const METRIC_LABELS: Record<string, string> = {
   'recall@5': 'Recall@5',
   recall_at_3: 'Recall@3',
   'recall@3': 'Recall@3',
+  hit_at_5: 'Hit@5',
+  'hit@5': 'Hit@5',
   mrr_at_5: 'MRR@5',
   'mrr@5': 'MRR@5',
   mrr: 'MRR',
@@ -41,6 +43,33 @@ const METRIC_LABELS: Record<string, string> = {
   role_filter: '岗位过滤',
 };
 
+function isPercentageMetric(key: string, value: unknown): boolean {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 1 &&
+    (key.includes('rate') ||
+      key.includes('recall') ||
+      key.includes('precision') ||
+      key.includes('accuracy') ||
+      key.includes('f1') ||
+      key.startsWith('hit_at') ||
+      key.startsWith('hit@'))
+  );
+}
+
+function isInverseMetric(key: string): boolean {
+  return (
+    key.includes('cross_role') ||
+    key.includes('leakage') ||
+    key.includes('bleed') ||
+    key.includes('false_positive') ||
+    key.includes('misjudgment') ||
+    key.includes('rework_rate')
+  );
+}
+
 function formatMetricValue(key: string, value: unknown): string {
   if (value === null || value === undefined) return '—';
   if (typeof value === 'boolean') return value ? '开启' : '关闭';
@@ -54,15 +83,7 @@ function formatMetricValue(key: string, value: unknown): string {
     if (key.includes('mrr') || key.includes('ndcg')) {
       return value.toFixed(3);
     }
-    if (
-      value >= 0 &&
-      value <= 1 &&
-      (key.includes('rate') ||
-        key.includes('recall') ||
-        key.includes('precision') ||
-        key.includes('accuracy') ||
-        key.includes('f1'))
-    ) {
+    if (isPercentageMetric(key, value)) {
       return `${(value * 100).toFixed(1)}%`;
     }
     return Number.isInteger(value) ? String(value) : value.toFixed(3);
@@ -77,6 +98,63 @@ function formatMetricValue(key: string, value: unknown): string {
     return labels[value] ?? value;
   }
   return JSON.stringify(value);
+}
+
+function MetricCell({ colKey, value }: { colKey: string; value: unknown }) {
+  if (value === null || value === undefined) {
+    return <span className="muted-copy">—</span>;
+  }
+
+  if (colKey === 'status' && typeof value === 'string') {
+    const tone =
+      value === 'completed' || value === 'ok'
+        ? 'success'
+        : value === 'incomplete' || value === 'partial'
+          ? 'warning'
+          : 'muted';
+    return (
+      <span className={`badge badge-${tone} eval-status-pill`}>
+        <i aria-hidden="true" />
+        {formatMetricValue(colKey, value)}
+      </span>
+    );
+  }
+
+  if (colKey === 'reason' && typeof value === 'string') {
+    return <span className="pill-meta">{formatMetricValue(colKey, value)}</span>;
+  }
+
+  if (typeof value === 'number' && isPercentageMetric(colKey, value)) {
+    const pct = Math.max(0, Math.min(100, value * 100));
+    const inverse = isInverseMetric(colKey);
+    const toneClass = inverse
+      ? value === 0
+        ? 'tone-success'
+        : value > 0.15
+          ? 'tone-danger'
+          : 'tone-warning'
+      : value >= 0.8
+        ? 'tone-success'
+        : value >= 0.5
+          ? 'tone-primary'
+          : 'tone-warning';
+
+    return (
+      <div className="metric-cell">
+        <div className="metric-cell-head">
+          <strong>{formatMetricValue(colKey, value)}</strong>
+        </div>
+        <div className="metric-bar metric-bar-sm" aria-hidden="true">
+          <div
+            className={`metric-bar-fill ${toneClass}`}
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  return <strong>{formatMetricValue(colKey, value)}</strong>;
 }
 
 function SectionPanel({ section }: { section: EvaluationSection }) {
@@ -100,7 +178,15 @@ function SectionPanel({ section }: { section: EvaluationSection }) {
             {section.generated_at ? ` · 生成时间：${formatDateTime(section.generated_at)}` : ''}
           </p>
         </div>
-        <span className={`badge badge-${section.status === 'ok' || section.status === 'completed' ? 'success' : 'muted'}`}>
+        <span
+          className={`badge badge-${
+            section.status === 'ok' || section.status === 'completed'
+              ? 'success'
+              : section.status === 'partial'
+                ? 'warning'
+                : 'muted'
+          }`}
+        >
           <i aria-hidden="true" />
           {section.status === 'not_run' ? '尚未运行' : section.status === 'partial' ? '部分模式缺测' : '实测结果'}
         </span>
@@ -131,7 +217,7 @@ function SectionPanel({ section }: { section: EvaluationSection }) {
                   </td>
                   {columns.map((col) => (
                     <td key={col}>
-                      <strong>{formatMetricValue(col.toLowerCase(), row.metrics[col])}</strong>
+                      <MetricCell colKey={col.toLowerCase()} value={row.metrics[col]} />
                     </td>
                   ))}
                 </tr>

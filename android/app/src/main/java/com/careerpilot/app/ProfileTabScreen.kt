@@ -1,7 +1,12 @@
 package com.careerpilot.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -90,16 +97,29 @@ internal fun ProfileTabScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                BrandLogoMark(size = 44.dp)
+                Image(
+                    painter = painterResource(roleCoverDrawableRes(profile.roleId)),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(width = 76.dp, height = 52.dp)
+                        .clip(RoundedCornerShape(12.dp)),
+                )
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    Text(
-                        roleName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        BrandLogoMark(size = 20.dp)
+                        Text(
+                            roleName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                     Text(
                         "$levelLabel · 每天 ${profile.dailyMinutes} 分钟 · ${profile.goal}",
                         style = MaterialTheme.typography.bodySmall,
@@ -277,13 +297,32 @@ internal fun RoleCatalogScreen(
                         onAction = refreshRoles,
                     )
                 } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(role.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        StatusBadge(role.id, BadgeTone.PRIMARY)
+                    SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
+                        Column {
+                            Image(
+                                painter = painterResource(roleCoverDrawableRes(role.id)),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(136.dp),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    role.name,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                StatusBadge(role.id, BadgeTone.PRIMARY)
+                            }
+                        }
                     }
                     result.data.filter { it.id != role.id }.forEach { other ->
                         OutlinedButton(
@@ -325,7 +364,12 @@ private fun RoleSkillsSection(api: CareerPilotApi, roleId: String) {
                 EmptyStateCard("该岗位暂无能力项", "等待管理员配置能力树。")
             } else {
                 result.data.forEach { skill ->
-                    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                    val animatedTarget by animateFloatAsState(
+                        targetValue = skill.targetMastery.toFloat().coerceIn(0f, 1f),
+                        animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+                        label = "roleSkillTarget",
+                    )
+                    SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -343,7 +387,7 @@ private fun RoleSkillsSection(api: CareerPilotApi, roleId: String) {
                                 StatusBadge("目标 ${formatPercent(skill.targetMastery)}", BadgeTone.PRIMARY)
                             }
                             LinearProgressIndicator(
-                                progress = { skill.targetMastery.toFloat().coerceIn(0f, 1f) },
+                                progress = { animatedTarget },
                                 trackColor = cp.subtleSurface,
                                 strokeCap = StrokeCap.Round,
                                 gapSize = 0.dp,

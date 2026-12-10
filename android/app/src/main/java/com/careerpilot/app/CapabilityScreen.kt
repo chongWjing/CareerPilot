@@ -1,7 +1,12 @@
 package com.careerpilot.app
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,10 +14,13 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -42,11 +50,26 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -255,13 +278,22 @@ internal fun CapabilityScreen(
                                     }
                                 }
 
+                                if (itemsList.size >= 3) {
+                                    item {
+                                        SkillRadarChart(
+                                            items = itemsList,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+
                                 items(itemsList, key = { it.skillId }) { item ->
                                     val barColor = when {
                                         item.score >= item.targetMastery -> cp.success
                                         item.score >= 0.5 -> scheme.primary
                                         else -> cp.warning
                                     }
-                                    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                                    SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
                                         Column(
                                             modifier = Modifier.padding(16.dp),
                                             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -504,7 +536,12 @@ internal fun CapabilityScreen(
                                 0f
                             }
                             item {
-                                SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                                val animatedRatio by animateFloatAsState(
+                                    targetValue = ratio.coerceIn(0f, 1f),
+                                    animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+                                    label = "reportTaskProgress",
+                                )
+                                SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
                                     Column(
                                         modifier = Modifier.padding(16.dp),
                                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -518,7 +555,7 @@ internal fun CapabilityScreen(
                                             StatusBadge(formatPercent(ratio.toDouble()), BadgeTone.PRIMARY)
                                         }
                                         LinearProgressIndicator(
-                                            progress = { ratio.coerceIn(0f, 1f) },
+                                            progress = { animatedRatio },
                                             trackColor = cp.subtleSurface,
                                             strokeCap = StrokeCap.Round,
                                             gapSize = 0.dp,
@@ -666,6 +703,253 @@ internal fun CapabilityScreen(
 }
 
 @Composable
+private fun SkillRadarChart(
+    items: List<SkillMasteryItem>,
+    modifier: Modifier = Modifier,
+) {
+    val radarItems = items.take(4)
+    if (radarItems.size < 3) return
+
+    val cp = CpTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    val textMeasurer = rememberTextMeasurer()
+    val labelBaseStyle = MaterialTheme.typography.labelSmall.copy(
+        color = scheme.onSurface,
+        fontWeight = FontWeight.SemiBold,
+    )
+    var revealed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { revealed = true }
+    val revealFraction by animateFloatAsState(
+        targetValue = if (revealed) 1f else 0.05f,
+        animationSpec = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+        label = "radarReveal",
+    )
+    val animatedScores = radarItems.map { item ->
+        val scoreAnim by animateFloatAsState(
+            targetValue = item.score.toFloat().coerceIn(0f, 1f),
+            animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+            label = "radarScore_${item.skillId}",
+        )
+        scoreAnim * revealFraction
+    }
+
+    SurfaceCard(modifier = modifier.animateContentSize()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "能力掌握雷达",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "对比 80% 岗位目标基线",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                StatusBadge("${radarItems.size} 维评估", BadgeTone.PRIMARY)
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(272.dp),
+            ) {
+                val count = radarItems.size
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val maxRadius = minOf(size.width * 0.24f, size.height * 0.30f)
+                val angles = List(count) { idx -> -PI / 2.0 + (2.0 * PI * idx / count) }
+
+                fun vertexAt(angle: Double, fraction: Float): Offset = Offset(
+                    x = cx + (maxRadius * fraction * cos(angle)).toFloat(),
+                    y = cy + (maxRadius * fraction * sin(angle)).toFloat(),
+                )
+
+                fun buildPolygonPath(fractions: List<Float>): Path = Path().apply {
+                    fractions.forEachIndexed { idx, fraction ->
+                        val point = vertexAt(angles[idx], fraction)
+                        if (idx == 0) moveTo(point.x, point.y) else lineTo(point.x, point.y)
+                    }
+                    close()
+                }
+
+                // Concentric grid polygons (25%, 50%, 75%, 100%)
+                val levels = listOf(0.25f, 0.50f, 0.75f, 1.0f)
+                levels.reversed().forEach { level ->
+                    val gridPath = buildPolygonPath(List(count) { level })
+                    if (level == 1.0f) {
+                        drawPath(path = gridPath, color = cp.subtleSurface.copy(alpha = 0.55f))
+                    }
+                    drawPath(
+                        path = gridPath,
+                        color = cp.cardBorder,
+                        style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round),
+                    )
+                }
+
+                // Axis spokes from center
+                angles.forEach { angle ->
+                    drawLine(
+                        color = cp.cardBorder,
+                        start = Offset(cx, cy),
+                        end = vertexAt(angle, 1.0f),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+                }
+
+                // 80% target reference polygon
+                val targetPath = buildPolygonPath(List(count) { 0.80f })
+                drawPath(
+                    path = targetPath,
+                    color = cp.success.copy(alpha = 0.06f),
+                )
+                drawPath(
+                    path = targetPath,
+                    color = cp.success.copy(alpha = 0.80f),
+                    style = Stroke(
+                        width = 1.6.dp.toPx(),
+                        join = StrokeJoin.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 7f), 0f),
+                    ),
+                )
+
+                // Current mastery filled polygon + stroke + vertex dots
+                val masteryPoints = animatedScores.mapIndexed { idx, value ->
+                    vertexAt(angles[idx], value.coerceIn(0.03f, 1f))
+                }
+                val masteryPath = Path().apply {
+                    masteryPoints.forEachIndexed { idx, pt ->
+                        if (idx == 0) moveTo(pt.x, pt.y) else lineTo(pt.x, pt.y)
+                    }
+                    close()
+                }
+                drawPath(
+                    path = masteryPath,
+                    color = scheme.primary.copy(alpha = 0.24f),
+                )
+                drawPath(
+                    path = masteryPath,
+                    color = scheme.primary,
+                    style = Stroke(width = 2.2.dp.toPx(), join = StrokeJoin.Round),
+                )
+                masteryPoints.forEach { pt ->
+                    drawCircle(
+                        color = cp.cardSurface,
+                        radius = 5.5.dp.toPx(),
+                        center = pt,
+                    )
+                    drawCircle(
+                        color = scheme.primary,
+                        radius = 3.8.dp.toPx(),
+                        center = pt,
+                    )
+                }
+
+                // Labeled skill axes positioned outside outer polygon without clipping
+                val labelGap = 10.dp.toPx()
+                val sideMaxWidth = ((size.width / 2f) - maxRadius - labelGap - 4.dp.toPx())
+                    .toInt()
+                    .coerceAtLeast(64.dp.roundToPx())
+                val topBottomMaxWidth = (size.width * 0.56f).toInt().coerceAtLeast(120.dp.roundToPx())
+
+                radarItems.forEachIndexed { idx, item ->
+                    val angle = angles[idx]
+                    val cosA = cos(angle)
+                    val sinA = sin(angle)
+                    val isHorizontalLeft = cosA < -0.35
+                    val isHorizontalRight = cosA > 0.35
+                    val textAlign = when {
+                        isHorizontalLeft -> TextAlign.End
+                        isHorizontalRight -> TextAlign.Start
+                        else -> TextAlign.Center
+                    }
+                    val maxWidthPx = if (isHorizontalLeft || isHorizontalRight) sideMaxWidth else topBottomMaxWidth
+                    val labelText = buildAnnotatedString {
+                        append(item.skillName)
+                        append("\n")
+                        withStyle(SpanStyle(color = scheme.primary, fontWeight = FontWeight.Bold)) {
+                            append(formatPercent(item.score))
+                        }
+                    }
+                    val measured = textMeasurer.measure(
+                        text = labelText,
+                        style = labelBaseStyle.copy(textAlign = textAlign),
+                        overflow = TextOverflow.Ellipsis,
+                        maxLines = 3,
+                        constraints = Constraints(maxWidth = maxWidthPx),
+                    )
+                    val tip = vertexAt(angle, 1.0f)
+                    val rawX = when {
+                        isHorizontalLeft -> tip.x - labelGap - measured.size.width
+                        isHorizontalRight -> tip.x + labelGap
+                        else -> tip.x - measured.size.width / 2f
+                    }
+                    val rawY = when {
+                        sinA < -0.5 -> tip.y - labelGap - measured.size.height
+                        sinA > 0.5 -> tip.y + labelGap
+                        else -> tip.y - measured.size.height / 2f
+                    }
+                    val clampedX = rawX.coerceIn(0f, (size.width - measured.size.width).coerceAtLeast(0f))
+                    val clampedY = rawY.coerceIn(0f, (size.height - measured.size.height).coerceAtLeast(0f))
+                    drawText(
+                        textLayoutResult = measured,
+                        topLeft = Offset(clampedX, clampedY),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(scheme.primary),
+                    )
+                    Text(
+                        "当前掌握度",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(14.dp)
+                            .height(2.dp)
+                            .background(cp.success),
+                    )
+                    Text(
+                        "80% 目标参考线",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MasteryBarWithTarget(
     score: Float,
     target: Float,
@@ -673,6 +957,11 @@ private fun MasteryBarWithTarget(
     trackColor: Color,
     tickColor: Color,
 ) {
+    val animatedScore by animateFloatAsState(
+        targetValue = score.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "masteryBar",
+    )
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -689,7 +978,7 @@ private fun MasteryBarWithTarget(
                 size = Size(size.width, barHeight),
                 cornerRadius = radius,
             )
-            val fillWidth = (size.width * score.coerceIn(0f, 1f)).coerceAtLeast(if (score > 0f) barHeight else 0f)
+            val fillWidth = (size.width * animatedScore).coerceAtLeast(if (animatedScore > 0f) barHeight else 0f)
             if (fillWidth > 0f) {
                 drawRoundRect(
                     color = fillColor,

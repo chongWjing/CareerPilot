@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { fetchCaseSubmissions, submitCaseReview } from '../api';
 import type { CaseSubmission } from '../api';
-import { formatDateTime } from './StatusBadge';
+import { formatDateTime, StatusBadge } from './StatusBadge';
 
 export function CaseReviews() {
   const [status, setStatus] = useState<'pending' | 'reviewed'>('pending');
@@ -29,93 +29,442 @@ export function CaseReviews() {
     return () => controller.abort();
   }, [status, offset, revision]);
 
+  function switchStatus(nextStatus: 'pending' | 'reviewed') {
+    if (nextStatus === status) return;
+    setStatus(nextStatus);
+    setOffset(0);
+    setSelected(null);
+    setSaved(false);
+  }
+
   return (
     <section className="panel" aria-labelledby="case-reviews-title">
-      <div className="panel-header">
+      <div className="panel-header wrap">
         <div>
           <h2 id="case-reviews-title">实战作答复核</h2>
-          <p className="muted-copy">按评分标准给分并填写反馈，学员可以在实战记录中查看结果。</p>
+          <p className="muted-copy small">
+            按评分标准给分并填写反馈，学员可以在实战记录中查看最终成绩与评语。
+          </p>
         </div>
-        <label className="field">复核状态
-          <select value={status} onChange={(event) => {
-            setStatus(event.target.value === 'reviewed' ? 'reviewed' : 'pending');
-            setOffset(0); setSelected(null); setSaved(false);
-          }}>
-            <option value="pending">待复核</option>
-            <option value="reviewed">已复核</option>
-          </select>
-        </label>
-      </div>
-      {saved && <p role="status">复核已保存。</p>}
-      {error && <p role="alert">{error} <button className="btn btn-secondary" onClick={() => setRevision(n => n + 1)}>重试</button></p>}
-      {!page && !error && <p role="status">正在读取作答记录…</p>}
-      {page && page.items.length === 0 && <p>暂无{status === 'pending' ? '待复核' : '已复核'}的作答。</p>}
-      {page?.items.map(item => (
-        <div key={item.id} className="subcard">
-          <strong>{item.skill_name ?? item.role_id}</strong>
-          <p>{formatDateTime(item.submitted_at)} · {status === 'pending' ? '规则初评' : '人工成绩'} {item.result.total_score}/{item.result.max_score}</p>
-          <button className="btn btn-secondary" type="button" onClick={() => { setSelected(item); setSaved(false); }}>
-            {status === 'pending' ? '查看并评分' : '查看结果'}
+
+        <div className="segmented-control" role="group" aria-label="复核状态筛选">
+          <button
+            type="button"
+            className={`segmented-btn ${status === 'pending' ? 'is-active' : ''}`}
+            aria-pressed={status === 'pending'}
+            onClick={() => switchStatus('pending')}
+          >
+            待复核
+          </button>
+          <button
+            type="button"
+            className={`segmented-btn ${status === 'reviewed' ? 'is-active' : ''}`}
+            aria-pressed={status === 'reviewed'}
+            onClick={() => switchStatus('reviewed')}
+          >
+            已复核
           </button>
         </div>
-      ))}
-      {page && (page.has_more || offset > 0) && (
-        <div className="row-between">
-          <button className="btn btn-secondary" disabled={!offset} onClick={() => { setSelected(null); setOffset(offset - 20); }}>上一页</button>
-          <button className="btn btn-secondary" disabled={!page.has_more} onClick={() => { setSelected(null); setOffset(offset + 20); }}>下一页</button>
+      </div>
+
+      {saved && (
+        <div className="alert alert-success row-between" role="status">
+          <span>复核已保存，正式成绩与反馈已同步给学员。</span>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSaved(false)}>
+            关闭提示
+          </button>
         </div>
       )}
-      {selected && <ReviewDetail key={selected.id} item={selected} close={() => setSelected(null)} saved={() => {
-        setSelected(null); setSaved(true); setRevision(n => n + 1);
-      }} />}
+
+      {error && (
+        <div className="alert alert-danger row-between" role="alert">
+          <span>{error}</span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setRevision((n) => n + 1)}
+          >
+            重试
+          </button>
+        </div>
+      )}
+
+      {!page && !error && (
+        <div className="state-box" role="status">
+          <span className="spinner" aria-hidden="true" />
+          <span>正在读取作答记录…</span>
+        </div>
+      )}
+
+      {page && page.items.length === 0 && (
+        <div className="state-box" role="status">
+          <span>暂无{status === 'pending' ? '待复核' : '已复核'}的作答。</span>
+        </div>
+      )}
+
+      {page && page.items.length > 0 && (
+        <ul className="case-submission-list">
+          {page.items.map((item) => {
+            const isSelected = selected?.id === item.id;
+            const isPendingMode = item.result.grading_mode === 'rule_pending_review';
+            const pct =
+              item.result.max_score > 0
+                ? Math.min(100, Math.max(0, Math.round((item.result.total_score / item.result.max_score) * 100)))
+                : 0;
+            return (
+              <li
+                key={item.id}
+                className={`case-submission-card ${isSelected ? 'is-selected' : ''}`}
+              >
+                <div className="case-submission-main">
+                  <div className="case-submission-head">
+                    <div className="badge-row">
+                      <strong className="case-submission-title">
+                        {item.skill_name ?? item.role_id}
+                      </strong>
+                      {item.skill_name && <code className="code-inline">{item.role_id}</code>}
+                      <StatusBadge
+                        status={isPendingMode ? 'rule_pending_review' : 'human_reviewed'}
+                        labelOverride={isPendingMode ? '规则初评' : '人工复核'}
+                      />
+                    </div>
+                    <span className="muted-copy small">
+                      提交于 {formatDateTime(item.submitted_at)}
+                    </span>
+                  </div>
+
+                  <p className="case-submission-prompt">{item.prompt}</p>
+
+                  <div className="case-submission-foot">
+                    <div className="case-score-summary">
+                      <span className="case-score-label">
+                        {status === 'pending' ? '规则初评' : '人工成绩'}
+                      </span>
+                      <strong className="case-score-value">
+                        {item.result.total_score} / {item.result.max_score}
+                      </strong>
+                      <div className="metric-bar metric-bar-sm" aria-hidden="true">
+                        <div
+                          className={`metric-bar-fill ${pct >= 80 ? 'tone-success' : pct >= 60 ? 'tone-primary' : 'tone-warning'}`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-secondary'}`}
+                      type="button"
+                      onClick={() => {
+                        setSelected(item);
+                        setSaved(false);
+                      }}
+                    >
+                      {status === 'pending' ? '查看并评分' : '查看结果'}
+                    </button>
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {page && (page.has_more || offset > 0) && (
+        <div className="pagination-bar row-between">
+          <span className="muted-copy small">
+            第 {Math.floor(offset / 20) + 1} 页 · 本页 {page.items.length} 条记录
+          </span>
+          <div className="action-row">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={!offset}
+              onClick={() => {
+                setSelected(null);
+                setOffset(offset - 20);
+              }}
+            >
+              上一页
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={!page.has_more}
+              onClick={() => {
+                setSelected(null);
+                setOffset(offset + 20);
+              }}
+            >
+              下一页
+            </button>
+          </div>
+        </div>
+      )}
+
+      {selected && (
+        <ReviewDetail
+          key={selected.id}
+          item={selected}
+          close={() => setSelected(null)}
+          saved={() => {
+            setSelected(null);
+            setSaved(true);
+            setRevision((n) => n + 1);
+          }}
+        />
+      )}
     </section>
   );
 }
 
-function ReviewDetail({ item, close, saved }: { item: CaseSubmission; close: () => void; saved: () => void }) {
+function ReviewDetail({
+  item,
+  close,
+  saved,
+}: {
+  item: CaseSubmission;
+  close: () => void;
+  saved: () => void;
+}) {
   const criteria = item.result.rubric_breakdown;
   const [scores, setScores] = useState(() => criteria.map(() => ({ score: '', feedback: '' })));
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = item.result.grading_mode === 'rule_pending_review';
-  const valid = criteria.length > 0 && scores.every(({ score, feedback }, idx) =>
-    /^[0-9]+$/.test(score) && Number(score) <= criteria[idx].max_score && feedback.trim());
+  const valid =
+    criteria.length > 0 &&
+    scores.every(
+      ({ score, feedback }, idx) =>
+        /^[0-9]+$/.test(score) && Number(score) <= criteria[idx].max_score && feedback.trim(),
+    );
+
+  const liveTotal = scores.reduce(
+    (sum, row) => sum + (/^[0-9]+$/.test(row.score) ? Number(row.score) : 0),
+    0,
+  );
+  const completedCount = scores.filter(
+    ({ score, feedback }, idx) =>
+      /^[0-9]+$/.test(score) && Number(score) <= criteria[idx].max_score && feedback.trim(),
+  ).length;
+  const previewMax = item.result.max_score || criteria.reduce((sum, c) => sum + c.max_score, 0);
+  const previewScore = pending ? liveTotal : item.result.total_score;
+  const previewPct =
+    previewMax > 0 ? Math.min(100, Math.max(0, Math.round((previewScore / previewMax) * 100))) : 0;
 
   return (
-    <form className="tab-stack" onSubmit={async (event) => {
-      event.preventDefault();
-      if (busy || !pending || !valid) return;
-      setBusy(true); setError('');
-      try {
-        await submitCaseReview(item.id, scores.map(row => ({ score: Number(row.score), feedback: row.feedback.trim() })), note.trim());
-        saved();
-      } catch (failure) {
-        setError(failure instanceof Error ? failure.message : '复核保存失败');
-      } finally {
-        setBusy(false);
-      }
-    }}>
-      <div className="row-between"><h3>作答与评分</h3><button type="button" className="btn btn-secondary" disabled={busy} onClick={close}>关闭</button></div>
-      <p>{item.prompt}</p>
-      <pre className="json-pre" style={{ whiteSpace: 'pre-wrap' }}>{item.answer}</pre>
-      {criteria.map((criterion, idx) => (
-        <fieldset className="subcard" key={idx} disabled={busy || !pending}>
-          <legend>{criterion.criterion}（满分 {criterion.max_score}）</legend>
-          <p>{pending ? '规则初评' : '人工评分'} {criterion.score} · {criterion.feedback}</p>
-          {pending && <>
-            <label className="field">评分<input type="number" min={0} max={criterion.max_score} step={1} required value={scores[idx].score}
-              onChange={event => setScores(rows => rows.map((row, i) => i === idx ? { ...row, score: event.target.value } : row))} /></label>
-            <label className="field">反馈<textarea maxLength={1000} required value={scores[idx].feedback}
-              onChange={event => setScores(rows => rows.map((row, i) => i === idx ? { ...row, feedback: event.target.value } : row))} /></label>
-          </>}
-        </fieldset>
-      ))}
-      {pending ? <>
-        <label className="field">总评（选填）<textarea maxLength={2000} disabled={busy} value={note} onChange={event => setNote(event.target.value)} /></label>
-        <button className="btn btn-primary" type="submit" disabled={busy || !valid}>{busy ? '保存中…' : '提交正式成绩'}</button>
-      </> : item.result.suggestions.map((text, idx) => <p key={idx}>{text}</p>)}
-      {error && <p role="alert">{error}</p>}
+    <form
+      className="case-workbench"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (busy || !pending || !valid) return;
+        setBusy(true);
+        setError('');
+        try {
+          await submitCaseReview(
+            item.id,
+            scores.map((row) => ({ score: Number(row.score), feedback: row.feedback.trim() })),
+            note.trim(),
+          );
+          saved();
+        } catch (failure) {
+          setError(failure instanceof Error ? failure.message : '复核保存失败');
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <div className="case-workbench-head">
+        <div>
+          <div className="badge-row">
+            <span className="eyebrow" style={{ marginBottom: 0 }}>
+              RUBRIC REVIEW WORKBENCH
+            </span>
+            <StatusBadge
+              status={pending ? 'rule_pending_review' : 'human_reviewed'}
+              labelOverride={pending ? '规则初评' : '人工复核'}
+            />
+          </div>
+          <h3>
+            {item.skill_name ?? item.role_id} · 作答与评分
+          </h3>
+          <p className="muted-copy small">
+            提交时间：{formatDateTime(item.submitted_at)} · 记录 ID：
+            <code className="code-inline">{item.id}</code>
+          </p>
+        </div>
+
+        <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={close}>
+          关闭工作台
+        </button>
+      </div>
+
+      <div className="case-score-banner">
+        <div className="case-score-banner-stats">
+          <div>
+            <span className="field-label">
+              {pending ? '人工实时总分预览' : '最终人工成绩'}
+            </span>
+            <strong className="case-total-preview">
+              {previewScore}
+              <span className="case-total-max"> / {previewMax} 分</span>
+            </strong>
+          </div>
+          <div>
+            <span className="field-label">规则初评参考分</span>
+            <span className="pill-meta">
+              {item.result.total_score} / {item.result.max_score} 分
+            </span>
+          </div>
+          {pending && (
+            <div>
+              <span className="field-label">维度完成度</span>
+              <span className="pill-meta">
+                {completedCount} / {criteria.length} 项已填写
+              </span>
+            </div>
+          )}
+        </div>
+        <div className="metric-bar" aria-hidden="true">
+          <div
+            className={`metric-bar-fill ${previewPct >= 80 ? 'tone-success' : previewPct >= 60 ? 'tone-primary' : 'tone-warning'}`}
+            style={{ width: `${previewPct}%` }}
+          />
+        </div>
+      </div>
+
+      <div className="case-context-grid">
+        <div className="subcard">
+          <h4>题目场景与要求</h4>
+          <p className="case-prompt-text">{item.prompt}</p>
+        </div>
+        <div className="subcard">
+          <h4>学员作答正文</h4>
+          <pre className="json-pre case-answer-pre">{item.answer}</pre>
+        </div>
+      </div>
+
+      <div className="case-criteria-grid">
+        {criteria.map((criterion, idx) => {
+          const row = scores[idx];
+          const hasValidInt =
+            /^[0-9]+$/.test(row.score) && Number(row.score) <= criterion.max_score;
+          const outOfRange =
+            row.score !== '' && (!/^[0-9]+$/.test(row.score) || Number(row.score) > criterion.max_score);
+          return (
+            <fieldset className="subcard case-criterion-card" key={idx} disabled={busy || !pending}>
+              <legend className="case-criterion-legend">
+                <span>
+                  {idx + 1}. {criterion.criterion}
+                </span>
+                <span className="pill-meta">满分 {criterion.max_score} 分</span>
+              </legend>
+
+              <div className="case-rule-callout">
+                <span className="pill-meta">
+                  {pending ? '规则初评' : '人工评分'} {criterion.score} / {criterion.max_score} 分
+                </span>
+                <p className="muted-copy small">{criterion.feedback}</p>
+              </div>
+
+              {pending && (
+                <div className="case-criterion-inputs">
+                  <label className="field">
+                    <span>人工评分（0–{criterion.max_score} 整数）</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={criterion.max_score}
+                      step={1}
+                      required
+                      placeholder={`0 ~ ${criterion.max_score}`}
+                      value={row.score}
+                      onChange={(event) =>
+                        setScores((rows) =>
+                          rows.map((r, i) => (i === idx ? { ...r, score: event.target.value } : r)),
+                        )
+                      }
+                    />
+                    {outOfRange && (
+                      <span className="text-danger small">
+                        请输入 0 到 {criterion.max_score} 之间的整数分值
+                      </span>
+                    )}
+                    {!outOfRange && hasValidInt && (
+                      <span className="text-success small">
+                        已录入 {row.score} / {criterion.max_score} 分
+                      </span>
+                    )}
+                  </label>
+
+                  <label className="field">
+                    <span>分项反馈（必填）</span>
+                    <textarea
+                      rows={3}
+                      maxLength={1000}
+                      required
+                      placeholder="说明得分依据、亮点与需要改进的具体点"
+                      value={row.feedback}
+                      onChange={(event) =>
+                        setScores((rows) =>
+                          rows.map((r, i) => (i === idx ? { ...r, feedback: event.target.value } : r)),
+                        )
+                      }
+                    />
+                  </label>
+                </div>
+              )}
+            </fieldset>
+          );
+        })}
+      </div>
+
+      {pending ? (
+        <div className="subcard">
+          <label className="field">
+            <span>总评（选填，最多 2000 字）</span>
+            <textarea
+              rows={3}
+              maxLength={2000}
+              disabled={busy}
+              placeholder="给出整体改进方向或下一步训练建议"
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </label>
+          {error && (
+            <div className="alert alert-danger" role="alert">
+              {error}
+            </div>
+          )}
+          <div className="action-row end">
+            <button type="button" className="btn btn-secondary" disabled={busy} onClick={close}>
+              取消
+            </button>
+            <button className="btn btn-primary" type="submit" disabled={busy || !valid}>
+              {busy ? '保存中…' : `提交正式成绩（${liveTotal}/${previewMax} 分）`}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="subcard">
+          <h4>改进建议与总评</h4>
+          {item.result.suggestions.length > 0 ? (
+            <ul className="case-suggestions-list">
+              {item.result.suggestions.map((text, idx) => (
+                <li key={idx}>{text}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted-copy small">暂无额外总评。</p>
+          )}
+          {error && (
+            <div className="alert alert-danger" role="alert">
+              {error}
+            </div>
+          )}
+        </div>
+      )}
     </form>
   );
 }

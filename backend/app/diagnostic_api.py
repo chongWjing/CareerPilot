@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -23,7 +23,7 @@ from app.quiz_api import (
     submit_quiz_or_case_attempt,
 )
 
-router = APIRouter(prefix="/api/v1")
+router = APIRouter(prefix="/api/v1", tags=["Assessment"])
 IdempotencyKey = Annotated[UUID, Header()]
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 BANKS = {
@@ -257,7 +257,12 @@ def create_attempt(
 
 
 @router.get("/me/case-submissions")
-def my_case_submissions(session: DatabaseSession, login: CurrentSession) -> dict:
+def my_case_submissions(
+    session: DatabaseSession,
+    login: CurrentSession,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> dict:
     profile = session.get(LearningProfile, login.user_id)
     if profile is None:
         return {"items": []}
@@ -270,7 +275,8 @@ def my_case_submissions(session: DatabaseSession, login: CurrentSession) -> dict
             DiagnosticAttempt.submitted_at.is_not(None),
         )
         .order_by(DiagnosticAttempt.submitted_at.desc(), DiagnosticAttempt.id.desc())
-        .limit(20)
+        .offset(offset)
+        .limit(limit)
     )
     return {"items": [
         {
@@ -309,6 +315,8 @@ def submit_attempt(
         raise HTTPException(409, "目标岗位已变化，请重新开始诊断")
 
     if attempt.kind == "diagnostic":
+        if not attempt.questions:
+            raise HTTPException(409, "诊断题目缺失")
         options = {item["id"]: {option["id"] for option in item["options"]} for item in attempt.questions}
         if payload.answers.keys() != options.keys() or any(
             answer not in options[question_id] for question_id, answer in payload.answers.items()

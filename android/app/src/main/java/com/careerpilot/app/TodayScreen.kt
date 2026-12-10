@@ -1,5 +1,6 @@
 package com.careerpilot.app
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -337,7 +338,7 @@ internal fun TodayScreen(
                                 "quiz" -> cp.success
                                 else -> scheme.primary
                             }
-                            SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                            SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
                                 Row(modifier = Modifier.height(IntrinsicSize.Min)) {
                                     Box(
                                         modifier = Modifier

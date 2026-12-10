@@ -1068,3 +1068,263 @@ def test_real_main_app_mounts_all_v1_routes() -> None:
         assert meta.status_code == 200
         assert meta.json()["mode"] in {"lexical", "hybrid", "semantic"}
         assert len(meta.json()["results"]) >= 1
+
+        openapi = client.get("/openapi.json").json()
+        assert openapi["info"]["title"] == "CareerPilot API"
+        assert openapi["info"]["version"] == "1.0.0"
+        assert openapi["info"]["description"]
+        tag_names = {tag["name"] for tag in openapi.get("tags", [])}
+        assert {
+            "System",
+            "Catalog & Knowledge",
+            "Auth & Profile",
+            "Assessment",
+            "Training Plan & Progress",
+            "AI Tutor",
+            "Agent Runs & Resources",
+            "Admin",
+        }.issubset(tag_names)
+        assert openapi["paths"]["/api/v1/health/ready"]["get"]["tags"] == ["System"]
+        assert openapi["paths"]["/api/v1/roles/{role_id}/knowledge/search/meta"]["get"]["tags"] == [
+            "Catalog & Knowledge"
+        ]
+        assert openapi["paths"]["/api/v1/admin/case-submissions"]["get"]["tags"] == ["Admin"]
+
+
+def test_pagination_bounds_and_edge_guards() -> None:
+    from datetime import timedelta
+
+    from app.main import app as real_app
+    from app.models import Conversation, ConversationMessage
+    from app.tutor_api import get_tutor_llm_client, get_tutor_rag_search
+
+    learner_api.attempts_by_client.clear()
+    learner_api.attempt_count = 0
+    created_user_ids: list[UUID] = []
+    created_doc_ids: list[int] = []
+    created_batch_ids: list[UUID] = []
+
+    with Session(engine) as session:
+        seed_roles_with_session(session)
+        preexisting_admin_id = session.scalar(select(User.id).where(User.account_role == "admin").limit(1))
+        cfg = load_settings()
+        if preexisting_admin_id is None:
+            admin_email, admin_pw = cfg.admin_email, cfg.admin_password
+            ensure_bootstrap_admin(session)
+            boot_admin = session.scalar(select(User).where(User.email == admin_email))
+            if boot_admin is not None:
+                created_user_ids.append(boot_admin.id)
+        else:
+            admin_email = f"audit-admin-{uuid4().hex[:8]}@example.com"
+            admin_pw = "AuditAdminPass123!"
+            admin_user = User(
+                id=uuid4(),
+                email=admin_email,
+                password_hash=learner_api.passwords.hash(admin_pw),
+                account_role="admin",
+            )
+            session.add(admin_user)
+            created_user_ids.append(admin_user.id)
+        session.commit()
+
+    captured_messages: list[list[dict[str, str]]] = []
+
+    class _RecordingLLM:
+        async def chat_stream(self, *, messages, temperature=0.5):  # noqa: ARG002
+            captured_messages.append(messages)
+            yield "ok"
+
+    async def _empty_rag(_session, _role_id, _query, limit=5, mode="auto"):  # noqa: ARG001
+        return {"mode": "lexical", "results": []}
+
+    real_app.dependency_overrides[get_tutor_llm_client] = lambda: _RecordingLLM()
+    real_app.dependency_overrides[get_tutor_rag_search] = lambda: _empty_rag
+
+    try:
+        with TestClient(real_app) as client:
+            adm_login = client.post("/api/v1/admin/auth/login", json={"email": admin_email, "password": admin_pw})
+            assert adm_login.status_code == 200, adm_login.text
+            admin_headers = {"Authorization": f"Bearer {adm_login.json()['access_token']}"}
+
+            # Admin pagination bounds & slice behavior
+            assert client.get("/api/v1/admin/questions?limit=0", headers=admin_headers).status_code == 422
+            assert client.get("/api/v1/admin/questions?limit=501", headers=admin_headers).status_code == 422
+            assert client.get("/api/v1/admin/case-submissions?offset=100001", headers=admin_headers).status_code == 422
+            q_page = client.get("/api/v1/admin/questions?limit=1&offset=0", headers=admin_headers)
+            assert q_page.status_code == 200
+            assert len(q_page.json()["items"]) <= 1
+
+            # Windows-style upload filename normalization
+            win_up = client.post(
+                "/api/v1/admin/documents/upload",
+                headers=admin_headers,
+                data={"role_id": "ai-product-manager", "title": "路径归一化测试"},
+                files={"file": (r"C:\fakepath\win_upload_check.md", "# 标题\n\n正文内容".encode("utf-8"), "text/markdown")},
+            )
+            assert win_up.status_code == 201, win_up.text
+            created_doc_ids.append(win_up.json()["document"]["id"])
+            created_batch_ids.append(UUID(win_up.json()["import_batch"]["id"]))
+            assert win_up.json()["document"]["source_path"] == "uploads/ai-product-manager/win_upload_check.md"
+
+            # Register learner for learner pagination, case-review legacy guard, and tutor history window
+            learner_email = f"audit-learner-{uuid4().hex[:8]}@example.com"
+            reg = client.post(
+                "/api/v1/auth/register",
+                json={"email": learner_email, "password": "AuditLearner123!"},
+            )
+            assert reg.status_code == 201
+            learner_headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+            assert client.put(
+                "/api/v1/me/profile",
+                headers=learner_headers,
+                json={
+                    "role_id": "ai-product-manager",
+                    "level": "beginner",
+                    "goal": "测试边界保护",
+                    "daily_minutes": 30,
+                    "preferences": "",
+                },
+            ).status_code == 200
+
+            assert client.get("/api/v1/me/case-submissions?limit=51", headers=learner_headers).status_code == 422
+            assert client.get("/api/v1/conversations?limit=201", headers=learner_headers).status_code == 422
+
+            # Seed legacy rule_pending_review case missing daily_minutes_at_submission and zero-max-score case
+            zero_attempt_id = uuid4()
+            legacy_attempt_id = uuid4()
+            conv_id = uuid4()
+            with Session(engine) as session:
+                learner_user = session.scalar(select(User).where(User.email == learner_email))
+                assert learner_user is not None
+                created_user_ids.append(learner_user.id)
+                now = datetime.now(UTC)
+
+                session.add(
+                    DiagnosticAttempt(
+                        id=zero_attempt_id,
+                        user_id=learner_user.id,
+                        role_id="ai-product-manager",
+                        kind="practical_case",
+                        start_key=uuid4(),
+                        questions=[{"id": "q-zero", "skill_id": "ai-pm-feature-design", "prompt": "zero max"}],
+                        submit_key=uuid4(),
+                        answers={"q-zero": "作答"},
+                        result={
+                            "skill_id": "ai-pm-feature-design",
+                            "skill_name": "AI 功能设计",
+                            "total_score": 0,
+                            "max_score": 0,
+                            "rubric_breakdown": [{"criterion": "无效满分", "score": 0, "max_score": 0, "feedback": ""}],
+                            "suggestions": [],
+                            "grading_mode": "rule_pending_review",
+                            "mastery_pending": True,
+                        },
+                        submitted_at=now,
+                    )
+                )
+                session.add(
+                    DiagnosticAttempt(
+                        id=legacy_attempt_id,
+                        user_id=learner_user.id,
+                        role_id="llm-evaluation-engineer",
+                        kind="practical_case",
+                        start_key=uuid4(),
+                        questions=[{"id": "q-leg", "skill_id": "llm-eval-task-dataset", "prompt": "legacy"}],
+                        submit_key=uuid4(),
+                        answers={"q-leg": "旧版作答"},
+                        result={
+                            "skill_id": "llm-eval-task-dataset",
+                            "skill_name": "任务与数据集设计",
+                            "total_score": 3,
+                            "max_score": 5,
+                            "rubric_breakdown": [{"criterion": "覆盖度", "score": 3, "max_score": 5, "feedback": "尚可"}],
+                            "suggestions": [],
+                            "grading_mode": "rule_pending_review",
+                            "mastery_pending": True,
+                        },
+                        submitted_at=now - timedelta(seconds=1),
+                    )
+                )
+
+                # Seed 12 completed messages (6 user + 6 assistant) to verify SQL last-10 windowing
+                session.add(
+                    Conversation(
+                        id=conv_id,
+                        user_id=learner_user.id,
+                        role_id="ai-product-manager",
+                        title="历史窗口测试",
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+                session.flush()
+                for idx in range(6):
+                    t_base = now + timedelta(seconds=idx * 2)
+                    session.add(
+                        ConversationMessage(
+                            id=uuid4(),
+                            conversation_id=conv_id,
+                            client_message_id=uuid4(),
+                            role="user",
+                            content=f"msg-u-{idx}",
+                            status="completed",
+                            created_at=t_base,
+                        )
+                    )
+                    session.add(
+                        ConversationMessage(
+                            id=uuid4(),
+                            conversation_id=conv_id,
+                            client_message_id=uuid4(),
+                            role="assistant",
+                            content=f"msg-a-{idx}",
+                            status="completed",
+                            created_at=t_base + timedelta(seconds=1),
+                        )
+                    )
+                session.commit()
+
+            zero_review = client.post(
+                f"/api/v1/admin/case-submissions/{zero_attempt_id}/review",
+                headers=admin_headers,
+                json={"scores": [{"score": 0, "feedback": "无效满分测试"}], "note": ""},
+            )
+            assert zero_review.status_code == 422
+
+            legacy_review = client.post(
+                f"/api/v1/admin/case-submissions/{legacy_attempt_id}/review",
+                headers=admin_headers,
+                json={"scores": [{"score": 4, "feedback": "复核通过"}], "note": "良好"},
+            )
+            assert legacy_review.status_code == 200, legacy_review.text
+            assert legacy_review.json()["result"]["grading_mode"] == "human_reviewed"
+            assert legacy_review.json()["result"]["total_score"] == 4
+
+            msg_resp = client.post(
+                f"/api/v1/conversations/{conv_id}/messages",
+                headers=learner_headers,
+                json={"client_message_id": str(uuid4()), "content": "最新问题"},
+            )
+            assert msg_resp.status_code == 200
+            assert len(captured_messages) == 1
+            # system + last 10 history messages + 1 new user message = 12
+            sent_history = [m["content"] for m in captured_messages[0][1:-1]]
+            assert sent_history == [
+                "msg-u-1", "msg-a-1",
+                "msg-u-2", "msg-a-2",
+                "msg-u-3", "msg-a-3",
+                "msg-u-4", "msg-a-4",
+                "msg-u-5", "msg-a-5",
+            ]
+    finally:
+        real_app.dependency_overrides.pop(get_tutor_llm_client, None)
+        real_app.dependency_overrides.pop(get_tutor_rag_search, None)
+        with Session(engine) as session:
+            if created_user_ids:
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            if created_doc_ids:
+                session.execute(delete(Chunk).where(Chunk.document_id.in_(created_doc_ids)))
+                session.execute(delete(Document).where(Document.id.in_(created_doc_ids)))
+            if created_batch_ids:
+                session.execute(delete(ImportBatch).where(ImportBatch.id.in_(created_batch_ids)))
+            session.commit()

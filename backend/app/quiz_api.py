@@ -26,7 +26,7 @@ from app.models import (
 )
 from app.plan_api import serialize_plan, sync_mastery_and_plan
 
-router = APIRouter(prefix="/api/v1")
+router = APIRouter(prefix="/api/v1", tags=["Assessment"])
 
 _DEFAULT_PRACTICAL_RUBRIC = [
     {"criterion": "问题与场景拆解", "max_score": 5, "guidance": "明确角色、触发条件、核心阻碍与可验证目标"},
@@ -294,6 +294,7 @@ def create_quiz_or_case_attempt(
                         DiagnosticAttempt.role_id == profile.role_id,
                     )
                     .order_by(DiagnosticAttempt.submitted_at.desc().nullslast(), DiagnosticAttempt.id.desc())
+                    .limit(50)
                 )
             )
             found_by_id: dict[str, dict] = {}
@@ -470,7 +471,7 @@ def _try_llm_practical_case_grade(question: dict, submission_text: str) -> dict 
         return None
 
     breakdown = res.get("rubric_breakdown") or []
-    max_score = int(res.get("max_score") or sum(item["max_score"] for item in rubric) or 20)
+    max_score = max(1, int(res.get("max_score") or sum(item["max_score"] for item in rubric) or 20))
     total_score = max(0, min(max_score, int(res["total_score"])))
     return {
         "total_score": total_score,

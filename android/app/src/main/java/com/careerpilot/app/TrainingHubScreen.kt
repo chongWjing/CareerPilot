@@ -62,7 +62,10 @@ internal fun TrainingHubScreen(
         }
 
         item {
-            HeroBannerCard(modifier = Modifier.fillMaxWidth()) {
+            HeroBannerCard(
+                modifier = Modifier.fillMaxWidth(),
+                backgroundDrawableRes = roleCoverDrawableRes(roleName),
+            ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

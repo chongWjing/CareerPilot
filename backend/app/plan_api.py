@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Body, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.learner_api import CurrentSession, DatabaseSession
@@ -26,7 +26,7 @@ from app.models import (
     TrainingTask,
 )
 
-router = APIRouter(prefix="/api/v1")
+router = APIRouter(prefix="/api/v1", tags=["Training Plan & Progress"])
 
 _TASK_TYPE_ORDER = {"study": 0, "quiz": 1, "practical_case": 2}
 _STATUS_ORDER = {"completed": 0, "skipped": 1, "pending": 2}
@@ -419,7 +419,7 @@ def sync_mastery_and_plan(
 ) -> TrainingPlan:
     """Initialize/update SkillMastery rows, log MasteryChange, and recalculate 7-day plan."""
     now = datetime.now(UTC)
-    for skill_id, (new_score, samples_added) in skill_scores.items():
+    for skill_id, (new_score, samples_added) in sorted(skill_scores.items(), key=lambda pair: pair[0]):
         if samples_added <= 0:
             continue
         existing = session.scalar(
@@ -580,11 +580,14 @@ def get_my_report(session: DatabaseSession, login: CurrentSession) -> dict:
     completed_tasks = 0
     total_tasks = 0
     if active_plan is not None:
-        statuses = list(
-            session.scalars(select(TrainingTask.status).where(TrainingTask.plan_id == active_plan.id))
-        )
-        total_tasks = len(statuses)
-        completed_tasks = sum(1 for s in statuses if s == "completed")
+        counts_row = session.execute(
+            select(
+                func.count(TrainingTask.id),
+                func.count(case((TrainingTask.status == "completed", 1))),
+            ).where(TrainingTask.plan_id == active_plan.id)
+        ).one()
+        total_tasks = int(counts_row[0] or 0)
+        completed_tasks = int(counts_row[1] or 0)
 
     return {
         "role_id": role_id,

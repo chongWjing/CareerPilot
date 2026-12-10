@@ -158,7 +158,7 @@ async def _stream_run_events(
         await asyncio.sleep(0.25)
 
 
-@router.post("/tasks/{task_id}/runs", status_code=202)
+@router.post("/tasks/{task_id}/runs", status_code=202, tags=["Agent Runs & Resources"])
 async def start_task_run(
     task_id: UUID,
     session: DatabaseSession,
@@ -247,7 +247,7 @@ async def start_task_run(
     return _run_summary(run)
 
 
-@router.get("/runs/{run_id}")
+@router.get("/runs/{run_id}", tags=["Agent Runs & Resources"])
 def get_run(run_id: UUID, session: DatabaseSession, login: CurrentSession) -> dict[str, Any]:
     run = _owned_run(session, login.user_id, run_id)
     is_admin = _is_admin(session, login.user_id)
@@ -290,7 +290,7 @@ def get_run(run_id: UUID, session: DatabaseSession, login: CurrentSession) -> di
     }
 
 
-@router.get("/runs/{run_id}/events", response_class=StreamingResponse)
+@router.get("/runs/{run_id}/events", response_class=StreamingResponse, tags=["Agent Runs & Resources"])
 def stream_run_events(
     run_id: UUID,
     session: DatabaseSession,
@@ -307,6 +307,7 @@ def stream_run_events(
     if cursor == latest_seq and run.status in _TERMINAL_STATUSES:
         return Response(status_code=204)
 
+    session.close()
     return StreamingResponse(
         _stream_run_events(run.id, cursor),
         media_type="text/event-stream",
@@ -314,7 +315,7 @@ def stream_run_events(
     )
 
 
-@router.get("/resources/{resource_id}")
+@router.get("/resources/{resource_id}", tags=["Agent Runs & Resources"])
 def get_resource(resource_id: UUID, session: DatabaseSession, login: CurrentSession) -> dict[str, Any]:
     resource = session.get(LearningResource, resource_id)
     is_admin = _is_admin(session, login.user_id)
@@ -363,7 +364,7 @@ def get_resource(resource_id: UUID, session: DatabaseSession, login: CurrentSess
     }
 
 
-@router.get("/sources/{chunk_id}")
+@router.get("/sources/{chunk_id}", tags=["Agent Runs & Resources"])
 def get_source_chunk(
     chunk_id: int,
     session: DatabaseSession,
@@ -391,7 +392,7 @@ def get_source_chunk(
     }
 
 
-@router.get("/roles/{role_id}/knowledge/search/meta")
+@router.get("/roles/{role_id}/knowledge/search/meta", tags=["Catalog & Knowledge"])
 async def search_knowledge_meta(
     role_id: str,
     session: DatabaseSession,

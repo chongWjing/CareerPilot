@@ -1,6 +1,9 @@
 package com.careerpilot.app
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -46,6 +50,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -452,10 +459,44 @@ internal fun TutorScreen(
         ) {
             if (messages.isEmpty() && !loadingMessages) {
                 item {
-                    EmptyStateCard(
-                        title = "向 AI 助教提问岗位知识",
-                        description = "回答基于当前岗位资料检索生成并附带可点击原文出处。若服务端未配置模型密钥将如实提示。",
-                    )
+                    SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(152.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(cp.subtleSurface),
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.cp_tutor_art),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                StatusBadge("RAG 引用溯源", BadgeTone.PRIMARY, showDot = true)
+                                StatusBadge(roleName, BadgeTone.NEUTRAL)
+                            }
+                            Text(
+                                "向 AI 助教提问岗位知识",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                "回答基于当前岗位资料检索生成并附带可点击原文出处。若服务端未配置模型密钥将如实提示。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
                 item {
                     Text(
@@ -534,7 +575,7 @@ internal fun TutorScreen(
                             }
                         }
                     } else {
-                        SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                        SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
                             Column(
                                 modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),

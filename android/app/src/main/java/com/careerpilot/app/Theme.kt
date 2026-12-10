@@ -1,6 +1,8 @@
 package com.careerpilot.app
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -10,7 +12,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
@@ -21,12 +22,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -266,6 +268,7 @@ internal fun SurfaceCard(
 @Composable
 internal fun HeroBannerCard(
     modifier: Modifier = Modifier,
+    @DrawableRes backgroundDrawableRes: Int? = R.drawable.cp_hero_bg,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val cp = CpTheme.colors
@@ -279,23 +282,48 @@ internal fun HeroBannerCard(
                     start = Offset.Zero,
                     end = Offset(900f, 650f),
                 ),
-            )
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        cp.heroAccent.copy(alpha = 0.26f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(820f, 80f),
-                    radius = 640f,
-                ),
             ),
     ) {
+        if (backgroundDrawableRes != null) {
+            Image(
+                painter = painterResource(backgroundDrawableRes),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.30f,
+                modifier = Modifier.matchParentSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                cp.heroStart.copy(alpha = 0.88f),
+                                cp.heroEnd.copy(alpha = 0.50f),
+                            ),
+                        ),
+                    ),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            cp.heroAccent.copy(alpha = 0.22f),
+                            Color.Transparent,
+                        ),
+                        center = Offset(820f, 80f),
+                        radius = 640f,
+                    ),
+                ),
+        )
         Surface(
             color = Color.Transparent,
             contentColor = cp.heroOnSurface,
             shape = shape,
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
         ) {
             Box(modifier = Modifier.padding(18.dp), content = content)
         }
@@ -308,22 +336,22 @@ internal fun BrandLogoMark(
     modifier: Modifier = Modifier,
 ) {
     val radius = size * 0.28f
-    Box(
+    Image(
+        painter = painterResource(R.drawable.cp_brand_mark),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(radius))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(Color(0xFF2563EB), Color(0xFF4F46E5)),
-                ),
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = CareerPilotIcons.Compass,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(size * 0.56f),
-        )
+            .clip(RoundedCornerShape(radius)),
+    )
+}
+
+@DrawableRes
+internal fun roleCoverDrawableRes(roleIdOrName: String): Int {
+    val normalized = roleIdOrName.lowercase()
+    return if ("eval" in normalized || "评测" in normalized) {
+        R.drawable.cp_role_llmeval
+    } else {
+        R.drawable.cp_role_aipm
     }
 }

@@ -10,6 +10,14 @@ const STATUS_META: Record<string, { label: string; tone: string }> = {
   succeeded: { label: '成功', tone: 'success' },
   success: { label: '成功', tone: 'success' },
   partial: { label: '部分完成', tone: 'warning' },
+  incomplete: { label: '部分完成', tone: 'warning' },
+  skipped: { label: '缺测', tone: 'muted' },
+  not_run: { label: '尚未运行', tone: 'muted' },
+
+  rule_pending_review: { label: '规则初评', tone: 'warning' },
+  human_reviewed: { label: '人工复核', tone: 'success' },
+  pending: { label: '待复核', tone: 'warning' },
+  reviewed: { label: '已复核', tone: 'success' },
 
   approved: { label: '已通过', tone: 'success' },
   rejected: { label: '已驳回', tone: 'danger' },
