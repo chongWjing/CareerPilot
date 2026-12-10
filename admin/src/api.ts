@@ -781,6 +781,57 @@ function normalizeEvaluationSection(
   };
 }
 
+function normalizeRunnerSection(
+  report: Record<string, unknown>,
+  kind: 'retrieval' | 'review',
+): EvaluationSection | null {
+  const section = asRecord(report[kind]);
+  if (!section) return null;
+  const methods = kind === 'retrieval'
+    ? asRecord(section.modes)
+    : Object.fromEntries(['rule_only', 'rule_plus_semantic'].map((key) => [key, section[key]]));
+  if (!methods) return null;
+
+  const rows: EvaluationMetricRow[] = [];
+  const samples: Record<string, unknown>[] = [];
+  for (const [name, value] of Object.entries(methods)) {
+    const method = asRecord(value);
+    if (!method) continue;
+    const metrics = Object.fromEntries(Object.entries(method).filter(([, v]) =>
+      typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'));
+    rows.push({ name, metrics });
+    for (const key of ['per_query', 'cases', 'excluded_queries', 'excluded_cases']) {
+      if (Array.isArray(method[key])) {
+        for (const sample of method[key]) {
+          const item = asRecord(sample);
+          if (item) samples.push({ ...item, mode: name, excluded: key.startsWith('excluded_') });
+        }
+      }
+    }
+  }
+  const comparison = kind === 'retrieval' ? asRecord(section.cross_role_comparison) : null;
+  if (comparison) {
+    for (const [name, key] of [
+      ['岗位过滤开启', 'filtered_leakage_rate'],
+      ['岗位过滤关闭', 'unfiltered_leakage_rate'],
+    ] as const) {
+      if (typeof comparison[key] === 'number') {
+        rows.push({ name, metrics: { cross_role_leakage_rate: comparison[key] } });
+      }
+    }
+  }
+  return {
+    title: kind === 'retrieval' ? '检索方式与岗位感知对照实验' : '规则审核与语义审核对照实验',
+    status: rows.length === 0 ? 'not_run' : rows.some((row) =>
+      row.metrics.status === 'skipped' || row.metrics.status === 'incomplete') ? 'partial' : 'ok',
+    source_file: asOptionalString(report.filename),
+    generated_at: asOptionalString(report.generated_at),
+    summary_notes: asOptionalString(section.reason),
+    rows,
+    samples,
+  };
+}
+
 export async function fetchAdminEvaluations(signal?: AbortSignal): Promise<EvaluationsPayload> {
   const data = await apiRequest<unknown>('/api/v1/admin/evaluations', {
     method: 'GET',
@@ -791,12 +842,26 @@ export async function fetchAdminEvaluations(signal?: AbortSignal): Promise<Evalu
     record.retrieval ?? record.retrieval_comparison ?? record.retrieval_evaluation;
   const reviewRaw = record.review ?? record.review_comparison ?? record.review_evaluation;
 
-  const retrieval = normalizeEvaluationSection(retrievalRaw, '检索方式与岗位感知对照实验');
-  const review = normalizeEvaluationSection(reviewRaw, '规则审核与语义审核对照实验');
+  let retrieval = normalizeEvaluationSection(retrievalRaw, '检索方式与岗位感知对照实验');
+  let review = normalizeEvaluationSection(reviewRaw, '规则审核与语义审核对照实验');
 
   const extraSections: EvaluationSection[] = [];
   if (Array.isArray(record.experiments)) {
+    const reports = record.experiments.flatMap((item) => {
+      const report = asRecord(item);
+      return report && (asRecord(report.retrieval)?.modes || asRecord(report.review)?.rule_only) ? [report] : [];
+    });
+    const latest = reports.sort((a, b) => {
+      const timestamp = (report: Record<string, unknown>) =>
+        Date.parse(String(report.generated_at ?? '')) || 0;
+      return timestamp(b) - timestamp(a) || Number(b.filename === 'latest.json') - Number(a.filename === 'latest.json');
+    })[0];
+    if (latest) {
+      retrieval = normalizeRunnerSection(latest, 'retrieval') ?? retrieval;
+      review = normalizeRunnerSection(latest, 'review') ?? review;
+    }
     for (const [idx, item] of record.experiments.entries()) {
+      if (reports.some((report) => report === item)) continue;
       const normalized = normalizeEvaluationSection(item, `实验 ${idx + 1}`);
       if (normalized) extraSections.push(normalized);
     }

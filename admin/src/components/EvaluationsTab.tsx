@@ -14,12 +14,19 @@ const METRIC_LABELS: Record<string, string> = {
   ndcg_at_5: 'nDCG@5',
   'ndcg@5': 'nDCG@5',
   cross_role_rate: '跨岗误召率',
+  cross_role_leakage_rate: '跨岗误召率',
   cross_role_bleed_rate: '跨岗误召率',
   bleed_rate: '跨岗误召率',
   avg_latency_ms: '平均耗时 (ms)',
   latency_ms: '耗时 (ms)',
   p95_latency_ms: 'P95 耗时 (ms)',
   query_count: '查询数',
+  expected_query_count: '应评测查询数',
+  case_count: '已评测样本数',
+  expected_case_count: '应评测样本数',
+  labeled_count: '有标注样本数',
+  status: '状态',
+  reason: '原因',
   sample_count: '样本数',
   count: '样本数',
   accuracy: '准确率',
@@ -60,7 +67,15 @@ function formatMetricValue(key: string, value: unknown): string {
     }
     return Number.isInteger(value) ? String(value) : value.toFixed(3);
   }
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') {
+    const labels: Record<string, string> = {
+      completed: '已完成', skipped: '缺测', incomplete: '部分完成',
+      no_chunk_embeddings_in_db: '知识库尚无可用向量',
+      incomplete_semantic_coverage: '部分查询未能运行向量检索',
+      incomplete_semantic_review_coverage: '部分样本未取得有效模型响应',
+    };
+    return labels[value] ?? value;
+  }
   return JSON.stringify(value);
 }
 
@@ -85,9 +100,9 @@ function SectionPanel({ section }: { section: EvaluationSection }) {
             {section.generated_at ? ` · 生成时间：${formatDateTime(section.generated_at)}` : ''}
           </p>
         </div>
-        <span className={`badge badge-${section.status === 'not_run' ? 'muted' : 'success'}`}>
+        <span className={`badge badge-${section.status === 'ok' || section.status === 'completed' ? 'success' : 'muted'}`}>
           <i aria-hidden="true" />
-          {section.status === 'not_run' ? '尚未运行' : '实测结果'}
+          {section.status === 'not_run' ? '尚未运行' : section.status === 'partial' ? '部分模式缺测' : '实测结果'}
         </span>
       </div>
 
