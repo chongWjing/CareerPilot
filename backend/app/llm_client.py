@@ -228,7 +228,10 @@ class LLMClient:
             max_tokens=max_tokens,
             **extra,
         )
-        return extract_json_object(fallback_raw)
+        try:
+            return extract_json_object(fallback_raw)
+        except ValueError as exc:
+            raise LLMUpstreamError("LLM did not return a valid JSON object") from exc
 
     async def chat_stream(
         self,

@@ -24,7 +24,7 @@ from app.agent_runtime import (
 )
 from app.config import has_embedding_key, has_llm_key, load_settings
 from app.database import engine
-from app.llm_client import get_llm_client
+from app.llm_client import LLMNotConfiguredError, LLMUpstreamError, get_llm_client
 from app.models import Chunk, Document, Role
 from app.rag_hybrid import search_all_knowledge, search_role_knowledge
 
@@ -492,6 +492,7 @@ async def evaluate_reviews(
 
     rule_results: list[dict[str, Any]] = []
     semantic_results: list[dict[str, Any]] = []
+    semantic_errors: list[dict[str, Any]] = []
 
     for idx, case in enumerate(items, start=1):
         case_id = str(case.get("id") or f"REV-{idx:02d}")
@@ -545,10 +546,18 @@ async def evaluate_reviews(
 
         if active_llm is not None:
             t1 = perf_counter()
-            sem_review = await review_draft_semantic(active_llm, draft, indexed_evidence)
+            try:
+                sem_review = await review_draft_semantic(active_llm, draft, indexed_evidence)
+            except (LLMNotConfiguredError, LLMUpstreamError) as error:
+                semantic_errors.append({
+                    "id": case_id,
+                    "reason": type(error).__name__,
+                    "latency_ms": round((perf_counter() - t1) * 1000, 2),
+                })
+                continue
             if is_claim_benchmark:
                 sem_findings = list(rule_findings) + list(sem_review.get("findings") or [])
-                sem_decision = "publish" if not sem_findings and sem_review.get("status") == "pass" else "rework"
+                sem_decision = "publish" if not sem_findings and sem_review["overall_verdict"] == "pass" else "rework"
             else:
                 combined = merge_semantic_into_reviews(rule_reviews, sem_review)
                 sem_arbiter = arbitrate_reviews(combined, draft, rework_count=0, max_rework_rounds=2)
@@ -580,15 +589,25 @@ async def evaluate_reviews(
             "cases": entries,
         }
 
+    if active_llm is None:
+        semantic_summary = {"status": "skipped", "reason": "LLM_API_KEY not configured"}
+    elif semantic_errors:
+        semantic_summary = {
+            "status": "incomplete" if semantic_results else "skipped",
+            "reason": "incomplete_semantic_review_coverage",
+            "case_count": len(semantic_results),
+            "expected_case_count": len(items),
+            "excluded_cases": semantic_errors,
+            "cases": semantic_results,
+        }
+    else:
+        semantic_summary = _summarize(semantic_results)
+
     return {
         "status": "completed",
         "source": str(review_path),
         "rule_only": _summarize(rule_results),
-        "rule_plus_semantic": (
-            _summarize(semantic_results)
-            if active_llm is not None
-            else {"status": "skipped", "reason": "LLM_API_KEY not configured"}
-        ),
+        "rule_plus_semantic": semantic_summary,
     }
 
 

@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.database import Base
-from app.eval_runner import _match_grade, evaluate_retrieval, load_retrieval_eval_set
+from app.eval_runner import _match_grade, evaluate_retrieval, evaluate_reviews, load_retrieval_eval_set
+from app.llm_client import LLMUpstreamError
 from app.models import Chunk, Document, Role
 
 
@@ -71,3 +72,37 @@ def test_labels_do_not_match_unrelated_chunks(tmp_path):
     hit = {"chunk_id": 11, "source_path": "test.md", "heading": ""}
     assert _match_grade(hit, [{"chunk_id": 10, "source_path": "test.md", "grade": 2}]) == (0, None)
     assert _match_grade(hit, [{"source_path": "test.md", "heading": "Quality", "grade": 2}]) == (0, None)
+
+
+def test_semantic_claim_benchmark_preserves_baseline_on_provider_error(tmp_path):
+    items = [
+        {
+            "id": case_id,
+            "expected_verdict": "pass",
+            "draft": {"claims": [{"claim": claim, "citation_indices": [1]}]},
+            "evidence": [{"index": 1, "snippet": claim}],
+        }
+        for case_id, claim in (("ok", "explicit supported claim"), ("error", "second claim"))
+    ]
+    (tmp_path / "review_eval_set.json").write_text(json.dumps(items), encoding="utf-8")
+
+    class Client:
+        async def chat_structured(self, *, messages, temperature):
+            prompt = messages[1]["content"]
+            assert '"citation_indices": [1]' in prompt
+            if '"claim": "second claim"' in prompt:
+                raise LLMUpstreamError("provider unavailable")
+            assert '"claim": "explicit supported claim"' in prompt
+            return {
+                "overall_verdict": "pass",
+                "claims": [{"claim": "explicit supported claim", "cited_index": 1, "verdict": "supported"}],
+            }
+
+    report = asyncio.run(evaluate_reviews(tmp_path, llm_client=Client()))
+    assert report["rule_only"]["accuracy"] == 1.0
+    assert report["rule_only"]["case_count"] == 2
+    semantic = report["rule_plus_semantic"]
+    assert semantic["status"] == "incomplete"
+    assert "accuracy" not in semantic
+    assert semantic["cases"][0]["predicted_publish"] is True
+    assert semantic["excluded_cases"][0]["id"] == "error"

@@ -448,12 +448,20 @@ async def review_draft_semantic(
         '"verdict": "supported"|"insufficient"|"contradicted", "reason": str, "suggestion": str}], '
         '"overall_verdict": "pass"|"rework"}'
     )
+    supplied_claims = draft.get("claims")
+    claim_block = (
+        "\n\n【需逐条核验的主张与引用编号】\n"
+        + json.dumps(supplied_claims, ensure_ascii=False)
+        if isinstance(supplied_claims, list) and supplied_claims
+        else ""
+    )
     user_prompt = (
         f"【检索证据】\n{evidence_block}\n\n"
         f"【待审核草稿】\n"
         f"讲义：\n{draft.get('lecture_markdown', '')[:3000]}\n\n"
         f"实战指南：\n{draft.get('case_guide_markdown', '')[:3000]}\n\n"
         f"练习题：\n{json.dumps(draft.get('exercise_json') or {}, ensure_ascii=False)[:2500]}"
+        f"{claim_block}"
     )
     parsed = await llm_client.chat_structured(
         messages=[
