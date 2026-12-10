@@ -711,6 +711,35 @@ export async function submitRunReview(
   return asRecord(data) ?? {};
 }
 
+export interface CaseSubmission {
+  id: string;
+  role_id: string;
+  submitted_at: string;
+  skill_name: string | null;
+  prompt: string;
+  answer: string;
+  result: {
+    grading_mode: string;
+    total_score: number;
+    max_score: number;
+    rubric_breakdown: Array<{ criterion: string; score: number; max_score: number; feedback: string }>;
+    suggestions: string[];
+  };
+}
+
+export function fetchCaseSubmissions(status: 'pending' | 'reviewed', offset: number, signal: AbortSignal) {
+  const query = new URLSearchParams({ status, offset: String(offset) });
+  return apiRequest<{ items: CaseSubmission[]; has_more: boolean }>(
+    `/api/v1/admin/case-submissions?${query}`, { signal },
+  );
+}
+
+export function submitCaseReview(id: string, scores: Array<{ score: number; feedback: string }>, note: string) {
+  return apiRequest<CaseSubmission>(`/api/v1/admin/case-submissions/${encodeURIComponent(id)}/review`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scores, note }),
+  });
+}
+
 function normalizeMetricRows(rawSection: Record<string, unknown>): EvaluationMetricRow[] {
   const listCandidate =
     (Array.isArray(rawSection.methods) && rawSection.methods) ||
