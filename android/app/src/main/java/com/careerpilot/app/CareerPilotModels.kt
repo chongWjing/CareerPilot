@@ -166,6 +166,7 @@ internal data class AttemptResult(
     val maxScore: Double?,
     val suggestions: List<String>,
     val gradingMode: String?,
+    val reviewNotice: String? = null,
 ) {
     val corrections: List<String>
         get() = feedback.filter { !it.correct && it.explanation.isNotBlank() }.map { it.explanation }
@@ -179,6 +180,15 @@ internal data class TrainingAttempt(
     val status: String,
     val questions: List<AttemptQuestion>,
     val result: AttemptResult?,
+)
+
+internal data class CaseSubmissionSummary(
+    val id: String,
+    val submittedAt: String,
+    val skillName: String,
+    val gradingMode: String?,
+    val score: Double?,
+    val maxScore: Double?,
 )
 
 internal data class AgentRunEvent(

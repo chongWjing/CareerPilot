@@ -59,6 +59,9 @@ internal fun PracticalCaseScreen(
     var reloadKey by remember { mutableIntStateOf(0) }
     var cases by remember { mutableStateOf<List<PracticalCaseSummary>>(emptyList()) }
     var casesLoaded by remember { mutableStateOf(false) }
+    var history by remember(roleId) { mutableStateOf<List<CaseSubmissionSummary>?>(null) }
+    var historyError by remember(roleId) { mutableStateOf<String?>(null) }
+    var historyRevision by remember { mutableIntStateOf(0) }
 
     var attemptId by rememberSaveable { mutableStateOf<String?>(null) }
     var startKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -153,6 +156,17 @@ internal fun PracticalCaseScreen(
         }
     }
 
+    LaunchedEffect(roleId, token, attemptId, historyRevision) {
+        if (attemptId == null) {
+            historyError = null
+            try {
+                history = api.caseSubmissions(token)
+            } catch (failure: CareerPilotApiException) {
+                if (failure.status == 401) onUnauthorized(failure.message) else historyError = failure.message
+            }
+        }
+    }
+
     BackHandler(enabled = !busy) {
         if (attempt != null && initialTaskId == null) {
             attempt = null
@@ -204,6 +218,32 @@ internal fun PracticalCaseScreen(
         when {
             !casesLoaded && currentAttempt == null -> Unit
             currentAttempt == null -> {
+                Text("我的实战记录", style = MaterialTheme.typography.titleMedium)
+                if (historyError != null) {
+                    ErrorBanner(message = historyError.orEmpty(), onRetry = { historyRevision++ })
+                } else if (history == null) {
+                    Text("正在读取作答记录…")
+                } else if (history.orEmpty().isEmpty()) {
+                    Text("完成实战作答后，可在这里查看复核结果。")
+                }
+                history.orEmpty().forEach { item ->
+                    val mode = caseGradingLabel(item.gradingMode)
+                    val time = formatShortTimestamp(item.submittedAt)
+                    OutlinedButton(
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            busy = true
+                            scope.launch { runRequest { openAttempt(api.getAttempt(token, item.id)) } }
+                        },
+                    ) {
+                        val score = if (item.score != null && item.maxScore != null) {
+                            " · ${formatScore(item.score)}/${formatScore(item.maxScore)}"
+                        } else ""
+                        Text("${item.skillName} · $time\n$mode$score", modifier = Modifier.padding(vertical = 4.dp))
+                    }
+                }
+                Text("可选案例", style = MaterialTheme.typography.titleMedium)
                 if (cases.isEmpty()) {
                     EmptyStateCard(
                         title = "暂无已审核发布的岗位实战案例",
@@ -383,6 +423,7 @@ internal fun PracticalCaseScreen(
                         ) {
                             OutlinedButton(
                                 onClick = onViewPlan,
+                                enabled = result.plan != null,
                                 shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(1.dp, cp.cardBorder),
                                 modifier = Modifier.weight(1f),
@@ -438,7 +479,7 @@ private fun PracticalCaseResultSection(result: AttemptResult) {
                     val mode = result.gradingMode
                     if (!mode.isNullOrBlank()) {
                         StatusBadge(
-                            if (mode == "rule_pending_review") "规则校验 · 待人工复核" else "AI Rubric 评分",
+                            caseGradingLabel(mode),
                             if (mode == "rule_pending_review") BadgeTone.WARNING else BadgeTone.SUCCESS,
                             showDot = true,
                         )
@@ -472,12 +513,16 @@ private fun PracticalCaseResultSection(result: AttemptResult) {
             cornerRadius = 14.dp,
         ) {
             Text(
-                "提示：服务端未配置大模型密钥（LLM_API_KEY），本次采用确定性规则覆盖检查评分，已标记为待人工复核队列，不伪造 AI 评语。",
+                "当前为规则初评，可返回实战记录查看人工复核结果。",
                 style = MaterialTheme.typography.bodySmall,
                 color = cp.onWarningContainer,
                 modifier = Modifier.padding(14.dp),
             )
         }
+    }
+
+    if (result.gradingMode == "human_reviewed" && result.reviewNotice != null) {
+        Text(result.reviewNotice, style = MaterialTheme.typography.bodyMedium)
     }
 
     if (result.rubricBreakdown.isNotEmpty()) {
@@ -541,6 +586,13 @@ private fun PracticalCaseResultSection(result: AttemptResult) {
     }
 
     result.plan?.let { PlanSummary(it) }
+}
+
+private fun caseGradingLabel(mode: String?): String = when (mode) {
+    "rule_pending_review" -> "规则初评 · 待人工复核"
+    "human_reviewed" -> "人工复核已完成"
+    "llm_rubric" -> "AI Rubric 评分"
+    else -> "已提交"
 }
 
 private fun formatScore(value: Double): String =
