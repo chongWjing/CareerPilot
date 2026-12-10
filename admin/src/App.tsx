@@ -21,6 +21,7 @@ import { KnowledgeTab } from './components/KnowledgeTab';
 import { LoginView } from './components/LoginView';
 import { OverviewTab } from './components/OverviewTab';
 import { QuestionsTab } from './components/QuestionsTab';
+import { CaseReviews } from './components/CaseReviews';
 import { RunsTab } from './components/RunsTab';
 import type { AdminRoleSummary, AdminUser, TabId } from './types';
 
@@ -275,11 +276,14 @@ export default function App() {
             )}
 
             {activeTab === 'questions' && (
+              <>
+              <CaseReviews />
               <QuestionsTab
                 roles={roles}
                 initialRoleFilter={tabRoleFilter.questions}
                 onDataChanged={() => void loadRoles()}
               />
+              </>
             )}
 
             {activeTab === 'runs' && (
