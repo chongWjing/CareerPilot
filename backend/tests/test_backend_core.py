@@ -580,6 +580,27 @@ def test_full_learner_and_admin_lifecycle(tmp_path: Path, monkeypatch) -> None:
             assert case_result["total_score"] >= 15
             assert len(case_result["rubric_breakdown"]) == 4
             assert len(case_result["suggestions"]) >= 1
+            assert case_result["plan"] is None
+            case_id = case_attempt["id"]
+            before_review = client.get("/api/v1/me/report", headers=learner_headers).json()
+            assert len(before_review["plan_history"]) == 3
+            queue = client.get("/api/v1/admin/case-submissions", headers=admin_headers).json()
+            assert any(item["id"] == case_id and item["answer"] == good_case_answer for item in queue["items"])
+            history = client.get("/api/v1/me/case-submissions", headers=learner_headers).json()
+            assert history["items"][0]["grading_mode"] == "rule_pending_review"
+
+            endpoint = f"/api/v1/admin/case-submissions/{case_id}/review"
+            review = {"scores": [{"score": 4, "feedback": "达标，可补充实施细节。"}] * 4, "note": "复核完成"}
+            assert client.post(endpoint, headers=admin_headers, json={
+                "scores": [{"score": 6, "feedback": "超出满分"}] * 4,
+            }).status_code == 422
+            finalized = client.post(endpoint, headers=admin_headers, json=review)
+            assert finalized.status_code == 200, finalized.text
+            assert finalized.json()["result"]["total_score"] == 16
+            assert client.post(endpoint, headers=admin_headers, json=review).status_code == 409
+            learner_result = client.get(f"/api/v1/attempts/{case_id}", headers=learner_headers).json()["result"]
+            assert learner_result["grading_mode"] == "human_reviewed" and learner_result["plan"]
+            assert learner_result["initial_assessment"]["total_score"] == case_result["total_score"]
 
             # Check learning report includes mastery changes, plan history, task counts
             report = client.get("/api/v1/me/report", headers=learner_headers).json()

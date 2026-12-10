@@ -605,17 +605,20 @@ def submit_quiz_or_case_attempt(
 
         _mark_task_completed_if_active(session, user_id=attempt.user_id, task_id=attempt.task_id, now=now)
 
-        plan = sync_mastery_and_plan(
-            session,
-            user_id=attempt.user_id,
-            role_id=attempt.role_id,
-            skill_scores={question["skill_id"]: (score_rate, 1)},
-            source_type="practical_case",
-            source_id=attempt.id,
-            daily_minutes=profile.daily_minutes,
-            reason=f"完成实战案例评估（{total_score}/{max_score} 分，{grading_mode}）",
-            replan_reason=f"实战案例评估后动态重排（{total_score}/{max_score} 分）",
-        )
+        pending = grading_mode == "rule_pending_review"
+        plan = None
+        if not pending:
+            plan = sync_mastery_and_plan(
+                session,
+                user_id=attempt.user_id,
+                role_id=attempt.role_id,
+                skill_scores={question["skill_id"]: (score_rate, 1)},
+                source_type="practical_case",
+                source_id=attempt.id,
+                daily_minutes=profile.daily_minutes,
+                reason=f"完成实战案例评估（{total_score}/{max_score} 分，{grading_mode}）",
+                replan_reason=f"实战案例评估后动态重排（{total_score}/{max_score} 分）",
+            )
         result = {
             "question_id": question["id"],
             "skill_id": question["skill_id"],
@@ -631,7 +634,9 @@ def submit_quiz_or_case_attempt(
                 if grading_mode == "rule_pending_review"
                 else "已完成基于评分规范的 AI 评分"
             ),
-            "plan": serialize_plan(session, plan),
+            "mastery_pending": pending,
+            "daily_minutes_at_submission": profile.daily_minutes,
+            "plan": serialize_plan(session, plan) if plan is not None else None,
         }
     else:
         raise HTTPException(422, "不支持的测验类型")

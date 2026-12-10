@@ -256,6 +256,35 @@ def create_attempt(
     return response
 
 
+@router.get("/me/case-submissions")
+def my_case_submissions(session: DatabaseSession, login: CurrentSession) -> dict:
+    profile = session.get(LearningProfile, login.user_id)
+    if profile is None:
+        return {"items": []}
+    attempts = session.scalars(
+        select(DiagnosticAttempt)
+        .where(
+            DiagnosticAttempt.user_id == login.user_id,
+            DiagnosticAttempt.role_id == profile.role_id,
+            DiagnosticAttempt.kind == "practical_case",
+            DiagnosticAttempt.submitted_at.is_not(None),
+        )
+        .order_by(DiagnosticAttempt.submitted_at.desc(), DiagnosticAttempt.id.desc())
+        .limit(20)
+    )
+    return {"items": [
+        {
+            "id": str(attempt.id),
+            "submitted_at": attempt.submitted_at.isoformat(),
+            "skill_name": (attempt.result or {}).get("skill_name"),
+            "grading_mode": (attempt.result or {}).get("grading_mode"),
+            "total_score": (attempt.result or {}).get("total_score"),
+            "max_score": (attempt.result or {}).get("max_score"),
+        }
+        for attempt in attempts
+    ]}
+
+
 @router.get("/attempts/{attempt_id}")
 def get_attempt(attempt_id: UUID, session: DatabaseSession, login: CurrentSession) -> dict:
     return attempt_view(owned_attempt(session, login.user_id, attempt_id))

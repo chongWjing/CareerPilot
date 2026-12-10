@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 from argon2.exceptions import VerifyMismatchError
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 from pypdf import PdfReader
@@ -34,7 +34,9 @@ from app.models import (
     AgentRun,
     Chunk,
     Document,
+    DiagnosticAttempt,
     ImportBatch,
+    LearningProfile,
     LearningResource,
     LoginSession,
     Question,
@@ -46,6 +48,7 @@ from app.models import (
     User,
 )
 from app.question_seed import ensure_bootstrap_admin
+from app.plan_api import serialize_plan, sync_mastery_and_plan
 
 router = APIRouter(prefix="/api/v1/admin")
 DatabaseSession = Annotated[Session, Depends(get_session)]
@@ -882,6 +885,117 @@ def admin_review_run(
     detail = _load_run_detail(session, run)
     session.commit()
     return detail
+
+
+class CaseReviewScore(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    score: Annotated[int, Field(strict=True, ge=0)]
+    feedback: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
+class CaseReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scores: Annotated[list[CaseReviewScore], Field(min_length=1, max_length=40)]
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
+
+
+def _case_review_item(attempt: DiagnosticAttempt) -> dict:
+    result = attempt.result
+    question = attempt.questions[0]
+    return {
+        "id": str(attempt.id),
+        "role_id": attempt.role_id,
+        "submitted_at": attempt.submitted_at.isoformat(),
+        "skill_name": result.get("skill_name"),
+        "prompt": question["prompt"],
+        "answer": (attempt.answers or {}).get(question["id"], ""),
+        "result": result,
+    }
+
+
+@router.get("/case-submissions")
+def admin_case_submissions(
+    session: DatabaseSession,
+    _admin: AdminUser,
+    status: Literal["pending", "reviewed"] = "pending",
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict:
+    mode = "rule_pending_review" if status == "pending" else "human_reviewed"
+    page_size = 20
+    rows = list(session.scalars(
+        select(DiagnosticAttempt)
+        .where(
+            DiagnosticAttempt.kind == "practical_case",
+            DiagnosticAttempt.submitted_at.is_not(None),
+            DiagnosticAttempt.result["grading_mode"].as_string() == mode,
+        )
+        .order_by(DiagnosticAttempt.submitted_at.desc(), DiagnosticAttempt.id.desc())
+        .offset(offset)
+        .limit(page_size + 1)
+    ))
+    return {
+        "items": [_case_review_item(row) for row in rows[:page_size]],
+        "has_more": len(rows) > page_size,
+    }
+
+
+@router.post("/case-submissions/{attempt_id}/review")
+def admin_review_case(
+    attempt_id: UUID, payload: CaseReviewRequest, session: DatabaseSession, admin: AdminUser
+) -> dict:
+    attempt = session.scalar(select(DiagnosticAttempt).where(
+        DiagnosticAttempt.id == attempt_id,
+        DiagnosticAttempt.kind == "practical_case",
+        DiagnosticAttempt.submitted_at.is_not(None),
+    ).with_for_update())
+    if attempt is None or not attempt.result:
+        raise HTTPException(404, "实战提交不存在")
+    original = attempt.result
+    if original.get("grading_mode") != "rule_pending_review":
+        raise HTTPException(409, "该提交不在待复核状态")
+    provisional = original.get("rubric_breakdown") or []
+    if len(provisional) != len(payload.scores):
+        raise HTTPException(422, "请为每项评审标准填写分数及评语")
+    breakdown = []
+    for criterion, proposed in zip(provisional, payload.scores):
+        if proposed.score > criterion["max_score"]:
+            raise HTTPException(422, f"「{criterion['criterion']}」超过该项满分")
+        breakdown.append({**criterion, **proposed.model_dump()})
+    total = sum(item["score"] for item in breakdown)
+    max_score = sum(item["max_score"] for item in breakdown)
+    profile = session.get(LearningProfile, attempt.user_id, with_for_update=True)
+    # Older rule scores already affected mastery; preserve that history without counting twice.
+    apply_mastery = original.get("mastery_pending") is True
+    plan_data = original.get("plan")
+    if apply_mastery:
+        minutes = (
+            profile.daily_minutes if profile and profile.role_id == attempt.role_id
+            else original["daily_minutes_at_submission"]
+        )
+        plan = sync_mastery_and_plan(
+            session, user_id=attempt.user_id, role_id=attempt.role_id,
+            skill_scores={original["skill_id"]: (total / max_score, 1)},
+            source_type="practical_case", source_id=attempt.id, daily_minutes=minutes,
+            reason=f"实战案例人工复核（{total}/{max_score} 分）",
+        )
+        plan_data = serialize_plan(session, plan)
+    attempt.result = {
+        **original,
+        "total_score": total, "max_score": max_score, "score_rate": round(total / max_score, 3),
+        "rubric_breakdown": breakdown, "suggestions": [payload.note] if payload.note else [],
+        "grading_mode": "human_reviewed", "mastery_pending": False, "plan": plan_data,
+        "review_notice": "人工复核已完成，正式成绩已计入能力画像" if apply_mastery
+        else "人工复核已完成。旧版初评分已入账，本次不重复计算历史掌握度。",
+        "reviewed_at": datetime.now(UTC).isoformat(),
+        "initial_assessment": {
+            "total_score": original["total_score"], "rubric_breakdown": provisional,
+        },
+    }
+    response = _case_review_item(attempt)
+    session.commit()
+    return response
 
 
 @router.get("/evaluations")
