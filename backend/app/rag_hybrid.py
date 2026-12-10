@@ -149,7 +149,7 @@ async def _run_hybrid_over_rows(
     phrase = query.strip()
     if not phrase or not rows:
         empty_mode = "semantic" if mode == "semantic" else "lexical"
-        return {"mode": empty_mode, "active_branches": 0, "results": []}
+        return {"mode": empty_mode, "active_branches": 0, "results": [], "semantic_status": "not_run"}
 
     by_id = {chunk.id: (chunk, document) for chunk, document in rows}
     pool = min(_POOL_MAX, max(limit * 3, _POOL_MIN))
@@ -160,16 +160,24 @@ async def _run_hybrid_over_rows(
         bm_ids = bm25.search(phrase, pool)
 
     vec_ids: list[int] = []
+    semantic_status = "not_requested"
     if mode in ("auto", "semantic", "hybrid"):
         vindex = VectorIndex()
-        vindex.add_many((chunk.id, chunk.embedding) for chunk, _ in rows)
+        model = load_settings().embedding_model
+        vindex.add_many(
+            (chunk.id, chunk.embedding) for chunk, _ in rows if chunk.embedding_model == model
+        )
         can_embed = embedder is not None or has_embedding_key()
+        semantic_status = "no_compatible_embeddings" if can_embed else "not_configured"
         if vindex.count() > 0 and can_embed:
             try:
                 qvec = await embedder(phrase) if embedder is not None else await embed_query(phrase, transport=transport)
                 if qvec:
                     vec_ids = [chunk_id for chunk_id, _ in vindex.search(qvec, limit=pool)]
+                if vec_ids:
+                    semantic_status = "completed"
             except Exception as exc:
+                semantic_status = "provider_error"
                 logger.warning("Semantic retrieval failed (%s); degrading to lexical", type(exc).__name__)
 
     active_lists = [lst for lst in (bm_ids, vec_ids) if lst]
@@ -207,6 +215,7 @@ async def _run_hybrid_over_rows(
         "mode": actual_mode,
         "active_branches": active_branches,
         "results": results,
+        "semantic_status": semantic_status,
     }
 
 

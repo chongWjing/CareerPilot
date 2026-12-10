@@ -133,7 +133,7 @@ def load_retrieval_eval_set(eval_dir: Path, session: Session | None = None) -> t
             for rel in rel_raw:
                 rels.append(
                     {
-                        "grade": int(rel.get("grade", rel.get("relevance", 2)) or 2),
+                        "grade": int(rel.get("grade", rel.get("relevance", 2))),
                         "source_path": _normalize_source_path(str(rel.get("source_path") or "")),
                         "heading": rel.get("heading") or rel.get("section"),
                         "chunk_id": rel.get("chunk_id"),
@@ -165,9 +165,9 @@ def _match_grade(hit: dict[str, Any], relevant: list[dict[str, Any]]) -> tuple[i
     best_grade = 0
     best_idx: int | None = None
     for idx, rel in enumerate(relevant):
-        if rel.get("chunk_id") is not None and hit_chunk_id == rel["chunk_id"]:
+        if rel.get("chunk_id") is not None:
             grade = int(rel.get("grade", 2))
-            if grade > best_grade:
+            if hit_chunk_id == rel["chunk_id"] and grade > best_grade:
                 best_grade = grade
                 best_idx = idx
             continue
@@ -175,7 +175,9 @@ def _match_grade(hit: dict[str, Any], relevant: list[dict[str, Any]]) -> tuple[i
         if rel_path and hit_path != rel_path:
             continue
         rel_heading = rel.get("heading")
-        if rel_heading and rel_heading not in hit_heading and hit_heading not in rel_heading:
+        if not rel_path or (rel_heading and (
+            not hit_heading or (rel_heading not in hit_heading and hit_heading not in rel_heading)
+        )):
             continue
         grade = int(rel.get("grade", 2))
         if grade > best_grade:
@@ -254,7 +256,11 @@ async def evaluate_retrieval(
         session.scalar(
             select(func.count(Chunk.id))
             .join(Document, Document.id == Chunk.document_id)
-            .where(Document.active.is_(True), Chunk.embedding.is_not(None))
+            .where(
+                Document.active.is_(True),
+                Chunk.embedding.is_not(None),
+                Chunk.embedding_model == load_settings().embedding_model,
+            )
         )
         or 0
     )
@@ -279,6 +285,7 @@ async def evaluate_retrieval(
             continue
 
         per_query: list[dict[str, Any]] = []
+        excluded_queries: list[dict[str, Any]] = []
         latencies: list[float] = []
         leaked_hits = 0
         total_hits = 0
@@ -294,6 +301,14 @@ async def evaluate_retrieval(
                 embedder=embedder,
             )
             elapsed_ms = round((perf_counter() - t0) * 1000, 2)
+            if mode != "lexical" and bundle["semantic_status"] != "completed":
+                excluded_queries.append({
+                    "id": case["id"],
+                    "role_id": case["role_id"],
+                    "actual_mode": bundle["mode"],
+                    "reason": bundle["semantic_status"],
+                })
+                continue
             latencies.append(elapsed_ms)
             hits = bundle["results"]
             metrics = _compute_query_metrics(hits, case["relevant"], k=5)
@@ -327,7 +342,17 @@ async def evaluate_retrieval(
                 }
             )
 
-        n = len(per_query) or 1
+        if excluded_queries or not per_query:
+            modes_output[mode] = {
+                "status": "incomplete" if per_query else "skipped",
+                "reason": "incomplete_semantic_coverage" if excluded_queries else "no_evaluable_queries",
+                "query_count": len(per_query),
+                "expected_query_count": len(evaluable_cases),
+                "excluded_queries": excluded_queries,
+                "per_query": per_query,
+            }
+            continue
+        n = len(per_query)
         modes_output[mode] = {
             "status": "completed",
             "query_count": len(per_query),
@@ -342,11 +367,12 @@ async def evaluate_retrieval(
         }
 
     # Cross-role baseline: unfiltered search across all active chunks vs role-filtered search.
-    unfiltered_mode = "hybrid" if can_semantic else "lexical"
+    # Both sides use the same queries and lexical ranking to isolate the filter.
+    unfiltered_mode = "lexical"
     unfiltered_leaked = 0
     unfiltered_total = 0
     unfiltered_details: list[dict[str, Any]] = []
-    for case in cases:
+    for case in evaluable_cases:
         bundle = await search_all_knowledge(
             session,
             case["query"],
@@ -375,14 +401,10 @@ async def evaluate_retrieval(
         "skipped_queries": skipped_cases,
         "modes": modes_output,
         "cross_role_comparison": {
-            "filtered_leakage_rate": (
-                modes_output.get("hybrid", modes_output["lexical"]).get("cross_role_leakage_rate", 0.0)
-                if modes_output.get("hybrid", {}).get("status") == "completed"
-                else modes_output["lexical"].get("cross_role_leakage_rate", 0.0)
-            ),
+            "filtered_leakage_rate": modes_output["lexical"].get("cross_role_leakage_rate"),
             "unfiltered_mode": unfiltered_mode,
             "unfiltered_leakage_rate": (
-                round(unfiltered_leaked / unfiltered_total, 4) if unfiltered_total else 0.0
+                round(unfiltered_leaked / unfiltered_total, 4) if unfiltered_total else None
             ),
             "unfiltered_per_query": unfiltered_details,
         },
