@@ -292,6 +292,7 @@ internal fun decodeAttemptResult(result: JSONObject): AttemptResult {
         } else null,
         suggestions = suggestionsList,
         gradingMode = result.optNonBlankString("grading_mode"),
+        reviewNotice = result.optNonBlankString("review_notice"),
     )
 }
 
@@ -684,6 +685,22 @@ internal class CareerPilotApi(private val baseUrl: String) {
 
     suspend fun getAttempt(token: String, attemptId: String): TrainingAttempt =
         request("/attempts/${encodeSegment(attemptId)}", token = token, decode = ::decodeTrainingAttempt)
+
+    suspend fun caseSubmissions(token: String): List<CaseSubmissionSummary> =
+        request("/me/case-submissions", token = token) { body ->
+            val items = JSONObject(body).getJSONArray("items")
+            List(items.length()) { index ->
+                val item = items.getJSONObject(index)
+                CaseSubmissionSummary(
+                    id = item.getString("id"),
+                    submittedAt = item.getString("submitted_at"),
+                    skillName = item.optNonBlankString("skill_name") ?: "实战案例",
+                    gradingMode = item.optNonBlankString("grading_mode"),
+                    score = item.optDouble("total_score").takeIf { it.isFinite() },
+                    maxScore = item.optDouble("max_score").takeIf { it.isFinite() },
+                )
+            }
+        }
 
     suspend fun submitAttempt(
         token: String,
