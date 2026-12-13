@@ -1,4 +1,4 @@
-export type TabId = 'overview' | 'knowledge' | 'questions' | 'runs' | 'evaluations';
+export type TabId = 'overview' | 'knowledge' | 'questions' | 'case-reviews' | 'runs' | 'evaluations';
 
 export type HealthState = 'loading' | 'healthy' | 'unavailable';
 
@@ -31,10 +31,13 @@ export interface AdminRoleSummary {
   name: string;
   skill_count: number;
   document_count: number;
+  active_document_count?: number;
   chunk_count?: number;
   question_count: number;
   approved_question_count?: number;
+  draft_question_count?: number;
   pending_question_count?: number;
+  pending_case_review_count?: number;
   skills?: SkillOption[];
 }
 

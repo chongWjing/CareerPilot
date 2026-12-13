@@ -741,8 +741,10 @@ def update_task_status(
     session: DatabaseSession,
     login: CurrentSession,
 ) -> dict:
+    # Serialize task writes with the profile lock held by plan recalculations.
+    session.get(LearningProfile, login.user_id, with_for_update=True)
     row = session.execute(
-        select(TrainingTask, Skill.name)
+        select(TrainingTask, Skill.name, TrainingPlan.active)
         .join(TrainingPlan, TrainingPlan.id == TrainingTask.plan_id)
         .join(Skill, Skill.id == TrainingTask.skill_id)
         .where(TrainingTask.id == task_id, TrainingPlan.user_id == login.user_id)
@@ -751,7 +753,9 @@ def update_task_status(
     if row is None:
         raise HTTPException(404, "训练任务不存在")
 
-    task, skill_name = row
+    task, skill_name, plan_active = row
+    if not plan_active:
+        raise HTTPException(409, "训练计划已更新，请在当前计划中操作")
     task.status = payload.status
     task.completed_at = datetime.now(UTC) if payload.status == "completed" else None
     result = serialize_task(task, skill_name)

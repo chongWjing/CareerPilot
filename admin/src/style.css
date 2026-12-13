@@ -197,6 +197,51 @@ code {
   font-weight: 600;
 }
 
+.tab-btn-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  border: 1px solid var(--border-hairline);
+}
+
+.nav-badge.is-warning {
+  background: var(--warning-tint);
+  color: #92400e;
+  border-color: #fde68a;
+}
+
+.pill-meta-action {
+  appearance: none;
+  cursor: pointer;
+  background: var(--warning-tint);
+  border-color: #fde68a;
+  color: #92400e;
+  font-family: inherit;
+  font-weight: 600;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.pill-meta-action:hover {
+  background: #fef3c7;
+  border-color: #f59e0b;
+}
+
 .nav-icon {
   width: 17px;
   height: 17px;
@@ -685,11 +730,20 @@ h4 {
   display: grid;
   gap: 8px;
   justify-items: end;
-  padding: 12px 14px;
+  padding: 14px 16px;
+  min-width: 230px;
   border-radius: 12px;
-  background: rgba(15, 23, 42, 0.56);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(15, 23, 42, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   backdrop-filter: blur(8px);
+}
+
+.overview-hero-status-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .overview-hero-status-label {
@@ -699,10 +753,55 @@ h4 {
   color: #cbd5e1;
 }
 
+.hero-endpoint-code {
+  width: 100%;
+  text-align: center;
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
+}
+
+.overview-hero-status-foot {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
 .overview-hero-status-meta {
   font-size: 11.5px;
-  color: #94a3b8;
+  color: #cbd5e1;
   font-variant-numeric: tabular-nums;
+}
+
+.role-visual-pending-pill {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(217, 119, 6, 0.92);
+  border: 1px solid rgba(254, 243, 199, 0.45);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  backdrop-filter: blur(6px);
+}
+
+.role-visual-stat.is-pending strong {
+  color: var(--warning);
+}
+
+.kpi-card-highlight {
+  border-color: #fde68a;
+  background: linear-gradient(180deg, #fffdf5 0%, #ffffff 100%);
+}
+
+.kpi-jump-btn {
+  min-height: 26px;
+  padding: 2px 9px;
+  font-size: 11.5px;
 }
 
 .role-visual-grid {
@@ -780,6 +879,10 @@ h4 {
   border-radius: 10px;
   background: var(--bg-canvas);
   border: 1px solid var(--border-subtle);
+}
+
+.role-visual-metrics.role-visual-metrics-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .role-visual-stat {
@@ -991,6 +1094,7 @@ h4 {
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .pill-correct {
@@ -1793,6 +1897,24 @@ h4 {
   vertical-align: middle;
 }
 
+.case-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.case-toolbar .field-inline select {
+  min-height: 36px;
+  border: 1px solid #cbd5e1;
+  border-radius: var(--radius-sm);
+  padding: 5px 10px;
+  color: var(--ink);
+  background: var(--bg-surface);
+  font: inherit;
+  font-size: 13px;
+}
+
 /* Case Reviews & Rubric Workbench */
 .segmented-control {
   display: inline-flex;
@@ -1925,6 +2047,7 @@ h4 {
   margin-top: 20px;
   padding-top: 20px;
   border-top: 1px solid var(--border-hairline);
+  scroll-margin-top: 84px;
   display: grid;
   gap: 16px;
 }
@@ -2114,7 +2237,12 @@ h4 {
   }
 
   .overview-hero-status {
+    width: 100%;
     justify-items: start;
+  }
+
+  .role-visual-metrics-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .kpi-grid {
@@ -2172,6 +2300,40 @@ h4 {
 
   .role-visual-metrics {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .role-visual-metrics-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .case-toolbar {
+    width: 100%;
+  }
+
+  .case-toolbar .segmented-control {
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .case-toolbar .segmented-btn {
+    flex: 1;
+    text-align: center;
+  }
+
+  .case-toolbar .field-inline {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .case-toolbar .field-inline select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .case-submission-foot .btn,
+  .overview-hero-actions .btn,
+  .role-visual-card .action-row .btn {
+    flex: 1 1 auto;
   }
 }
 

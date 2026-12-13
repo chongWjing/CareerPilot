@@ -10,6 +10,7 @@ import {
 import { EvaluationsTab } from './components/EvaluationsTab';
 import {
   BrandLogo,
+  CaseReviewIcon,
   EvalIcon,
   KnowledgeIcon,
   LogOutIcon,
@@ -26,9 +27,10 @@ import { RunsTab } from './components/RunsTab';
 import type { AdminRoleSummary, AdminUser, TabId } from './types';
 
 const TABS: Array<{ id: TabId; label: string; desc: string; icon: ReactNode }> = [
-  { id: 'overview', label: '运行概览', desc: '服务状态、岗位配置与核心指标汇总', icon: <OverviewIcon className="nav-icon" /> },
+  { id: 'overview', label: '运行概览', desc: '服务就绪度、待办复核与岗位资产汇总', icon: <OverviewIcon className="nav-icon" /> },
+  { id: 'case-reviews', label: '实战作答复核', desc: '按岗位筛选待复核实战作答并完成 Rubric 逐项评分', icon: <CaseReviewIcon className="nav-icon" /> },
+  { id: 'questions', label: '题库管理', desc: '单选题与实战案例题库审核维护', icon: <QuestionsIcon className="nav-icon" /> },
   { id: 'knowledge', label: '知识库与检索', desc: '上传岗位材料、切片入库并验证召回原文', icon: <KnowledgeIcon className="nav-icon" /> },
-  { id: 'questions', label: '题库与实战案例', desc: '客观题与 Rubric 实战案例审核维护', icon: <QuestionsIcon className="nav-icon" /> },
   { id: 'runs', label: '训练运行与复核', desc: '多智能体执行轨迹监控与人工复核处理', icon: <RunsIcon className="nav-icon" /> },
   { id: 'evaluations', label: '实验与评测', desc: '检索对比实验与审核准确率基线评测', icon: <EvalIcon className="nav-icon" /> },
 ];
@@ -175,6 +177,14 @@ export default function App() {
   }
 
   const activeTabMeta = TABS.find((t) => t.id === activeTab) ?? TABS[0];
+  const totalPendingCaseReviews = roles.reduce(
+    (sum, item) => sum + (item.pending_case_review_count ?? 0),
+    0,
+  );
+  const totalDraftQuestions = roles.reduce(
+    (sum, item) => sum + (item.draft_question_count ?? item.pending_question_count ?? 0),
+    0,
+  );
 
   return (
     <div className="workbench-layout">
@@ -193,6 +203,12 @@ export default function App() {
         <nav className="sidebar-nav" role="tablist" aria-label="管理台功能模块">
           {TABS.map((tab) => {
             const selected = activeTab === tab.id;
+            const navBadgeCount =
+              tab.id === 'case-reviews'
+                ? totalPendingCaseReviews
+                : tab.id === 'questions'
+                  ? totalDraftQuestions
+                  : 0;
             return (
               <button
                 key={tab.id}
@@ -205,7 +221,15 @@ export default function App() {
                 onClick={() => setActiveTab(tab.id)}
               >
                 {tab.icon}
-                <span>{tab.label}</span>
+                <span className="tab-btn-label">{tab.label}</span>
+                {navBadgeCount > 0 && (
+                  <span
+                    className={`nav-badge ${tab.id === 'case-reviews' ? 'is-warning' : ''}`}
+                    aria-label={`${navBadgeCount} 项待处理`}
+                  >
+                    {navBadgeCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -235,6 +259,15 @@ export default function App() {
             <span className="context-desc">{activeTabMeta.desc}</span>
           </div>
           <div className="context-right">
+            {totalPendingCaseReviews > 0 && activeTab !== 'case-reviews' && (
+              <button
+                type="button"
+                className="pill-meta pill-meta-action"
+                onClick={() => handleJumpToTab('case-reviews', '')}
+              >
+                待复核作答 {totalPendingCaseReviews}
+              </button>
+            )}
             <span className="pill-meta">{roles.length} 个已配置岗位</span>
           </div>
         </header>
@@ -267,6 +300,14 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'case-reviews' && (
+              <CaseReviews
+                roles={roles}
+                initialRoleFilter={tabRoleFilter['case-reviews']}
+                onDataChanged={() => void loadRoles()}
+              />
+            )}
+
             {activeTab === 'knowledge' && (
               <KnowledgeTab
                 roles={roles}
@@ -276,14 +317,11 @@ export default function App() {
             )}
 
             {activeTab === 'questions' && (
-              <div className="tab-stack">
-                <CaseReviews />
-                <QuestionsTab
-                  roles={roles}
-                  initialRoleFilter={tabRoleFilter.questions}
-                  onDataChanged={() => void loadRoles()}
-                />
-              </div>
+              <QuestionsTab
+                roles={roles}
+                initialRoleFilter={tabRoleFilter.questions}
+                onDataChanged={() => void loadRoles()}
+              />
             )}
 
             {activeTab === 'runs' && (

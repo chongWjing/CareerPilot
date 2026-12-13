@@ -124,9 +124,28 @@ internal fun AppScaffold(
     var currentTabName by rememberSaveable { mutableStateOf(MainTab.TODAY.name) }
     val currentTab = MainTab.entries.firstOrNull { it.name == currentTabName } ?: MainTab.TODAY
     var trainingRoute by rememberSaveable(stateSaver = TrainingRouteSaver) { mutableStateOf(TrainingRoute.Hub) }
+    var returnTabName by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedPlanDay by rememberSaveable(profile.roleId) { mutableIntStateOf(0) }
     var showCatalog by rememberSaveable { mutableStateOf(false) }
     var dataVersion by remember { mutableIntStateOf(0) }
     var requestedCapabilitySection by remember { mutableStateOf<Int?>(null) }
+
+    fun openTrainingRoute(route: TrainingRoute, originTab: MainTab? = null) {
+        returnTabName = originTab?.name
+        trainingRoute = route
+        currentTabName = MainTab.TRAINING.name
+    }
+
+    fun closeTrainingRoute() {
+        val backTo = returnTabName?.let { saved ->
+            MainTab.entries.firstOrNull { it.name == saved }
+        }
+        trainingRoute = TrainingRoute.Hub
+        returnTabName = null
+        if (backTo != null) {
+            currentTabName = backTo.name
+        }
+    }
 
     val roleName = roles.firstOrNull { it.id == profile.roleId }?.name ?: profile.roleId
     val isAtTabRoot = !(currentTab == MainTab.TRAINING && trainingRoute != TrainingRoute.Hub) &&
@@ -157,6 +176,7 @@ internal fun AppScaffold(
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = {
+                                    returnTabName = null
                                     if (tab != currentTab) {
                                         currentTabName = tab.name
                                     }
@@ -208,14 +228,14 @@ internal fun AppScaffold(
                     profile = profile,
                     roleName = roleName,
                     dataVersion = dataVersion,
+                    selectedDay = selectedPlanDay,
+                    onSelectDay = { selectedPlanDay = it },
                     onDataChanged = { dataVersion++ },
                     onGoDiagnostic = {
-                        currentTabName = MainTab.TRAINING.name
-                        trainingRoute = TrainingRoute.Diagnostic
+                        openTrainingRoute(TrainingRoute.Diagnostic, originTab = MainTab.TODAY)
                     },
                     onStartTask = { task ->
-                        currentTabName = MainTab.TRAINING.name
-                        trainingRoute = when (task.taskType) {
+                        val targetRoute = when (task.taskType) {
                             "practical_case" -> TrainingRoute.PracticalCase(
                                 skillId = task.skillId.ifBlank { null },
                                 taskId = task.id.ifBlank { null },
@@ -230,6 +250,7 @@ internal fun AppScaffold(
                                 autoStart = true,
                             )
                         }
+                        openTrainingRoute(targetRoute, originTab = MainTab.TODAY)
                     },
                     onUnauthorized = onUnauthorized,
                 )
@@ -237,17 +258,18 @@ internal fun AppScaffold(
                 MainTab.TRAINING -> when (val route = trainingRoute) {
                     TrainingRoute.Hub -> TrainingHubScreen(
                         roleName = roleName,
-                        onOpenDiagnostic = { trainingRoute = TrainingRoute.Diagnostic },
-                        onOpenPracticalCases = { trainingRoute = TrainingRoute.PracticalCase() },
-                        onOpenQuiz = { trainingRoute = TrainingRoute.Quiz() },
-                        onOpenRunResource = { trainingRoute = TrainingRoute.RunResource() },
+                        onOpenDiagnostic = { openTrainingRoute(TrainingRoute.Diagnostic) },
+                        onOpenPracticalCases = { openTrainingRoute(TrainingRoute.PracticalCase()) },
+                        onOpenQuiz = { openTrainingRoute(TrainingRoute.Quiz()) },
+                        onOpenRunResource = { openTrainingRoute(TrainingRoute.RunResource()) },
                     )
                     TrainingRoute.Diagnostic -> DiagnosticScreen(
                         api = api,
                         token = token,
-                        onBack = { trainingRoute = TrainingRoute.Hub },
+                        onBack = { closeTrainingRoute() },
                         onPlanUpdated = { dataVersion++ },
                         onViewPlan = {
+                            returnTabName = null
                             trainingRoute = TrainingRoute.Hub
                             currentTabName = MainTab.TODAY.name
                         },
@@ -260,9 +282,10 @@ internal fun AppScaffold(
                         initialSkillId = route.skillId,
                         initialTaskId = route.taskId,
                         initialQuestionId = route.questionId,
-                        onBack = { trainingRoute = TrainingRoute.Hub },
+                        onBack = { closeTrainingRoute() },
                         onDataChanged = { dataVersion++ },
                         onViewPlan = {
+                            returnTabName = null
                             trainingRoute = TrainingRoute.Hub
                             currentTabName = MainTab.TODAY.name
                         },
@@ -274,13 +297,15 @@ internal fun AppScaffold(
                         roleId = profile.roleId,
                         initialSkillId = route.skillId,
                         initialTaskId = route.taskId,
-                        onBack = { trainingRoute = TrainingRoute.Hub },
+                        onBack = { closeTrainingRoute() },
                         onDataChanged = { dataVersion++ },
                         onViewPlan = {
+                            returnTabName = null
                             trainingRoute = TrainingRoute.Hub
                             currentTabName = MainTab.TODAY.name
                         },
                         onViewMistakes = {
+                            returnTabName = null
                             trainingRoute = TrainingRoute.Hub
                             requestedCapabilitySection = 1
                             currentTabName = MainTab.CAPABILITY.name
@@ -294,7 +319,7 @@ internal fun AppScaffold(
                         initialTaskTitle = route.taskTitle,
                         initialRunId = route.runId,
                         autoStart = route.autoStart,
-                        onBack = { trainingRoute = TrainingRoute.Hub },
+                        onBack = { closeTrainingRoute() },
                         onUnauthorized = onUnauthorized,
                     )
                 }
@@ -316,8 +341,7 @@ internal fun AppScaffold(
                     requestedSection = requestedCapabilitySection,
                     onSectionConsumed = { requestedCapabilitySection = null },
                     onGoDiagnostic = {
-                        currentTabName = MainTab.TRAINING.name
-                        trainingRoute = TrainingRoute.Diagnostic
+                        openTrainingRoute(TrainingRoute.Diagnostic, originTab = MainTab.CAPABILITY)
                     },
                     onUnauthorized = onUnauthorized,
                 )

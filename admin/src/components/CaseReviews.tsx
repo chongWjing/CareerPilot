@@ -1,10 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchCaseSubmissions, submitCaseReview } from '../api';
 import type { CaseSubmission } from '../api';
-import { formatDateTime, StatusBadge } from './StatusBadge';
+import type { AdminRoleSummary } from '../types';
+import { RefreshIcon } from './Icons';
+import { formatDateTime, roleDisplayName, StatusBadge } from './StatusBadge';
 
-export function CaseReviews() {
+interface CaseReviewsProps {
+  roles: AdminRoleSummary[];
+  initialRoleFilter?: string;
+  onDataChanged?: () => void;
+}
+
+export function CaseReviews({
+  roles,
+  initialRoleFilter = '',
+  onDataChanged,
+}: CaseReviewsProps) {
   const [status, setStatus] = useState<'pending' | 'reviewed'>('pending');
+  const [roleFilter, setRoleFilter] = useState(initialRoleFilter);
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
   const [page, setPage] = useState<{ items: CaseSubmission[]; has_more: boolean } | null>(null);
@@ -12,11 +25,20 @@ export function CaseReviews() {
   const [saved, setSaved] = useState(false);
   const [selected, setSelected] = useState<CaseSubmission | null>(null);
 
+  const roleMap = useMemo(() => new Map(roles.map((r) => [r.id, r.name])), [roles]);
+
+  useEffect(() => {
+    setRoleFilter(initialRoleFilter);
+    setOffset(0);
+    setSelected(null);
+    setSaved(false);
+  }, [initialRoleFilter]);
+
   useEffect(() => {
     const controller = new AbortController();
     setPage(null);
     setError('');
-    void fetchCaseSubmissions(status, offset, controller.signal).then(
+    void fetchCaseSubmissions(status, offset, controller.signal, roleFilter).then(
       (next) => {
         if (controller.signal.aborted) return;
         if (!next.items.length && offset > 0) setOffset(Math.max(0, offset - 20));
@@ -27,11 +49,18 @@ export function CaseReviews() {
       },
     );
     return () => controller.abort();
-  }, [status, offset, revision]);
+  }, [status, roleFilter, offset, revision]);
 
   function switchStatus(nextStatus: 'pending' | 'reviewed') {
     if (nextStatus === status) return;
     setStatus(nextStatus);
+    setOffset(0);
+    setSelected(null);
+    setSaved(false);
+  }
+
+  function handleRoleChange(nextRole: string) {
+    setRoleFilter(nextRole);
     setOffset(0);
     setSelected(null);
     setSaved(false);
@@ -43,26 +72,56 @@ export function CaseReviews() {
         <div>
           <h2 id="case-reviews-title">实战作答复核</h2>
           <p className="muted-copy small">
-            按评分标准给分并填写反馈，学员可以在实战记录中查看最终成绩与评语。
+            按岗位筛选并打开实战作答直达评分台，完成后正式成绩与评语将同步给学员。
           </p>
         </div>
 
-        <div className="segmented-control" role="group" aria-label="复核状态筛选">
+        <div className="case-toolbar">
+          <div className="segmented-control" role="group" aria-label="复核状态筛选">
+            <button
+              type="button"
+              className={`segmented-btn ${status === 'pending' ? 'is-active' : ''}`}
+              aria-pressed={status === 'pending'}
+              onClick={() => switchStatus('pending')}
+            >
+              待复核
+            </button>
+            <button
+              type="button"
+              className={`segmented-btn ${status === 'reviewed' ? 'is-active' : ''}`}
+              aria-pressed={status === 'reviewed'}
+              onClick={() => switchStatus('reviewed')}
+            >
+              已复核
+            </button>
+          </div>
+
+          <label className="field-inline" aria-label="按岗位筛选作答">
+            <span>岗位</span>
+            <select
+              value={roleFilter}
+              onChange={(event) => handleRoleChange(event.target.value)}
+            >
+              <option value="">全部岗位</option>
+              {roles.map((role) => {
+                const pendingCount = role.pending_case_review_count ?? 0;
+                return (
+                  <option key={role.id} value={role.id}>
+                    {role.name}
+                    {status === 'pending' && pendingCount > 0 ? `（待复核 ${pendingCount}）` : ''}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
+
           <button
             type="button"
-            className={`segmented-btn ${status === 'pending' ? 'is-active' : ''}`}
-            aria-pressed={status === 'pending'}
-            onClick={() => switchStatus('pending')}
+            className="btn btn-secondary btn-sm"
+            onClick={() => setRevision((n) => n + 1)}
           >
-            待复核
-          </button>
-          <button
-            type="button"
-            className={`segmented-btn ${status === 'reviewed' ? 'is-active' : ''}`}
-            aria-pressed={status === 'reviewed'}
-            onClick={() => switchStatus('reviewed')}
-          >
-            已复核
+            <RefreshIcon className="btn-icon-xs" />
+            <span>刷新</span>
           </button>
         </div>
       </div>
@@ -120,9 +179,9 @@ export function CaseReviews() {
                   <div className="case-submission-head">
                     <div className="badge-row">
                       <strong className="case-submission-title">
-                        {item.skill_name ?? item.role_id}
+                        {item.skill_name ?? roleDisplayName(item.role_id, roleMap)}
                       </strong>
-                      {item.skill_name && <code className="code-inline">{item.role_id}</code>}
+                      <span className="pill-meta">{roleDisplayName(item.role_id, roleMap)}</span>
                       <StatusBadge
                         status={isPendingMode ? 'rule_pending_review' : 'human_reviewed'}
                         labelOverride={isPendingMode ? '规则初评' : '人工复核'}
@@ -205,11 +264,13 @@ export function CaseReviews() {
         <ReviewDetail
           key={selected.id}
           item={selected}
+          roleName={roleDisplayName(selected.role_id, roleMap)}
           close={() => setSelected(null)}
           saved={() => {
             setSelected(null);
             setSaved(true);
             setRevision((n) => n + 1);
+            onDataChanged?.();
           }}
         />
       )}
@@ -219,19 +280,43 @@ export function CaseReviews() {
 
 function ReviewDetail({
   item,
+  roleName,
   close,
   saved,
 }: {
   item: CaseSubmission;
+  roleName: string;
   close: () => void;
   saved: () => void;
 }) {
+  const workbenchRef = useRef<HTMLFormElement | null>(null);
+  const firstScoreRef = useRef<HTMLInputElement | null>(null);
   const criteria = item.result.rubric_breakdown;
   const [scores, setScores] = useState(() => criteria.map(() => ({ score: '', feedback: '' })));
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = item.result.grading_mode === 'rule_pending_review';
+  const initialScore = pending ? item.result.total_score : item.result.initial_assessment?.total_score;
+
+  useEffect(() => {
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const rafId = window.requestAnimationFrame(() => {
+      workbenchRef.current?.scrollIntoView({
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+        block: 'start',
+      });
+      if (pending) {
+        firstScoreRef.current?.focus({ preventScroll: true });
+      } else {
+        workbenchRef.current?.focus({ preventScroll: true });
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [item.id, pending]);
   const valid =
     criteria.length > 0 &&
     scores.every(
@@ -254,6 +339,8 @@ function ReviewDetail({
 
   return (
     <form
+      ref={workbenchRef}
+      tabIndex={-1}
       className="case-workbench"
       onSubmit={async (event) => {
         event.preventDefault();
@@ -280,6 +367,7 @@ function ReviewDetail({
             <span className="eyebrow" style={{ marginBottom: 0 }}>
               RUBRIC REVIEW WORKBENCH
             </span>
+            <span className="pill-meta">{roleName}</span>
             <StatusBadge
               status={pending ? 'rule_pending_review' : 'human_reviewed'}
               labelOverride={pending ? '规则初评' : '人工复核'}
@@ -313,7 +401,7 @@ function ReviewDetail({
           <div>
             <span className="field-label">规则初评参考分</span>
             <span className="pill-meta">
-              {item.result.total_score} / {item.result.max_score} 分
+              {initialScore == null ? '历史记录未保留初评分' : `${initialScore} / ${item.result.max_score} 分`}
             </span>
           </div>
           {pending && (
@@ -372,6 +460,7 @@ function ReviewDetail({
                   <label className="field">
                     <span>人工评分（0–{criterion.max_score} 整数）</span>
                     <input
+                      ref={idx === 0 ? firstScoreRef : undefined}
                       type="number"
                       min={0}
                       max={criterion.max_score}

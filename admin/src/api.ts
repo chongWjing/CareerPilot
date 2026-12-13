@@ -302,6 +302,8 @@ export async function fetchAdminRoles(signal?: AbortSignal): Promise<AdminRoleSu
         r.document_count ?? r.documents_count ?? r.active_document_count ?? r.doc_count,
         0,
       ),
+      active_document_count:
+        r.active_document_count !== undefined ? asNumber(r.active_document_count, 0) : undefined,
       chunk_count:
         r.chunk_count !== undefined || r.chunks_count !== undefined
           ? asNumber(r.chunk_count ?? r.chunks_count, 0)
@@ -309,8 +311,20 @@ export async function fetchAdminRoles(signal?: AbortSignal): Promise<AdminRoleSu
       question_count: asNumber(r.question_count ?? r.questions_count, 0),
       approved_question_count:
         r.approved_question_count !== undefined ? asNumber(r.approved_question_count) : undefined,
+      draft_question_count:
+        r.draft_question_count !== undefined
+          ? asNumber(r.draft_question_count)
+          : r.pending_question_count !== undefined
+            ? asNumber(r.pending_question_count)
+            : undefined,
       pending_question_count:
-        r.pending_question_count !== undefined ? asNumber(r.pending_question_count) : undefined,
+        r.pending_question_count !== undefined
+          ? asNumber(r.pending_question_count)
+          : r.draft_question_count !== undefined
+            ? asNumber(r.draft_question_count)
+            : undefined,
+      pending_case_review_count:
+        r.pending_case_review_count !== undefined ? asNumber(r.pending_case_review_count, 0) : undefined,
       skills,
     };
   });
@@ -724,11 +738,18 @@ export interface CaseSubmission {
     max_score: number;
     rubric_breakdown: Array<{ criterion: string; score: number; max_score: number; feedback: string }>;
     suggestions: string[];
+    initial_assessment?: { total_score: number } | null;
   };
 }
 
-export function fetchCaseSubmissions(status: 'pending' | 'reviewed', offset: number, signal: AbortSignal) {
+export function fetchCaseSubmissions(
+  status: 'pending' | 'reviewed',
+  offset: number,
+  signal: AbortSignal,
+  roleId?: string,
+) {
   const query = new URLSearchParams({ status, offset: String(offset) });
+  if (roleId?.trim()) query.set('role_id', roleId.trim());
   return apiRequest<{ items: CaseSubmission[]; has_more: boolean }>(
     `/api/v1/admin/case-submissions?${query}`, { signal },
   );

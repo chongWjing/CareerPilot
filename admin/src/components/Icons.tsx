@@ -97,3 +97,13 @@ export function CheckCircleIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function CaseReviewIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+      <path d="M14 2.8H7a2 2 0 0 0-2 2v14.4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7.8z" />
+      <polyline points="14 2.8 14 7.8 19 7.8" />
+      <path d="M8.8 14.2l2.1 2.1 4.3-4.3" />
+    </svg>
+  );
+}

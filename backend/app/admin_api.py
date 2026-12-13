@@ -242,9 +242,26 @@ def admin_list_roles(session: DatabaseSession, _admin: AdminUser) -> dict:
             .group_by(Document.role_id)
         ).all()
     )
-    question_counts = dict(
+    question_stats = session.execute(
+        select(
+            Question.role_id,
+            func.count(Question.id),
+            func.count(case((Question.review_status == "approved", 1))),
+            func.count(case((Question.review_status == "draft", 1))),
+        ).group_by(Question.role_id)
+    ).all()
+    question_counts = {role_id: total for role_id, total, _, _ in question_stats}
+    approved_question_counts = {role_id: approved for role_id, _, approved, _ in question_stats}
+    draft_question_counts = {role_id: draft for role_id, _, _, draft in question_stats}
+    pending_case_review_counts = dict(
         session.execute(
-            select(Question.role_id, func.count(Question.id)).group_by(Question.role_id)
+            select(DiagnosticAttempt.role_id, func.count(DiagnosticAttempt.id))
+            .where(
+                DiagnosticAttempt.kind == "practical_case",
+                DiagnosticAttempt.submitted_at.is_not(None),
+                DiagnosticAttempt.result["grading_mode"].as_string() == "rule_pending_review",
+            )
+            .group_by(DiagnosticAttempt.role_id)
         ).all()
     )
 
@@ -258,6 +275,10 @@ def admin_list_roles(session: DatabaseSession, _admin: AdminUser) -> dict:
                 "active_document_count": int(active_doc_counts.get(role.id, 0)),
                 "chunk_count": int(chunk_counts.get(role.id, 0)),
                 "question_count": int(question_counts.get(role.id, 0)),
+                "approved_question_count": int(approved_question_counts.get(role.id, 0)),
+                "draft_question_count": int(draft_question_counts.get(role.id, 0)),
+                "pending_question_count": int(draft_question_counts.get(role.id, 0)),
+                "pending_case_review_count": int(pending_case_review_counts.get(role.id, 0)),
             }
             for role in roles
         ]
@@ -929,7 +950,7 @@ class CaseReviewScore(BaseModel):
 class CaseReviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    scores: Annotated[list[CaseReviewScore], Field(min_length=1, max_length=40)]
+    scores: Annotated[list[CaseReviewScore], Field(min_length=1)]
     note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] = ""
 
 
@@ -953,21 +974,26 @@ def admin_case_submissions(
     session: DatabaseSession,
     _admin: AdminUser,
     status: Literal["pending", "reviewed"] = "pending",
+    role_id: str | None = None,
     offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> dict:
     mode = "rule_pending_review" if status == "pending" else "human_reviewed"
     page_size = 20
-    rows = list(session.scalars(
-        select(DiagnosticAttempt)
-        .where(
-            DiagnosticAttempt.kind == "practical_case",
-            DiagnosticAttempt.submitted_at.is_not(None),
-            DiagnosticAttempt.result["grading_mode"].as_string() == mode,
+    query = select(DiagnosticAttempt).where(
+        DiagnosticAttempt.kind == "practical_case",
+        DiagnosticAttempt.submitted_at.is_not(None),
+        DiagnosticAttempt.result["grading_mode"].as_string() == mode,
+    )
+    if (clean_role := (role_id or "").strip()):
+        query = query.where(DiagnosticAttempt.role_id == clean_role)
+    rows = list(
+        session.scalars(
+            query
+            .order_by(DiagnosticAttempt.submitted_at.desc(), DiagnosticAttempt.id.desc())
+            .offset(offset)
+            .limit(page_size + 1)
         )
-        .order_by(DiagnosticAttempt.submitted_at.desc(), DiagnosticAttempt.id.desc())
-        .offset(offset)
-        .limit(page_size + 1)
-    ))
+    )
     return {
         "items": [_case_review_item(row) for row in rows[:page_size]],
         "has_more": len(rows) > page_size,

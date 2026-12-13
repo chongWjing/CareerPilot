@@ -52,6 +52,8 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.UUID
 
+private const val CASE_HISTORY_PAGE_SIZE = 20
+
 @Composable
 internal fun PracticalCaseScreen(
     api: CareerPilotApi,
@@ -69,15 +71,18 @@ internal fun PracticalCaseScreen(
     var reloadKey by remember { mutableIntStateOf(0) }
     var cases by remember { mutableStateOf<List<PracticalCaseSummary>>(emptyList()) }
     var casesLoaded by remember { mutableStateOf(false) }
-    var history by remember(roleId) { mutableStateOf<List<CaseSubmissionSummary>?>(null) }
-    var historyError by remember(roleId) { mutableStateOf<String?>(null) }
-    var historyRevision by remember { mutableIntStateOf(0) }
-
     var attemptId by rememberSaveable { mutableStateOf<String?>(null) }
     var startKey by rememberSaveable { mutableStateOf<String?>(null) }
     var submitKey by rememberSaveable { mutableStateOf<String?>(null) }
     var draftAnswer by rememberSaveable { mutableStateOf("") }
     var attempt by remember { mutableStateOf<TrainingAttempt?>(null) }
+
+    var history by remember(roleId, token, attemptId) { mutableStateOf<List<CaseSubmissionSummary>?>(null) }
+    var historyError by remember(roleId, token, attemptId) { mutableStateOf<String?>(null) }
+    var historyOffset by remember(roleId, token, attemptId) { mutableIntStateOf(0) }
+    var historyNextOffset by remember(roleId, token, attemptId) { mutableStateOf<Int?>(null) }
+    var historyRevision by remember(roleId, token, attemptId) { mutableIntStateOf(0) }
+    var historyLoading by remember(roleId, token, attemptId) { mutableStateOf(false) }
 
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -166,13 +171,21 @@ internal fun PracticalCaseScreen(
         }
     }
 
-    LaunchedEffect(roleId, token, attemptId, historyRevision) {
+    LaunchedEffect(roleId, token, attemptId, historyOffset, historyRevision) {
         if (attemptId == null) {
+            val offset = historyOffset
+            historyLoading = true
             historyError = null
             try {
-                history = api.caseSubmissions(token)
+                val rows = api.caseSubmissions(token, offset, CASE_HISTORY_PAGE_SIZE + 1)
+                val page = rows.take(CASE_HISTORY_PAGE_SIZE)
+                history = if (offset == 0) page else (history.orEmpty() + page).distinctBy { it.id }
+                val nextOffset = offset + page.size
+                historyNextOffset = nextOffset.takeIf { rows.size > page.size && it <= 100_000 }
             } catch (failure: CareerPilotApiException) {
                 if (failure.status == 401) onUnauthorized(failure.message) else historyError = failure.message
+            } finally {
+                historyLoading = false
             }
         }
     }
@@ -239,7 +252,7 @@ internal fun PracticalCaseScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     history?.takeIf { it.isNotEmpty() }?.let { list ->
-                        StatusBadge("${list.size} 条提交", BadgeTone.NEUTRAL)
+                        StatusBadge("已显示 ${list.size} 条", BadgeTone.NEUTRAL)
                     }
                 }
                 if (historyError != null) {
@@ -369,6 +382,17 @@ internal fun PracticalCaseScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+                historyNextOffset?.let { nextOffset ->
+                    if (historyError == null) {
+                        OutlinedButton(
+                            onClick = { historyOffset = nextOffset },
+                            enabled = !busy && !historyLoading && historyOffset != nextOffset,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (historyLoading) "正在加载…" else "加载更多记录")
                         }
                     }
                 }

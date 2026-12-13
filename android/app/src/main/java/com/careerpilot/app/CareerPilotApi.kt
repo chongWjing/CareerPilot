@@ -686,8 +686,8 @@ internal class CareerPilotApi(private val baseUrl: String) {
     suspend fun getAttempt(token: String, attemptId: String): TrainingAttempt =
         request("/attempts/${encodeSegment(attemptId)}", token = token, decode = ::decodeTrainingAttempt)
 
-    suspend fun caseSubmissions(token: String): List<CaseSubmissionSummary> =
-        request("/me/case-submissions", token = token) { body ->
+    suspend fun caseSubmissions(token: String, offset: Int, limit: Int): List<CaseSubmissionSummary> =
+        request("/me/case-submissions?offset=$offset&limit=$limit", token = token) { body ->
             val items = JSONObject(body).getJSONArray("items")
             List(items.length()) { index ->
                 val item = items.getJSONObject(index)

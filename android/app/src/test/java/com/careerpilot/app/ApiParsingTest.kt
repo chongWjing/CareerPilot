@@ -454,6 +454,85 @@ class ApiParsingTest {
         }
     }
 
+    @Test
+    fun summarizeTodayPlan_prioritizesNextPendingCalculatesDurationAndKeepsValidDay() {
+        val tasks = listOf(
+            TrainingTask(
+                id = "t-done",
+                day = 1,
+                skillId = "s1",
+                skillName = "需求拆解",
+                taskType = "study",
+                title = "已完成任务",
+                activity = "完成",
+                minutes = 20,
+                difficulty = "basic",
+                sourcePath = null,
+                status = "completed",
+            ),
+            TrainingTask(
+                id = "t-skip",
+                day = 1,
+                skillId = "s1",
+                skillName = "需求拆解",
+                taskType = "quiz",
+                title = "已跳过测验",
+                activity = "跳过",
+                minutes = 15,
+                difficulty = "medium",
+                sourcePath = null,
+                status = "skipped",
+            ),
+            TrainingTask(
+                id = "t-next",
+                day = 2,
+                skillId = "s2",
+                skillName = "上线指标",
+                taskType = "practical_case",
+                title = "下一步实战任务",
+                activity = "撰写指标",
+                minutes = 25,
+                difficulty = "challenge",
+                sourcePath = null,
+                status = "pending",
+            ),
+            TrainingTask(
+                id = "t-later",
+                day = 3,
+                skillId = "s3",
+                skillName = "风险评估",
+                taskType = "study",
+                title = "后续学习任务",
+                activity = "学习",
+                minutes = 15,
+                difficulty = "basic",
+                sourcePath = null,
+                status = "pending",
+            ),
+        )
+        val plan = TrainingPlan(
+            id = "p-1",
+            roleId = "ai-product-manager",
+            version = 2,
+            dailyMinutes = 30,
+            replanReason = "",
+            tasks = tasks,
+        )
+
+        val dayTwoView = summarizeTodayPlan(plan, selectedDay = 2)
+        assertEquals(listOf(1, 2, 3), dayTwoView.availableDays)
+        assertEquals(2, dayTwoView.effectiveSelectedDay)
+        assertEquals("t-next", dayTwoView.nextPendingTask?.id)
+        assertEquals(40, dayTwoView.remainingMinutes)
+        assertEquals(1, dayTwoView.filteredTasks.size)
+        assertEquals(25, dayTwoView.filteredRemainingMinutes)
+
+        val invalidDayView = summarizeTodayPlan(plan, selectedDay = 9)
+        assertEquals(0, invalidDayView.effectiveSelectedDay)
+        assertEquals(4, invalidDayView.filteredTasks.size)
+        assertEquals(2, invalidDayView.filteredPendingCount)
+    }
+
     private fun readLineAscii(input: InputStream): String? {
         val out = ByteArrayOutputStream()
         while (true) {

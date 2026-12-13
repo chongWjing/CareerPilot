@@ -584,6 +584,10 @@ def test_full_learner_and_admin_lifecycle(tmp_path: Path, monkeypatch) -> None:
             case_id = case_attempt["id"]
             before_review = client.get("/api/v1/me/report", headers=learner_headers).json()
             assert len(before_review["plan_history"]) == 3
+            active_plan = client.get("/api/v1/plans/current", headers=learner_headers).json()["plan"]
+            old_task = next(task for task in active_plan["tasks"] if task["status"] == "pending")
+            old_task_path = f"/api/v1/tasks/{old_task['id']}"
+            assert client.patch(old_task_path, headers=learner_headers, json={"status": "skipped"}).status_code == 200
             queue = client.get("/api/v1/admin/case-submissions", headers=admin_headers).json()
             assert any(item["id"] == case_id and item["answer"] == good_case_answer for item in queue["items"])
             history = client.get("/api/v1/me/case-submissions", headers=learner_headers).json()
@@ -601,6 +605,11 @@ def test_full_learner_and_admin_lifecycle(tmp_path: Path, monkeypatch) -> None:
             learner_result = client.get(f"/api/v1/attempts/{case_id}", headers=learner_headers).json()["result"]
             assert learner_result["grading_mode"] == "human_reviewed" and learner_result["plan"]
             assert learner_result["initial_assessment"]["total_score"] == case_result["total_score"]
+            assert any(
+                task["title"] == old_task["title"] and task["day"] == old_task["day"] and task["status"] == "skipped"
+                for task in learner_result["plan"]["tasks"]
+            )
+            assert client.patch(old_task_path, headers=learner_headers, json={"status": "completed"}).status_code == 409
 
             # Check learning report includes mastery changes, plan history, task counts
             report = client.get("/api/v1/me/report", headers=learner_headers).json()
@@ -1235,9 +1244,12 @@ def test_pagination_bounds_and_edge_guards() -> None:
                         result={
                             "skill_id": "llm-eval-task-dataset",
                             "skill_name": "任务与数据集设计",
-                            "total_score": 3,
-                            "max_score": 5,
-                            "rubric_breakdown": [{"criterion": "覆盖度", "score": 3, "max_score": 5, "feedback": "尚可"}],
+                            "total_score": 123,
+                            "max_score": 205,
+                            "rubric_breakdown": [
+                                {"criterion": f"评分维度 {i}", "score": 3, "max_score": 5, "feedback": "尚可"}
+                                for i in range(1, 42)
+                            ],
                             "suggestions": [],
                             "grading_mode": "rule_pending_review",
                             "mastery_pending": True,
@@ -1294,11 +1306,11 @@ def test_pagination_bounds_and_edge_guards() -> None:
             legacy_review = client.post(
                 f"/api/v1/admin/case-submissions/{legacy_attempt_id}/review",
                 headers=admin_headers,
-                json={"scores": [{"score": 4, "feedback": "复核通过"}], "note": "良好"},
+                json={"scores": [{"score": 4, "feedback": "复核通过"}] * 41, "note": "良好"},
             )
             assert legacy_review.status_code == 200, legacy_review.text
             assert legacy_review.json()["result"]["grading_mode"] == "human_reviewed"
-            assert legacy_review.json()["result"]["total_score"] == 4
+            assert legacy_review.json()["result"]["total_score"] == 164
 
             msg_resp = client.post(
                 f"/api/v1/conversations/{conv_id}/messages",
@@ -1327,4 +1339,246 @@ def test_pagination_bounds_and_edge_guards() -> None:
                 session.execute(delete(Document).where(Document.id.in_(created_doc_ids)))
             if created_batch_ids:
                 session.execute(delete(ImportBatch).where(ImportBatch.id.in_(created_batch_ids)))
+            session.commit()
+
+
+def test_admin_role_counts_and_case_submission_role_filter() -> None:
+    from datetime import timedelta
+
+    from app.main import app as real_app
+
+    learner_api.attempts_by_client.clear()
+    learner_api.attempt_count = 0
+    created_user_ids: list[UUID] = []
+    created_question_ids: list[str] = []
+    created_attempt_ids: list[UUID] = []
+
+    with Session(engine) as session:
+        seed_roles_with_session(session)
+        preexisting_admin_id = session.scalar(select(User.id).where(User.account_role == "admin").limit(1))
+        cfg = load_settings()
+        if preexisting_admin_id is None:
+            admin_email, admin_pw = cfg.admin_email, cfg.admin_password
+            ensure_bootstrap_admin(session)
+            boot_admin = session.scalar(select(User).where(User.email == admin_email))
+            if boot_admin is not None:
+                created_user_ids.append(boot_admin.id)
+        else:
+            admin_email = f"cp31-admin-{uuid4().hex[:8]}@example.com"
+            admin_pw = "Cp31AdminPass123!"
+            admin_user = User(
+                id=uuid4(),
+                email=admin_email,
+                password_hash=learner_api.passwords.hash(admin_pw),
+                account_role="admin",
+            )
+            session.add(admin_user)
+            created_user_ids.append(admin_user.id)
+        session.commit()
+
+    try:
+        with TestClient(real_app) as client:
+            admin_resp = client.post(
+                "/api/v1/admin/auth/login",
+                json={"email": admin_email, "password": admin_pw},
+            )
+            assert admin_resp.status_code == 200, admin_resp.text
+            admin_headers = {"Authorization": f"Bearer {admin_resp.json()['access_token']}"}
+
+            learner_email = f"cp31_filter_{uuid4().hex[:8]}@example.com"
+            reg = client.post("/api/v1/auth/register", json={"email": learner_email, "password": "Cp31LearnerPass123!"})
+            assert reg.status_code == 201, reg.text
+            with Session(engine) as session:
+                learner_user = session.scalar(select(User).where(User.email == learner_email))
+                assert learner_user is not None
+                learner_id = learner_user.id
+                created_user_ids.append(learner_id)
+
+            base_roles = {
+                item["id"]: item
+                for item in client.get("/api/v1/admin/roles", headers=admin_headers).json()["items"]
+            }
+            assert "ai-product-manager" in base_roles
+            assert "llm-evaluation-engineer" in base_roles
+            aipm_base = base_roles["ai-product-manager"]
+
+            # Create a draft question and approve it, checking draft/approved counts
+            draft_q = client.post(
+                "/api/v1/admin/questions",
+                headers=admin_headers,
+                json={
+                    "role_id": "ai-product-manager",
+                    "skill_id": "ai-pm-requirements-discovery",
+                    "question_type": "mcq",
+                    "difficulty": "basic",
+                    "prompt": "CP-31 草稿计数测试题目",
+                    "options": [{"id": "A", "text": "选项A"}, {"id": "B", "text": "选项B"}],
+                    "correct_option_id": "A",
+                    "explanation": "解析",
+                    "review_status": "draft",
+                },
+            )
+            assert draft_q.status_code == 201, draft_q.text
+            created_question_ids.append(draft_q.json()["id"])
+
+            after_draft = {
+                item["id"]: item
+                for item in client.get("/api/v1/admin/roles", headers=admin_headers).json()["items"]
+            }["ai-product-manager"]
+            assert after_draft["question_count"] == aipm_base["question_count"] + 1
+            assert after_draft["draft_question_count"] == aipm_base["draft_question_count"] + 1
+            assert after_draft["pending_question_count"] == aipm_base["pending_question_count"] + 1
+            assert after_draft["approved_question_count"] == aipm_base["approved_question_count"]
+
+            approve_q = client.patch(
+                f"/api/v1/admin/questions/{draft_q.json()['id']}",
+                headers=admin_headers,
+                json={"review_status": "approved"},
+            )
+            assert approve_q.status_code == 200, approve_q.text
+
+            after_approve = {
+                item["id"]: item
+                for item in client.get("/api/v1/admin/roles", headers=admin_headers).json()["items"]
+            }["ai-product-manager"]
+            assert after_approve["draft_question_count"] == aipm_base["draft_question_count"]
+            assert after_approve["approved_question_count"] == aipm_base["approved_question_count"] + 1
+
+            # Seed 22 newer ai-product-manager submissions + 2 older llm-evaluation-engineer submissions
+            # so filtering by role_id before pagination is provably tested beyond page_size=20.
+            now = datetime.now(UTC)
+            llm_ids: list[UUID] = []
+            with Session(engine) as session:
+                for idx in range(2):
+                    aid = uuid4()
+                    created_attempt_ids.append(aid)
+                    llm_ids.append(aid)
+                    session.add(
+                        DiagnosticAttempt(
+                            id=aid,
+                            user_id=learner_id,
+                            role_id="llm-evaluation-engineer",
+                            kind="practical_case",
+                            start_key=uuid4(),
+                            questions=[{
+                                "id": f"llm-case-{idx}",
+                                "skill_id": "llm-eval-task-dataset",
+                                "prompt": f"评测工程师实战 {idx}",
+                            }],
+                            submit_key=uuid4(),
+                            answers={f"llm-case-{idx}": f"评测回答 {idx}"},
+                            result={
+                                "skill_id": "llm-eval-task-dataset",
+                                "skill_name": "任务与数据集设计",
+                                "total_score": 12,
+                                "max_score": 20,
+                                "rubric_breakdown": [
+                                    {"criterion": "覆盖度", "score": 12, "max_score": 20, "feedback": "初评"}
+                                ],
+                                "suggestions": [],
+                                "grading_mode": "rule_pending_review",
+                                "mastery_pending": False,
+                            },
+                            submitted_at=now - timedelta(minutes=10 + idx),
+                        )
+                    )
+                for idx in range(22):
+                    aid = uuid4()
+                    created_attempt_ids.append(aid)
+                    session.add(
+                        DiagnosticAttempt(
+                            id=aid,
+                            user_id=learner_id,
+                            role_id="ai-product-manager",
+                            kind="practical_case",
+                            start_key=uuid4(),
+                            questions=[{
+                                "id": f"aipm-case-{idx}",
+                                "skill_id": "ai-pm-requirements-discovery",
+                                "prompt": f"产品经理实战 {idx}",
+                            }],
+                            submit_key=uuid4(),
+                            answers={f"aipm-case-{idx}": f"产品回答 {idx}"},
+                            result={
+                                "skill_id": "ai-pm-requirements-discovery",
+                                "skill_name": "场景与需求拆解",
+                                "total_score": 10,
+                                "max_score": 20,
+                                "rubric_breakdown": [
+                                    {"criterion": "需求拆解", "score": 10, "max_score": 20, "feedback": "初评"}
+                                ],
+                                "suggestions": [],
+                                "grading_mode": "rule_pending_review",
+                                "mastery_pending": False,
+                            },
+                            submitted_at=now - timedelta(seconds=idx),
+                        )
+                    )
+                session.commit()
+
+            roles_with_pending = {
+                item["id"]: item
+                for item in client.get("/api/v1/admin/roles", headers=admin_headers).json()["items"]
+            }
+            assert (
+                roles_with_pending["ai-product-manager"]["pending_case_review_count"]
+                == aipm_base["pending_case_review_count"] + 22
+            )
+            assert (
+                roles_with_pending["llm-evaluation-engineer"]["pending_case_review_count"]
+                == base_roles["llm-evaluation-engineer"]["pending_case_review_count"] + 2
+            )
+
+            # Unfiltered page 1 contains the 20 newest items (all ai-product-manager)
+            unfiltered = client.get("/api/v1/admin/case-submissions?status=pending", headers=admin_headers)
+            assert unfiltered.status_code == 200
+            assert len(unfiltered.json()["items"]) == 20
+            assert unfiltered.json()["has_more"] is True
+            assert all(item["role_id"] == "ai-product-manager" for item in unfiltered.json()["items"])
+
+            # Filtered query isolates llm-evaluation-engineer BEFORE pagination
+            filtered = client.get(
+                "/api/v1/admin/case-submissions?status=pending&role_id=llm-evaluation-engineer",
+                headers=admin_headers,
+            )
+            assert filtered.status_code == 200
+            filtered_items = filtered.json()["items"]
+            assert len(filtered_items) >= 2
+            assert all(item["role_id"] == "llm-evaluation-engineer" for item in filtered_items)
+            assert {item["id"] for item in filtered_items} >= {str(i) for i in llm_ids}
+
+            # Reviewing one llm submission decrements its pending count and appears under status=reviewed&role_id=...
+            review_target = llm_ids[0]
+            review_resp = client.post(
+                f"/api/v1/admin/case-submissions/{review_target}/review",
+                headers=admin_headers,
+                json={"scores": [{"score": 16, "feedback": "复核达标"}], "note": "CP-31 验证"},
+            )
+            assert review_resp.status_code == 200, review_resp.text
+
+            roles_after_review = {
+                item["id"]: item
+                for item in client.get("/api/v1/admin/roles", headers=admin_headers).json()["items"]
+            }
+            assert (
+                roles_after_review["llm-evaluation-engineer"]["pending_case_review_count"]
+                == roles_with_pending["llm-evaluation-engineer"]["pending_case_review_count"] - 1
+            )
+
+            reviewed_filtered = client.get(
+                "/api/v1/admin/case-submissions?status=reviewed&role_id=llm-evaluation-engineer",
+                headers=admin_headers,
+            )
+            assert reviewed_filtered.status_code == 200
+            reviewed_items = reviewed_filtered.json()["items"]
+            assert all(item["role_id"] == "llm-evaluation-engineer" for item in reviewed_items)
+            assert any(item["id"] == str(review_target) for item in reviewed_items)
+    finally:
+        with Session(engine) as session:
+            if created_attempt_ids:
+                session.execute(delete(DiagnosticAttempt).where(DiagnosticAttempt.id.in_(created_attempt_ids)))
+            if created_question_ids:
+                session.execute(delete(Question).where(Question.id.in_(created_question_ids)))
+            if created_user_ids:
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
             session.commit()

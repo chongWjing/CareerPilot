@@ -56,6 +56,42 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+internal data class TodayPlanOverview(
+    val availableDays: List<Int>,
+    val effectiveSelectedDay: Int,
+    val nextPendingTask: TrainingTask?,
+    val remainingMinutes: Int,
+    val filteredTasks: List<TrainingTask>,
+    val filteredPendingCount: Int,
+    val filteredRemainingMinutes: Int,
+)
+
+internal fun summarizeTodayPlan(plan: TrainingPlan, selectedDay: Int): TodayPlanOverview {
+    val availableDays = plan.tasks.map { it.day }.distinct().sorted()
+    val effectiveSelectedDay =
+        if (selectedDay == 0 || selectedDay in availableDays) selectedDay else 0
+    val sortedPending = plan.tasks
+        .filter { it.status == "pending" }
+        .sortedBy { it.day }
+    val nextPendingTask = sortedPending.firstOrNull()
+    val remainingMinutes = sortedPending.sumOf { it.minutes.coerceAtLeast(0) }
+    val filteredTasks = if (effectiveSelectedDay == 0) {
+        plan.tasks
+    } else {
+        plan.tasks.filter { it.day == effectiveSelectedDay }
+    }
+    val filteredPending = filteredTasks.filter { it.status == "pending" }
+    return TodayPlanOverview(
+        availableDays = availableDays,
+        effectiveSelectedDay = effectiveSelectedDay,
+        nextPendingTask = nextPendingTask,
+        remainingMinutes = remainingMinutes,
+        filteredTasks = filteredTasks,
+        filteredPendingCount = filteredPending.size,
+        filteredRemainingMinutes = filteredPending.sumOf { it.minutes.coerceAtLeast(0) },
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TodayScreen(
@@ -64,6 +100,8 @@ internal fun TodayScreen(
     profile: LearningProfile,
     roleName: String,
     dataVersion: Int,
+    selectedDay: Int,
+    onSelectDay: (Int) -> Unit,
     onDataChanged: () -> Unit,
     onGoDiagnostic: () -> Unit,
     onStartTask: (TrainingTask) -> Unit,
@@ -71,12 +109,14 @@ internal fun TodayScreen(
 ) {
     val scope = rememberCoroutineScope()
     var reloadKey by remember { mutableIntStateOf(0) }
+    var loadedRoleId by remember { mutableStateOf<String?>(null) }
     var planState by remember { mutableStateOf<LoadState<TrainingPlan?>>(LoadState.Loading) }
-    var selectedDay by rememberSaveable { mutableIntStateOf(0) }
+    var syncing by remember { mutableStateOf(false) }
     var busyTaskId by remember { mutableStateOf<String?>(null) }
-    var actionError by remember { mutableStateOf<String?>(null) }
+    var actionError by remember(profile.roleId) { mutableStateOf<String?>(null) }
     var showReplanDialog by rememberSaveable { mutableStateOf(false) }
     var replanBusy by remember { mutableStateOf(false) }
+    var replanError by remember { mutableStateOf<String?>(null) }
 
     fun changeTaskStatus(taskId: String, nextStatus: String) {
         busyTaskId = taskId
@@ -96,8 +136,12 @@ internal fun TodayScreen(
                 }
                 onDataChanged()
             } catch (failure: CareerPilotApiException) {
-                if (failure.status == 401) onUnauthorized(failure.message)
-                else actionError = failure.message
+                if (failure.status == 401) {
+                    onUnauthorized(failure.message)
+                } else {
+                    actionError = failure.message
+                    if (failure.status == 409) reloadKey++
+                }
             } finally {
                 busyTaskId = null
             }
@@ -105,37 +149,69 @@ internal fun TodayScreen(
     }
 
     LaunchedEffect(profile.roleId, dataVersion, reloadKey) {
-        planState = LoadState.Loading
-        actionError = null
-        planState = try {
-            LoadState.Loaded(api.currentPlan(token))
+        val hasVisiblePlanForRole = loadedRoleId == profile.roleId && planState is LoadState.Loaded
+        if (hasVisiblePlanForRole) {
+            syncing = true
+        } else {
+            planState = LoadState.Loading
+        }
+        try {
+            val fetched = api.currentPlan(token)
+            loadedRoleId = profile.roleId
+            planState = LoadState.Loaded(fetched)
         } catch (failure: CareerPilotApiException) {
             if (failure.status == 401) {
                 onUnauthorized(failure.message)
                 return@LaunchedEffect
             }
-            LoadState.Failed(failure.message)
+            if (hasVisiblePlanForRole) {
+                actionError = failure.message
+            } else {
+                planState = LoadState.Failed(failure.message)
+            }
+        } finally {
+            syncing = false
+        }
+    }
+
+    val loadedPlan = (planState as? LoadState.Loaded)?.data
+    val planOverview = remember(loadedPlan, selectedDay) {
+        loadedPlan?.let { summarizeTodayPlan(it, selectedDay) }
+    }
+    LaunchedEffect(planOverview?.effectiveSelectedDay) {
+        val validDay = planOverview?.effectiveSelectedDay
+        if (validDay != null && validDay != selectedDay) {
+            onSelectDay(validDay)
         }
     }
 
     if (showReplanDialog) {
-        val currentMinutes = (planState as? LoadState.Loaded)?.data?.dailyMinutes ?: profile.dailyMinutes
+        val currentMinutes = loadedPlan?.dailyMinutes ?: profile.dailyMinutes
         ReplanDialog(
             initialMinutes = currentMinutes,
             busy = replanBusy,
-            onDismiss = { if (!replanBusy) showReplanDialog = false },
+            errorMessage = replanError,
+            onClearError = { replanError = null },
+            onDismiss = {
+                if (!replanBusy) {
+                    replanError = null
+                    showReplanDialog = false
+                }
+            },
             onConfirm = { newMinutes, reason ->
                 replanBusy = true
+                replanError = null
                 actionError = null
                 scope.launch {
                     try {
                         val updated = api.recalculatePlan(token, newMinutes, reason)
+                        loadedRoleId = profile.roleId
                         planState = LoadState.Loaded(updated)
                         showReplanDialog = false
                         onDataChanged()
                     } catch (failure: CareerPilotApiException) {
                         if (failure.status == 401) onUnauthorized(failure.message)
-                        else actionError = failure.message
+                        else replanError = failure.message
                     } finally {
                         replanBusy = false
                     }
@@ -207,13 +283,11 @@ internal fun TodayScreen(
                         )
                     }
                 } else {
+                    val overview = planOverview ?: summarizeTodayPlan(plan, selectedDay)
                     val completedCount = plan.tasks.count { it.status == "completed" }
                     val totalCount = plan.tasks.size.coerceAtLeast(1)
                     val progress = completedCount.toFloat() / totalCount.toFloat()
-                    val availableDays = plan.tasks.map { it.day }.distinct().sorted()
-                    if (selectedDay != 0 && selectedDay !in availableDays) {
-                        selectedDay = 0
-                    }
+                    val availableDays = overview.availableDays
 
                     item {
                         HeroBannerCard(modifier = Modifier.fillMaxWidth()) {
@@ -234,10 +308,17 @@ internal fun TodayScreen(
                                             color = cp.heroOnSurface,
                                         )
                                         Text(
-                                            "$completedCount / ${plan.tasks.size} 项已完成",
+                                            "$completedCount / ${plan.tasks.size} 项已完成 · 待办预计 ${overview.remainingMinutes} 分钟",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = cp.heroMuted,
                                         )
+                                        if (syncing) {
+                                            Text(
+                                                "正在核对最新任务状态…",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = cp.heroAccent,
+                                            )
+                                        }
                                         if (plan.replanReason.isNotBlank()) {
                                             Text(
                                                 "重排依据：${plan.replanReason}",
@@ -256,7 +337,10 @@ internal fun TodayScreen(
                                 }
 
                                 Surface(
-                                    onClick = { showReplanDialog = true },
+                                    onClick = {
+                                        replanError = null
+                                        showReplanDialog = true
+                                    },
                                     enabled = !replanBusy && busyTaskId == null,
                                     shape = RoundedCornerShape(12.dp),
                                     color = Color.White.copy(alpha = 0.12f),
@@ -286,42 +370,150 @@ internal fun TodayScreen(
                         }
                     }
 
-                    if (availableDays.isNotEmpty()) {
+                    val nextTask = overview.nextPendingTask
+                    if (nextTask != null) {
                         item {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                item {
-                                    FilterChip(
-                                        selected = selectedDay == 0,
-                                        onClick = { selectedDay = 0 },
-                                        shape = CircleShape,
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = scheme.primaryContainer,
-                                            selectedLabelColor = scheme.onPrimaryContainer,
-                                        ),
-                                        label = { Text("全部 (${plan.tasks.size})") },
+                            SurfaceCard(
+                                modifier = Modifier.fillMaxWidth().animateContentSize(),
+                                borderColor = scheme.primary.copy(alpha = 0.35f),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            "下一项待办",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = scheme.primary,
+                                        )
+                                        StatusBadge("预计 ${nextTask.minutes} 分钟", BadgeTone.WARNING)
+                                    }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        StatusBadge("第 ${nextTask.day} 天", BadgeTone.NEUTRAL)
+                                        StatusBadge(formatTaskTypeLabel(nextTask.taskType), BadgeTone.PRIMARY)
+                                        StatusBadge(nextTask.skillName, BadgeTone.NEUTRAL)
+                                    }
+                                    Text(
+                                        nextTask.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Button(
+                                            enabled = busyTaskId == null && nextTask.id.isNotBlank(),
+                                            shape = RoundedCornerShape(10.dp),
+                                            onClick = { onStartTask(nextTask) },
+                                        ) {
+                                            Text("立即开始", maxLines = 1)
+                                        }
+                                        if (nextTask.id.isNotBlank()) {
+                                            OutlinedButton(
+                                                enabled = busyTaskId == null,
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(1.dp, cp.cardBorder),
+                                                onClick = { changeTaskStatus(nextTask.id, "completed") },
+                                            ) {
+                                                Text(
+                                                    if (busyTaskId == nextTask.id) "更新中…" else "标记完成",
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                        if (overview.effectiveSelectedDay != 0 &&
+                                            overview.effectiveSelectedDay != nextTask.day
+                                        ) {
+                                            TextButton(
+                                                onClick = { onSelectDay(nextTask.day) },
+                                            ) {
+                                                Text("定位第 ${nextTask.day} 天", maxLines = 1)
+                                            }
+                                        }
+                                    }
                                 }
-                                items(availableDays) { day ->
-                                    FilterChip(
-                                        selected = selectedDay == day,
-                                        onClick = { selectedDay = day },
-                                        shape = CircleShape,
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = scheme.primaryContainer,
-                                            selectedLabelColor = scheme.onPrimaryContainer,
-                                        ),
-                                        label = { Text("第 $day 天") },
-                                    )
+                            }
+                        }
+                    } else if (plan.tasks.isNotEmpty()) {
+                        item {
+                            SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "当前计划已全部处理",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            "可结合最新能力短板重排计划或复盘错题本。",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    StatusBadge("0 分钟待办", BadgeTone.SUCCESS)
                                 }
                             }
                         }
                     }
 
-                    val filteredTasks = if (selectedDay == 0) {
-                        plan.tasks
-                    } else {
-                        plan.tasks.filter { it.day == selectedDay }
+                    if (availableDays.isNotEmpty()) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    item {
+                                        FilterChip(
+                                            selected = overview.effectiveSelectedDay == 0,
+                                            onClick = { onSelectDay(0) },
+                                            shape = CircleShape,
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = scheme.primaryContainer,
+                                                selectedLabelColor = scheme.onPrimaryContainer,
+                                            ),
+                                            label = { Text("全部 (${plan.tasks.size})") },
+                                        )
+                                    }
+                                    items(availableDays) { day ->
+                                        FilterChip(
+                                            selected = overview.effectiveSelectedDay == day,
+                                            onClick = { onSelectDay(day) },
+                                            shape = CircleShape,
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = scheme.primaryContainer,
+                                                selectedLabelColor = scheme.onPrimaryContainer,
+                                            ),
+                                            label = { Text("第 $day 天") },
+                                        )
+                                    }
+                                }
+                                Text(
+                                    if (overview.effectiveSelectedDay == 0) {
+                                        "全部共 ${overview.filteredTasks.size} 项 · ${overview.filteredPendingCount} 项待办（约 ${overview.filteredRemainingMinutes} 分钟）"
+                                    } else {
+                                        "第 ${overview.effectiveSelectedDay} 天共 ${overview.filteredTasks.size} 项 · ${overview.filteredPendingCount} 项待办（约 ${overview.filteredRemainingMinutes} 分钟）"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
+
+                    val filteredTasks = overview.filteredTasks
 
                     if (filteredTasks.isEmpty()) {
                         item {
@@ -381,7 +573,7 @@ internal fun TodayScreen(
                                                 modifier = Modifier.size(14.dp),
                                             )
                                             Text(
-                                                "${task.skillName} · ${task.minutes} 分钟",
+                                                "${task.skillName} · 预计 ${task.minutes} 分钟",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = scheme.onSurfaceVariant,
                                             )
@@ -406,16 +598,17 @@ internal fun TodayScreen(
                                                 )
                                             }
                                         }
-                                        Row(
+                                        FlowRow(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
                                             Button(
                                                 enabled = busyTaskId == null && task.id.isNotBlank(),
                                                 shape = RoundedCornerShape(10.dp),
                                                 onClick = { onStartTask(task) },
                                             ) {
-                                                Text("开始训练")
+                                                Text("开始训练", maxLines = 1)
                                             }
                                             if (task.id.isNotBlank()) {
                                                 if (task.status == "pending") {
@@ -425,12 +618,15 @@ internal fun TodayScreen(
                                                         border = BorderStroke(1.dp, cp.cardBorder),
                                                         onClick = { changeTaskStatus(task.id, "completed") },
                                                     ) {
-                                                        Text(if (isUpdating) "更新中…" else "标记完成")
+                                                        Text(
+                                                            if (isUpdating) "更新中…" else "标记完成",
+                                                            maxLines = 1,
+                                                        )
                                                     }
                                                     TextButton(
                                                         enabled = busyTaskId == null,
                                                         onClick = { changeTaskStatus(task.id, "skipped") },
-                                                    ) { Text("跳过") }
+                                                    ) { Text("跳过", maxLines = 1) }
                                                 } else {
                                                     OutlinedButton(
                                                         enabled = busyTaskId == null,
@@ -438,7 +634,10 @@ internal fun TodayScreen(
                                                         border = BorderStroke(1.dp, cp.cardBorder),
                                                         onClick = { changeTaskStatus(task.id, "pending") },
                                                     ) {
-                                                        Text(if (isUpdating) "更新中…" else "恢复待办")
+                                                        Text(
+                                                            if (isUpdating) "更新中…" else "恢复待办",
+                                                            maxLines = 1,
+                                                        )
                                                     }
                                                 }
                                             }
@@ -458,6 +657,8 @@ internal fun TodayScreen(
 private fun ReplanDialog(
     initialMinutes: Int,
     busy: Boolean,
+    errorMessage: String?,
+    onClearError: () -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (Int, String?) -> Unit,
 ) {
@@ -475,13 +676,19 @@ private fun ReplanDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "系统会保留已完成任务，按当前掌握度缺口与新时长重新编排未完成任务。",
+                    "系统会保留已完成与已跳过任务，按当前掌握度缺口与新时长重新编排未完成任务。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                errorMessage?.let { msg ->
+                    ErrorBanner(msg, onDismiss = onClearError)
+                }
                 OutlinedTextField(
                     value = minutesInput,
-                    onValueChange = { minutesInput = it.filter { c -> c in '0'..'9' }.take(3) },
+                    onValueChange = {
+                        onClearError()
+                        minutesInput = it.filter { c -> c in '0'..'9' }.take(3)
+                    },
                     label = { Text("每日学习分钟数（5–480）") },
                     singleLine = true,
                     enabled = !busy,
@@ -491,7 +698,10 @@ private fun ReplanDialog(
                 )
                 OutlinedTextField(
                     value = reasonInput,
-                    onValueChange = { reasonInput = it.take(120) },
+                    onValueChange = {
+                        onClearError()
+                        reasonInput = it.take(120)
+                    },
                     label = { Text("调整原因（选填）") },
                     placeholder = { Text("例如：工作日时间压缩，优先补齐上线指标") },
                     maxLines = 3,
