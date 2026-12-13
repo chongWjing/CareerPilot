@@ -259,12 +259,12 @@ def test_full_learner_and_admin_lifecycle(tmp_path: Path, monkeypatch) -> None:
             #    requirements-discovery: 0/2 (0.0), feature-design: 1/2 (0.5),
             #    quality-and-risk: 1/2 (0.5), launch-metrics: 2/2 (1.0)
             diag_answers = {
-                "ai-pm-pilot-01": "b",  # wrong (correct: a)
-                "ai-pm-pilot-02": "a",  # wrong (correct: c)
-                "ai-pm-pilot-03": "b",  # right
-                "ai-pm-pilot-04": "a",  # wrong (correct: d)
-                "ai-pm-pilot-05": "a",  # right
-                "ai-pm-pilot-06": "a",  # wrong (correct: d)
+                "ai-pm-pilot-01": "b",  # wrong (correct: d)
+                "ai-pm-pilot-02": "b",  # wrong (correct: a)
+                "ai-pm-pilot-03": "c",  # right
+                "ai-pm-pilot-04": "a",  # wrong (correct: b)
+                "ai-pm-pilot-05": "d",  # right
+                "ai-pm-pilot-06": "b",  # wrong (correct: a)
                 "ai-pm-pilot-07": "c",  # right
                 "ai-pm-pilot-08": "b",  # right
             }
@@ -397,7 +397,7 @@ def test_full_learner_and_admin_lifecycle(tmp_path: Path, monkeypatch) -> None:
             assert "ai-pm-pilot-01" in quiz_qids and "ai-pm-pilot-02" in quiz_qids
 
             # Answer all assembled quiz questions correctly
-            known_correct = {"ai-pm-pilot-01": "a", "ai-pm-pilot-02": "c"}
+            known_correct = {"ai-pm-pilot-01": "d", "ai-pm-pilot-02": "a"}
             with Session(engine) as session:
                 for qid_row, ans_row in session.execute(
                     select(Question.id, Question.correct_option_id).where(Question.id.in_(quiz_qids))
