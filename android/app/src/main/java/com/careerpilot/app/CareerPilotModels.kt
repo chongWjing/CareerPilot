@@ -74,6 +74,29 @@ internal data class MistakeItem(
     val errorTags: List<String>,
     val resolved: Boolean,
     val createdAt: String,
+    val stabilityDays: Double = 0.4,
+    val difficulty: Double = 5.5,
+    val retrievability: Double = 1.0,
+    val reps: Int = 0,
+    val lapses: Int = 1,
+    val nextReviewAt: String? = null,
+    val dueForReview: Boolean = !resolved,
+)
+
+internal data class TutorContextWeakSkill(
+    val skillId: String,
+    val skillName: String,
+    val score: Double,
+    val targetMastery: Double,
+)
+
+internal data class TutorContextSummary(
+    val roleId: String,
+    val weakSkills: List<TutorContextWeakSkill>,
+    val errorFocus: List<String>,
+    val dueMistakeCount: Int,
+    val nextTaskTitle: String?,
+    val suggestedPrompts: List<String>,
 )
 
 internal data class TrainingTask(

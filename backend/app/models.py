@@ -7,7 +7,9 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
+    Integer,
     Numeric,
     String,
     Text,
@@ -250,6 +252,12 @@ class MistakeEntry(Base):
     explanation: Mapped[str] = mapped_column(Text)
     error_tags: Mapped[list[str]] = mapped_column(JSON)
     resolved: Mapped[bool] = mapped_column(Boolean)
+    stability: Mapped[float] = mapped_column(Float, default=0.4)
+    difficulty: Mapped[float] = mapped_column(Float, default=5.5)
+    reps: Mapped[int] = mapped_column(Integer, default=0)
+    lapses: Mapped[int] = mapped_column(Integer, default=1)
+    last_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    next_review_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 

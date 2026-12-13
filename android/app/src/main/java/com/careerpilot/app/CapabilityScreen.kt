@@ -66,6 +66,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -82,6 +83,7 @@ internal fun CapabilityScreen(
     requestedSection: Int?,
     onSectionConsumed: () -> Unit,
     onGoDiagnostic: () -> Unit,
+    onAskTutor: (String) -> Unit = {},
     onUnauthorized: suspend (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -455,10 +457,21 @@ internal fun CapabilityScreen(
                                             ) {
                                                 if (item.skillName.isNotBlank()) StatusBadge(item.skillName, BadgeTone.PRIMARY)
                                                 StatusBadge(
-                                                    if (item.resolved) "已解决" else "待复习",
-                                                    if (item.resolved) BadgeTone.SUCCESS else BadgeTone.WARNING,
+                                                    if (item.dueForReview && item.resolved) "到期复训" else if (item.resolved) "已解决" else "待复习",
+                                                    if (item.dueForReview) BadgeTone.WARNING else if (item.resolved) BadgeTone.SUCCESS else BadgeTone.WARNING,
                                                     showDot = true,
                                                 )
+                                                val retentionPct = (item.retrievability * 100.0).roundToInt().coerceIn(0, 100)
+                                                StatusBadge("记忆保持 $retentionPct%", BadgeTone.NEUTRAL)
+                                                if (item.stabilityDays >= 1.0) {
+                                                    StatusBadge(
+                                                        "稳定 ${String.format(Locale.US, "%.1f", item.stabilityDays)}天",
+                                                        BadgeTone.NEUTRAL,
+                                                    )
+                                                }
+                                                if (item.lapses > 1) {
+                                                    StatusBadge("复错 ${item.lapses}次", BadgeTone.ERROR)
+                                                }
                                                 item.errorTags.forEach { tag -> StatusBadge(tag, BadgeTone.NEUTRAL) }
                                             }
                                             Text(
@@ -498,22 +511,49 @@ internal fun CapabilityScreen(
                                                 )
                                             }
                                             val updating = busyMistakeId == item.id
-                                            if (item.resolved) {
+                                            val tagsPart = if (item.errorTags.isNotEmpty()) {
+                                                "（错因标签：${item.errorTags.joinToString("、")}）"
+                                            } else {
+                                                ""
+                                            }
+                                            val tutorPrompt = buildString {
+                                                append("我在")
+                                                if (item.skillName.isNotBlank()) append("「${item.skillName}」")
+                                                append("做错了这道题")
+                                                append(tagsPart)
+                                                append("：「${item.prompt.take(90)}」。我误选了「${item.selectedAnswer}」，")
+                                                append("请结合岗位资料对比「${item.correctAnswer}」讲解易混点和判断步骤。")
+                                            }
+                                            FlowRow(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                if (item.resolved) {
+                                                    OutlinedButton(
+                                                        enabled = busyMistakeId == null,
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        border = BorderStroke(1.dp, cp.cardBorder),
+                                                        onClick = { toggleMistakeResolved(item) },
+                                                    ) {
+                                                        Text(if (updating) "更新中…" else "恢复待复习", maxLines = 1)
+                                                    }
+                                                } else {
+                                                    Button(
+                                                        enabled = busyMistakeId == null,
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        onClick = { toggleMistakeResolved(item) },
+                                                    ) {
+                                                        Text(if (updating) "更新中…" else "标记已解决", maxLines = 1)
+                                                    }
+                                                }
                                                 OutlinedButton(
                                                     enabled = busyMistakeId == null,
                                                     shape = RoundedCornerShape(10.dp),
                                                     border = BorderStroke(1.dp, cp.cardBorder),
-                                                    onClick = { toggleMistakeResolved(item) },
+                                                    onClick = { onAskTutor(tutorPrompt) },
                                                 ) {
-                                                    Text(if (updating) "更新中…" else "恢复待复习")
-                                                }
-                                            } else {
-                                                Button(
-                                                    enabled = busyMistakeId == null,
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    onClick = { toggleMistakeResolved(item) },
-                                                ) {
-                                                    Text(if (updating) "更新中…" else "标记已解决")
+                                                    Text("问助教补救", maxLines = 1)
                                                 }
                                             }
                                         }

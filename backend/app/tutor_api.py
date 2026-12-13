@@ -18,13 +18,21 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import engine
+from app.diagnostic_feedback import summarize_error_focus
+from app.fsrs_scheduler import is_due_for_review
 from app.learner_api import CurrentSession, DatabaseSession
 from app.llm_client import LLMNotConfiguredError, get_llm_client
 from app.models import (
     Conversation,
     ConversationMessage,
     LearningProfile,
+    MistakeEntry,
     Role,
+    RoleSkill,
+    Skill,
+    SkillMastery,
+    TrainingPlan,
+    TrainingTask,
 )
 from app.rag_hybrid import search_role_knowledge
 
@@ -143,10 +151,164 @@ def _finalize_assistant_message(
             conv.updated_at = datetime.now(UTC)
 
 
+def _default_tutor_prompts(role_id: str) -> list[str]:
+    if "eval" in role_id.lower() or "llm" in role_id.lower():
+        return [
+            "如何设计覆盖幻觉、拒答边界和推理鲁棒性的大模型评测集？",
+            "模型对比实验中，如何减少人工与 LLM-as-a-Judge 的评分偏误？",
+            "回归评测通过率下降时，应该按什么顺序定位问题？",
+        ]
+    return [
+        "如何把业务场景拆解为可验证的 AI 产品验收条件？",
+        "上线后一次解决率和引用有效性同时下降应该先查什么？",
+        "AI 功能面对高不确定性时，降级与人工接管边界该怎么设计？",
+    ]
+
+
+def _build_learner_memory_context(
+    session: Session,
+    *,
+    user_id: UUID,
+    role_id: str,
+    profile: LearningProfile | None,
+) -> dict[str, Any]:
+    """Assemble DeepTutor-inspired 3-layer learner memory scoped strictly to (user_id, role_id)."""
+    now = datetime.now(UTC)
+
+    # Layer 2a: weak skills from SkillMastery vs RoleSkill targets
+    mastery_rows = session.execute(
+        select(SkillMastery, RoleSkill, Skill.name)
+        .join(
+            RoleSkill,
+            (RoleSkill.role_id == SkillMastery.role_id) & (RoleSkill.skill_id == SkillMastery.skill_id),
+        )
+        .join(Skill, Skill.id == SkillMastery.skill_id)
+        .where(SkillMastery.user_id == user_id, SkillMastery.role_id == role_id)
+    ).all()
+    weak_candidates: list[tuple[float, dict[str, Any]]] = []
+    for mastery, role_skill, skill_name in mastery_rows:
+        score = float(mastery.score)
+        target = float(role_skill.target_mastery)
+        if score < target:
+            weak_candidates.append(
+                (
+                    target - score,
+                    {
+                        "skill_id": mastery.skill_id,
+                        "skill_name": skill_name,
+                        "score": round(score, 3),
+                        "target_mastery": round(target, 3),
+                    },
+                )
+            )
+    weak_candidates.sort(key=lambda item: (-item[0], item[1]["skill_id"]))
+    weak_skills = [item[1] for item in weak_candidates[:2]]
+
+    # Layer 2b: next pending training task in active plan for this role
+    next_task: dict[str, Any] | None = None
+    active_plan = session.scalar(
+        select(TrainingPlan)
+        .where(
+            TrainingPlan.user_id == user_id,
+            TrainingPlan.role_id == role_id,
+            TrainingPlan.active.is_(True),
+        )
+        .order_by(TrainingPlan.version.desc(), TrainingPlan.created_at.desc())
+        .limit(1)
+    )
+    if active_plan is not None:
+        task_row = session.execute(
+            select(TrainingTask, Skill.name)
+            .join(Skill, Skill.id == TrainingTask.skill_id)
+            .where(TrainingTask.plan_id == active_plan.id, TrainingTask.status == "pending")
+            .order_by(TrainingTask.day.asc(), TrainingTask.id.asc())
+            .limit(1)
+        ).one_or_none()
+        if task_row is not None:
+            task, task_skill_name = task_row
+            next_task = {
+                "id": str(task.id),
+                "day": int(task.day),
+                "title": task.title,
+                "skill_id": task.skill_id,
+                "skill_name": task_skill_name,
+                "minutes": int(task.minutes),
+            }
+
+    # Layer 3: recurring mistake focus + due FSRS count + role-matching profile
+    mistake_rows = list(
+        session.scalars(
+            select(MistakeEntry).where(
+                MistakeEntry.user_id == user_id,
+                MistakeEntry.role_id == role_id,
+            )
+        )
+    )
+    due_mistakes = [
+        row
+        for row in mistake_rows
+        if is_due_for_review(row.resolved, row.next_review_at, now)
+    ]
+    due_mistake_count = len(due_mistakes)
+    raw_error_focus = summarize_error_focus(
+        (row.error_tags or []) for row in due_mistakes
+    )
+    error_focus = [str(item["tag"]) for item in raw_error_focus if item.get("tag")]
+
+    lines: list[str] = []
+    if profile is not None and profile.role_id == role_id:
+        pref_suffix = f"，偏好={profile.preferences}" if profile.preferences else ""
+        lines.append(
+            f"- 长期画像：水平={profile.level}，目标={profile.goal}，每日预算={profile.daily_minutes}分钟{pref_suffix}"
+        )
+    if weak_skills:
+        weak_text = "；".join(
+            f"{item['skill_name']}({round(item['score'] * 100)}%/{round(item['target_mastery'] * 100)}%)"
+            for item in weak_skills
+        )
+        lines.append(f"- 当前薄弱项：{weak_text}")
+    if error_focus or due_mistake_count > 0:
+        focus_text = "、".join(error_focus) if error_focus else "概念巩固"
+        lines.append(f"- FSRS 错题记忆：{due_mistake_count} 题待复训，高频错因={focus_text}")
+    if next_task is not None:
+        lines.append(
+            f"- 当前训练推进：第 {next_task['day']} 天「{next_task['title']}」（{next_task['skill_name']}，约 {next_task['minutes']} 分钟）"
+        )
+
+    prompts: list[str] = []
+    if weak_skills and error_focus:
+        prompts.append(
+            f"我在「{weak_skills[0]['skill_name']}」常出现「{error_focus[0]}」问题，结合岗位资料该怎么专项补强？"
+        )
+    elif weak_skills:
+        prompts.append(
+            f"围绕「{weak_skills[0]['skill_name']}」，结合岗位资料应该重点补齐哪些方法与验收标准？"
+        )
+    if next_task is not None:
+        prompts.append(
+            f"准备开始「{next_task['title']}」（{next_task['skill_name']}），核心步骤和常见避坑要点有哪些？"
+        )
+    for fallback in _default_tutor_prompts(role_id):
+        if len(prompts) >= 3:
+            break
+        if fallback not in prompts:
+            prompts.append(fallback)
+
+    return {
+        "role_id": role_id,
+        "weak_skills": weak_skills,
+        "error_focus": error_focus,
+        "due_mistake_count": due_mistake_count,
+        "next_task": next_task,
+        "suggested_prompts": prompts[:3],
+        "memory_prompt_block": "\n".join(lines),
+    }
+
+
 def _build_tutor_messages(
     *,
     role_name: str,
-    profile_summary: str | None,
+    memory_block: str | None,
     citations: list[dict[str, Any]],
     history: list[dict[str, str]],
     user_content: str,
@@ -170,9 +332,9 @@ def _build_tutor_messages(
             "“当前岗位知识库中暂未检索到足够依据回答该问题”，说明需要补充的材料方向，绝不允许凭空编造事实或引用编号。"
         )
 
-    profile_block = f"\n【学员画像】\n{profile_summary}\n" if profile_summary else ""
+    profile_block = f"\n【三层学习者记忆】\n{memory_block}\n" if memory_block else ""
     system_prompt = (
-        f"你是 CareerPilot「{role_name}」岗位 AI 助教。请用简洁、准确、可验证的中文解答学员问题。\n"
+        f"你是 CareerPilot「{role_name}」岗位 AI 助教。请结合学习者薄弱项、高频错因与当前任务，用简洁、准确、可验证的中文解答学员问题。\n"
         f"{profile_block}\n{grounding_rules}"
     )
     messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
@@ -183,6 +345,35 @@ def _build_tutor_messages(
 
 def _sse_frame(event: str, payload: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+@router.get("/me/tutor-context")
+def get_tutor_context(
+    session: DatabaseSession,
+    login: CurrentSession,
+    role_id: str | None = None,
+) -> dict[str, Any]:
+    profile = session.get(LearningProfile, login.user_id)
+    target_role = (role_id or "").strip() or (profile.role_id if profile is not None else "")
+    if not target_role:
+        raise HTTPException(409, "请先选择岗位或保存学习画像")
+    if session.get(Role, target_role) is None:
+        raise HTTPException(404, "岗位不存在")
+
+    ctx = _build_learner_memory_context(
+        session,
+        user_id=login.user_id,
+        role_id=target_role,
+        profile=profile,
+    )
+    return {
+        "role_id": ctx["role_id"],
+        "weak_skills": ctx["weak_skills"],
+        "error_focus": ctx["error_focus"],
+        "due_mistake_count": ctx["due_mistake_count"],
+        "next_task": ctx["next_task"],
+        "suggested_prompts": ctx["suggested_prompts"],
+    }
 
 
 @router.post("/conversations", status_code=201)
@@ -274,10 +465,11 @@ async def post_message(
     role = session.get(Role, conv.role_id)
     role_name = role.name if role else conv.role_id
     profile = session.get(LearningProfile, login.user_id)
-    profile_summary = (
-        f"水平={profile.level}，目标={profile.goal}，每日预算={profile.daily_minutes}分钟"
-        if profile
-        else None
+    learner_memory = _build_learner_memory_context(
+        session,
+        user_id=login.user_id,
+        role_id=conv.role_id,
+        profile=profile,
     )
 
     role_order = case((ConversationMessage.role == "user", 0), else_=1)
@@ -371,7 +563,7 @@ async def post_message(
 
     prompt_messages = _build_tutor_messages(
         role_name=role_name,
-        profile_summary=profile_summary,
+        memory_block=learner_memory["memory_prompt_block"],
         citations=citations_for_prompt,
         history=history,
         user_content=payload.content,

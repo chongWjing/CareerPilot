@@ -533,6 +533,77 @@ class ApiParsingTest {
         assertEquals(2, invalidDayView.filteredPendingCount)
     }
 
+    @Test
+    fun decodeMistakeItemsAndTutorContext_parsesFsrsAndMemoryFieldsWithFallbacks() {
+        val mistakes = decodeMistakeItems(
+            """
+            {
+              "items": [
+                {
+                  "id": "m-fsrs",
+                  "skill_id": "s1",
+                  "skill_name": "上线指标",
+                  "question_id": "q-1",
+                  "prompt": "护栏指标异常时怎么做？",
+                  "selected_answer": "A. 忽略",
+                  "correct_answer": "D. 立即回滚",
+                  "explanation": "优先止损",
+                  "error_tags": ["护栏门槛误判"],
+                  "resolved": false,
+                  "stability_days": 3.5,
+                  "difficulty": 6.2,
+                  "retrievability": 0.72,
+                  "reps": 2,
+                  "lapses": 2,
+                  "next_review_at": "2026-12-15T00:00:00Z",
+                  "due_for_review": true,
+                  "created_at": "2026-12-13T00:00:00Z"
+                },
+                {
+                  "id": "m-legacy",
+                  "prompt": "旧格式错题",
+                  "resolved": true,
+                  "created_at": "2026-12-10T00:00:00Z"
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals(2, mistakes.size)
+        assertEquals(3.5, mistakes[0].stabilityDays, 0.001)
+        assertEquals(6.2, mistakes[0].difficulty, 0.001)
+        assertEquals(0.72, mistakes[0].retrievability, 0.001)
+        assertEquals(2, mistakes[0].reps)
+        assertEquals(2, mistakes[0].lapses)
+        assertTrue(mistakes[0].dueForReview)
+
+        assertEquals(0.4, mistakes[1].stabilityDays, 0.001)
+        assertEquals(1.0, mistakes[1].retrievability, 0.001)
+        assertFalse(mistakes[1].dueForReview)
+
+        val ctx = decodeTutorContext(
+            """
+            {
+              "role_id": "ai-product-manager",
+              "weak_skills": [
+                {"skill_id": "s1", "skill_name": "场景与需求拆解", "score": 0.25, "target_mastery": 0.8}
+              ],
+              "error_focus": ["指标混淆"],
+              "due_mistake_count": 3,
+              "next_task": {"id": "t1", "day": 1, "title": "需求拆解讲义"},
+              "suggested_prompts": ["个性化引导问题 1"]
+            }
+            """.trimIndent(),
+        )
+        assertEquals("ai-product-manager", ctx.roleId)
+        assertEquals(1, ctx.weakSkills.size)
+        assertEquals("场景与需求拆解", ctx.weakSkills[0].skillName)
+        assertEquals(listOf("指标混淆"), ctx.errorFocus)
+        assertEquals(3, ctx.dueMistakeCount)
+        assertEquals("需求拆解讲义", ctx.nextTaskTitle)
+        assertEquals(listOf("个性化引导问题 1"), ctx.suggestedPrompts)
+    }
+
     private fun readLineAscii(input: InputStream): String? {
         val out = ByteArrayOutputStream()
         while (true) {

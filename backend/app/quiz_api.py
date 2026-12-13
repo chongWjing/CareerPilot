@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.config import has_llm_key
 from app.diagnostic_feedback import effective_error_tags, summarize_error_focus
+from app.fsrs_scheduler import FSRSState, review_urgency_bonus, schedule_review
 from app.knowledge_search import _tokenize
 from app.learner_api import CurrentSession, DatabaseSession
 from app.models import (
@@ -79,16 +80,69 @@ def record_mcq_mistakes(
     feedback_items: list[dict],
     now: datetime,
 ) -> None:
-    """Persist MistakeEntry rows for incorrect MCQ responses."""
+    """Upsert MistakeEntry rows with FSRS spaced-repetition state for incorrect MCQs."""
     by_id = {q["id"]: q for q in questions}
+    incorrect_qids = [
+        fb["question_id"]
+        for fb in feedback_items
+        if not fb.get("correct") and fb.get("question_id") in by_id
+    ]
+    if not incorrect_qids:
+        return
+
+    existing_rows = list(
+        session.scalars(
+            select(MistakeEntry)
+            .where(
+                MistakeEntry.user_id == user_id,
+                MistakeEntry.role_id == role_id,
+                MistakeEntry.question_id.in_(incorrect_qids),
+            )
+            .order_by(MistakeEntry.created_at.desc(), MistakeEntry.id.desc())
+        )
+    )
+    existing_by_qid: dict[str, MistakeEntry] = {}
+    for row in existing_rows:
+        existing_by_qid.setdefault(row.question_id, row)
+
     for fb in feedback_items:
         if fb.get("correct"):
             continue
-        question = by_id[fb["question_id"]]
+        qid = fb["question_id"]
+        question = by_id[qid]
         selected_id = fb["selected_option_id"]
         correct_id = fb["correct_option_id"]
-        session.add(
-            MistakeEntry(
+        tags = fb.get("error_tags") or ["概念辨析"]
+        existing = existing_by_qid.get(qid)
+        if existing is not None:
+            next_state = schedule_review(
+                FSRSState(
+                    stability=existing.stability,
+                    difficulty=existing.difficulty,
+                    reps=existing.reps,
+                    lapses=existing.lapses,
+                    last_reviewed_at=existing.last_reviewed_at or existing.created_at,
+                    next_review_at=existing.next_review_at,
+                ),
+                "again",
+                now,
+            )
+            existing.attempt_id = attempt_id
+            existing.prompt = question["prompt"]
+            existing.selected_answer = option_display_text(question, selected_id)
+            existing.correct_answer = option_display_text(question, correct_id)
+            existing.explanation = question.get("explanation") or ""
+            existing.error_tags = tags
+            existing.resolved = False
+            existing.stability = next_state.stability
+            existing.difficulty = next_state.difficulty
+            existing.reps = next_state.reps
+            existing.lapses = next_state.lapses
+            existing.last_reviewed_at = next_state.last_reviewed_at
+            existing.next_review_at = next_state.next_review_at
+        else:
+            initial_state = schedule_review(FSRSState(), "again", now)
+            created = MistakeEntry(
                 id=uuid4(),
                 user_id=user_id,
                 role_id=role_id,
@@ -99,11 +153,18 @@ def record_mcq_mistakes(
                 selected_answer=option_display_text(question, selected_id),
                 correct_answer=option_display_text(question, correct_id),
                 explanation=question.get("explanation") or "",
-                error_tags=fb.get("error_tags") or ["概念辨析"],
+                error_tags=tags,
                 resolved=False,
+                stability=initial_state.stability,
+                difficulty=initial_state.difficulty,
+                reps=initial_state.reps,
+                lapses=initial_state.lapses,
+                last_reviewed_at=initial_state.last_reviewed_at,
+                next_review_at=initial_state.next_review_at,
                 created_at=now,
             )
-        )
+            session.add(created)
+            existing_by_qid[qid] = created
 
 
 def _validate_owned_task(
@@ -271,19 +332,35 @@ def create_quiz_or_case_attempt(
         if not candidates:
             raise HTTPException(409, "暂无可用的已审核测验题目")
 
-        unresolved_qids = set(
+        now = datetime.now(UTC)
+        mistake_rows = list(
             session.scalars(
-                select(MistakeEntry.question_id).where(
+                select(MistakeEntry).where(
                     MistakeEntry.user_id == user_id,
                     MistakeEntry.role_id == profile.role_id,
-                    MistakeEntry.resolved.is_(False),
                 )
             )
         )
+        urgency_by_qid: dict[str, float] = {}
+        for row in mistake_rows:
+            urgency = review_urgency_bonus(
+                resolved=row.resolved,
+                stability=row.stability,
+                lapses=row.lapses,
+                last_reviewed_at=row.last_reviewed_at or row.created_at,
+                next_review_at=row.next_review_at,
+                now=now,
+            )
+            if urgency > urgency_by_qid.get(row.question_id, 0.0):
+                urgency_by_qid[row.question_id] = urgency
+        due_qids = {qid for qid, score in urgency_by_qid.items() if score > 0.0}
         seen_qids = _recent_attempted_ids(session, user_id, profile.role_id, "quiz")
 
         candidate_ids = {q.id for q, _ in candidates}
-        missing_mistake_qids = [qid for qid in sorted(unresolved_qids) if qid not in candidate_ids]
+        missing_mistake_qids = sorted(
+            (qid for qid in due_qids if qid not in candidate_ids),
+            key=lambda qid: (-urgency_by_qid.get(qid, 0.0), qid),
+        )
         mistake_snapshots: list[dict] = []
         if missing_mistake_qids:
             past_attempts = list(
@@ -304,14 +381,18 @@ def create_quiz_or_case_attempt(
                     if qid in missing_mistake_qids and qid not in found_by_id:
                         if target_skill is None or item.get("skill_id") == target_skill:
                             found_by_id[qid] = dict(item)
-            mistake_snapshots = list(found_by_id.values())[:2]
+            mistake_snapshots = [
+                found_by_id[qid]
+                for qid in missing_mistake_qids
+                if qid in found_by_id
+            ][:2]
 
         def quiz_rank(pair: tuple[Question, str]) -> tuple[float, int, str]:
             q, _ = pair
             rs = role_skill_map.get(q.skill_id)
             score = mastery_map.get(q.skill_id, 0.0)
             gap = (float(rs.weight) * max(0.0, float(rs.target_mastery) - score)) if rs else 0.5
-            mistake_bonus = 100.0 if q.id in unresolved_qids else 0.0
+            mistake_bonus = urgency_by_qid.get(q.id, 0.0)
             unseen_bonus = 10.0 if q.id not in seen_qids else 0.0
             diff_match = 0.0
             if (score < 0.5 and q.difficulty in ("basic", "medium")) or (
@@ -319,7 +400,7 @@ def create_quiz_or_case_attempt(
             ):
                 diff_match = 3.0
             total_priority = mistake_bonus + 20.0 * gap + unseen_bonus + diff_match
-            return (-total_priority, 0 if q.id in unresolved_qids else 1, q.id)
+            return (-total_priority, 0 if q.id in due_qids else 1, q.id)
 
         remaining_slots = max(0, 5 - len(mistake_snapshots))
         selected = sorted(candidates, key=quiz_rank)[:remaining_slots]
@@ -549,12 +630,29 @@ def submit_quiz_or_case_attempt(
                         MistakeEntry.user_id == attempt.user_id,
                         MistakeEntry.role_id == attempt.role_id,
                         MistakeEntry.question_id.in_(correct_qids),
-                        MistakeEntry.resolved.is_(False),
                     )
                 )
             )
             for item in prior_mistakes:
+                next_state = schedule_review(
+                    FSRSState(
+                        stability=item.stability,
+                        difficulty=item.difficulty,
+                        reps=item.reps,
+                        lapses=item.lapses,
+                        last_reviewed_at=item.last_reviewed_at or item.created_at,
+                        next_review_at=item.next_review_at,
+                    ),
+                    "good",
+                    now,
+                )
                 item.resolved = True
+                item.stability = next_state.stability
+                item.difficulty = next_state.difficulty
+                item.reps = next_state.reps
+                item.lapses = next_state.lapses
+                item.last_reviewed_at = next_state.last_reviewed_at
+                item.next_review_at = next_state.next_review_at
 
         _mark_task_completed_if_active(session, user_id=attempt.user_id, task_id=attempt.task_id, now=now)
 

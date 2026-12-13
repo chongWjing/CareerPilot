@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -61,12 +63,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TutorScreen(
     api: CareerPilotApi,
     token: String,
     profile: LearningProfile,
     roleName: String,
+    requestedPrompt: String? = null,
+    onPromptConsumed: () -> Unit = {},
     onUnauthorized: suspend (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -84,10 +89,21 @@ internal fun TutorScreen(
     var error by remember { mutableStateOf<String?>(null) }
 
     var inputText by rememberSaveable { mutableStateOf("") }
+    var promptBridgeNotice by rememberSaveable { mutableStateOf<String?>(null) }
+    var tutorContext by remember(profile.roleId) { mutableStateOf<TutorContextSummary?>(null) }
     var lastFailedPrompt by rememberSaveable { mutableStateOf<String?>(null) }
     var streamJob by remember { mutableStateOf<Job?>(null) }
     var streaming by remember { mutableStateOf(false) }
     var activeCitation by remember { mutableStateOf<CitationItem?>(null) }
+
+    LaunchedEffect(requestedPrompt) {
+        val incoming = requestedPrompt?.trim().orEmpty()
+        if (incoming.isNotEmpty()) {
+            inputText = incoming.take(1500)
+            promptBridgeNotice = "已带入错题补救问题，点击右下角发送即可结合岗位资料讲解。"
+            onPromptConsumed()
+        }
+    }
 
     suspend fun syncMessages(convId: String): List<TutorMessage> {
         val fetched = api.getMessages(token, convId)
@@ -98,6 +114,7 @@ internal fun TutorScreen(
     LaunchedEffect(profile.roleId, convReloadKey) {
         loadingConvs = true
         error = null
+        tutorContext = runCatching { api.tutorContext(token, profile.roleId) }.getOrNull()
         try {
             val list = api.listConversations(token)
             conversations = list
@@ -172,6 +189,7 @@ internal fun TutorScreen(
         val question = rawQuestion.trim()
         if (question.isEmpty() || streaming) return
         error = null
+        promptBridgeNotice = null
         lastFailedPrompt = null
         inputText = ""
 
@@ -478,12 +496,18 @@ internal fun TutorScreen(
                                     modifier = Modifier.fillMaxSize(),
                                 )
                             }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 StatusBadge("RAG 引用溯源", BadgeTone.PRIMARY, showDot = true)
                                 StatusBadge(roleName, BadgeTone.NEUTRAL)
+                                val hasMemory = tutorContext?.let {
+                                    it.weakSkills.isNotEmpty() || it.dueMistakeCount > 0 || it.nextTaskTitle != null
+                                } == true
+                                if (hasMemory) {
+                                    StatusBadge("学习者记忆已接入", BadgeTone.SUCCESS)
+                                }
                             }
                             Text(
                                 "向 AI 助教提问岗位知识",
@@ -495,20 +519,53 @@ internal fun TutorScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = scheme.onSurfaceVariant,
                             )
+                            tutorContext?.let { ctx ->
+                                val memoryBits = buildList {
+                                    if (ctx.weakSkills.isNotEmpty()) {
+                                        add("薄弱项：${ctx.weakSkills.joinToString("、") { it.skillName }}")
+                                    }
+                                    if (ctx.dueMistakeCount > 0) {
+                                        add("FSRS 待复训：${ctx.dueMistakeCount} 题")
+                                    }
+                                    ctx.nextTaskTitle?.let { add("当前任务：$it") }
+                                }
+                                if (memoryBits.isNotEmpty()) {
+                                    Surface(
+                                        color = cp.subtleSurface,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            memoryBits.joinToString(" · "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(10.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
                 item {
                     Text(
-                        "示例问题（点击直接提问）：",
+                        "个性化引导问题（点击直接提问）：",
                         style = MaterialTheme.typography.labelLarge,
                         color = scheme.onSurfaceVariant,
                     )
                 }
-                val suggestions = listOf(
-                    "如何把业务场景拆解为可验证的 AI 产品验收条件？",
-                    "上线后一次解决率和引用有效性同时下降应该先查什么？",
-                )
+                val defaultRolePrompts = if (profile.roleId.contains("eval") || profile.roleId.contains("llm")) {
+                    listOf(
+                        "如何设计覆盖幻觉、拒答边界和推理鲁棒性的大模型评测集？",
+                        "模型对比实验中，如何减少人工与 LLM-as-a-Judge 的评分偏误？",
+                    )
+                } else {
+                    listOf(
+                        "如何把业务场景拆解为可验证的 AI 产品验收条件？",
+                        "上线后一次解决率和引用有效性同时下降应该先查什么？",
+                    )
+                }
+                val suggestions = tutorContext?.suggestedPrompts?.takeIf { it.isNotEmpty() } ?: defaultRolePrompts
                 items(suggestions) { sample ->
                     Surface(
                         onClick = { sendQuestion(sample) },
@@ -663,6 +720,30 @@ internal fun TutorScreen(
         }
 
         Column(modifier = Modifier.fillMaxWidth()) {
+            promptBridgeNotice?.let { notice ->
+                Surface(
+                    color = cp.aiAccentContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cp.onAiAccentContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { promptBridgeNotice = null }) {
+                            Text("知道了")
+                        }
+                    }
+                }
+            }
             HorizontalDivider(thickness = 1.dp, color = cp.cardBorder)
             Surface(color = scheme.surface, modifier = Modifier.fillMaxWidth()) {
                 Row(

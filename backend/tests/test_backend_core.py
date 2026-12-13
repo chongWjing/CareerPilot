@@ -1056,6 +1056,7 @@ def test_real_main_app_mounts_all_v1_routes() -> None:
         "/api/v1/sources/{chunk_id}",
         "/api/v1/conversations",
         "/api/v1/conversations/{conversation_id}/messages",
+        "/api/v1/me/tutor-context",
         "/api/v1/admin/auth/login",
         "/api/v1/admin/documents/upload",
         "/api/v1/admin/questions",
@@ -1580,5 +1581,278 @@ def test_admin_role_counts_and_case_submission_role_filter() -> None:
             if created_question_ids:
                 session.execute(delete(Question).where(Question.id.in_(created_question_ids)))
             if created_user_ids:
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            session.commit()
+
+
+def test_fsrs_mistake_scheduling_and_due_quiz_priority() -> None:
+    from datetime import timedelta
+
+    from app.fsrs_scheduler import FSRSState, retrievability, schedule_review
+    from app.main import app as real_app
+    from app.models import MistakeEntry
+
+    now = datetime.now(UTC)
+    assert retrievability(0.0, 1.0) == 1.0
+    assert retrievability(10.0, 0.5) < retrievability(1.0, 0.5)
+
+    missed_state = schedule_review(FSRSState(stability=4.0, difficulty=5.0, reps=2, lapses=1), "again", now)
+    assert missed_state.reps == 0
+    assert missed_state.lapses == 2
+    assert missed_state.stability <= 0.5
+    assert missed_state.difficulty > 5.0
+
+    good_state = schedule_review(missed_state, "good", now)
+    assert good_state.reps == 1
+    assert good_state.stability >= 1.0
+    assert good_state.next_review_at is not None and good_state.next_review_at > now
+
+    learner_api.attempts_by_client.clear()
+    learner_api.attempt_count = 0
+    created_user_ids: list[UUID] = []
+
+    with Session(engine) as session:
+        seed_roles_with_session(session)
+        seed_questions(session)
+        session.commit()
+
+    try:
+        with TestClient(real_app) as client:
+            learner_email = f"cp33_fsrs_{uuid4().hex[:8]}@example.com"
+            reg = client.post("/api/v1/auth/register", json={"email": learner_email, "password": "Cp33FsrsPass123!"})
+            assert reg.status_code == 201, reg.text
+            headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+            with Session(engine) as session:
+                user_row = session.scalar(select(User).where(User.email == learner_email))
+                assert user_row is not None
+                user_id = user_row.id
+                created_user_ids.append(user_id)
+
+            assert client.put(
+                "/api/v1/me/profile",
+                headers=headers,
+                json={
+                    "role_id": "ai-product-manager",
+                    "level": "beginner",
+                    "goal": "FSRS 间隔复习测试",
+                    "daily_minutes": 30,
+                    "preferences": "",
+                },
+            ).status_code == 200
+
+            diag = client.post(
+                "/api/v1/attempts",
+                headers={**headers, "Idempotency-Key": str(uuid4())},
+                json={"kind": "diagnostic"},
+            )
+            assert diag.status_code == 201, diag.text
+            diag_id = diag.json()["id"]
+            # Wrong answer for ai-pm-pilot-01 (correct is 'd')
+            submit_diag = client.post(
+                f"/api/v1/attempts/{diag_id}/submit",
+                headers={**headers, "Idempotency-Key": str(uuid4())},
+                json={
+                    "answers": {
+                        "ai-pm-pilot-01": "a",
+                        "ai-pm-pilot-02": "a",
+                        "ai-pm-pilot-03": "c",
+                        "ai-pm-pilot-04": "b",
+                        "ai-pm-pilot-05": "d",
+                        "ai-pm-pilot-06": "a",
+                        "ai-pm-pilot-07": "c",
+                        "ai-pm-pilot-08": "b",
+                    }
+                },
+            )
+            assert submit_diag.status_code == 200, submit_diag.text
+
+            mistakes_resp = client.get("/api/v1/me/mistakes", headers=headers)
+            assert mistakes_resp.status_code == 200
+            items = mistakes_resp.json()["items"]
+            assert len(items) == 1
+            entry = items[0]
+            assert entry["question_id"] == "ai-pm-pilot-01"
+            assert entry["due_for_review"] is True
+            assert entry["lapses"] >= 1
+            assert 0.0 <= entry["retrievability"] <= 1.0
+
+            # Marking mistake resolved transitions FSRS to future scheduled review
+            patched = client.patch(
+                f"/api/v1/me/mistakes/{entry['id']}",
+                headers=headers,
+                json={"resolved": True},
+            )
+            assert patched.status_code == 200, patched.text
+            pdata = patched.json()
+            assert pdata["resolved"] is True
+            assert pdata["reps"] >= 1
+            assert pdata["stability_days"] >= 1.0
+            assert pdata["due_for_review"] is False
+            assert pdata["next_review_at"] is not None
+
+            due_empty = client.get("/api/v1/me/mistakes?due_only=true", headers=headers)
+            assert due_empty.status_code == 200
+            assert due_empty.json()["items"] == []
+
+            # Backdate next_review_at into the past so FSRS marks the resolved item due again
+            with Session(engine) as session:
+                db_mistake = session.get(MistakeEntry, UUID(entry["id"]))
+                assert db_mistake is not None
+                db_mistake.last_reviewed_at = now - timedelta(days=5)
+                db_mistake.next_review_at = now - timedelta(hours=2)
+                session.commit()
+
+            due_again = client.get("/api/v1/me/mistakes?due_only=true", headers=headers)
+            assert due_again.status_code == 200
+            assert [m["id"] for m in due_again.json()["items"]] == [entry["id"]]
+            assert due_again.json()["items"][0]["due_for_review"] is True
+
+            # Phase quiz should prioritize the due FSRS mistake even when resolved=True
+            quiz = client.post(
+                "/api/v1/attempts",
+                headers={**headers, "Idempotency-Key": str(uuid4())},
+                json={"kind": "quiz", "skill_id": "ai-pm-requirements-discovery"},
+            )
+            assert quiz.status_code == 201, quiz.text
+            assert any(q["id"] == "ai-pm-pilot-01" for q in quiz.json()["questions"])
+    finally:
+        with Session(engine) as session:
+            if created_user_ids:
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            session.commit()
+
+
+def test_tutor_three_layer_memory_context_and_role_isolation() -> None:
+    from app.main import app as real_app
+    from app.models import MistakeEntry
+    from app.tutor_api import get_tutor_llm_client, get_tutor_rag_search
+
+    learner_api.attempts_by_client.clear()
+    learner_api.attempt_count = 0
+    created_user_ids: list[UUID] = []
+    captured_messages: list[list[dict[str, str]]] = []
+
+    class _RecordingLLM:
+        async def chat_stream(self, *, messages, temperature=0.5):  # noqa: ARG002
+            captured_messages.append(messages)
+            yield "建议先补齐验收阈值 [1]"
+
+    async def _stub_rag(_session, _role_id, _query, limit=5, mode="auto"):  # noqa: ARG001
+        return {
+            "mode": "lexical",
+            "results": [
+                {
+                    "chunk_id": None,
+                    "document_id": None,
+                    "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+                    "title": "场景与需求拆解",
+                    "heading": "验收标准",
+                    "start_line": 12,
+                    "snippet": "验收标准应包含可观测指标与阈值。",
+                    "text": "验收标准应包含可观测指标与阈值。",
+                }
+            ],
+        }
+
+    with Session(engine) as session:
+        seed_roles_with_session(session)
+        seed_questions(session)
+        session.commit()
+
+    real_app.dependency_overrides[get_tutor_llm_client] = lambda: _RecordingLLM()
+    real_app.dependency_overrides[get_tutor_rag_search] = lambda: _stub_rag
+
+    try:
+        with TestClient(real_app) as client:
+            learner_email = f"cp33_tutor_{uuid4().hex[:8]}@example.com"
+            reg = client.post("/api/v1/auth/register", json={"email": learner_email, "password": "Cp33TutorPass123!"})
+            assert reg.status_code == 201, reg.text
+            headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+            with Session(engine) as session:
+                user_row = session.scalar(select(User).where(User.email == learner_email))
+                assert user_row is not None
+                user_id = user_row.id
+                created_user_ids.append(user_id)
+
+            assert client.put(
+                "/api/v1/me/profile",
+                headers=headers,
+                json={
+                    "role_id": "ai-product-manager",
+                    "level": "beginner",
+                    "goal": "夯实场景拆解与指标门禁",
+                    "daily_minutes": 45,
+                    "preferences": "偏好实战案例",
+                },
+            ).status_code == 200
+
+            diag = client.post(
+                "/api/v1/attempts",
+                headers={**headers, "Idempotency-Key": str(uuid4())},
+                json={"kind": "diagnostic"},
+            )
+            assert diag.status_code == 201
+            diag_id = diag.json()["id"]
+            # Miss requirements-discovery questions so mastery=0.0, plan created, mistakes recorded
+            submit_diag = client.post(
+                f"/api/v1/attempts/{diag_id}/submit",
+                headers={**headers, "Idempotency-Key": str(uuid4())},
+                json={
+                    "answers": {
+                        "ai-pm-pilot-01": "a",
+                        "ai-pm-pilot-02": "b",
+                        "ai-pm-pilot-03": "c",
+                        "ai-pm-pilot-04": "b",
+                        "ai-pm-pilot-05": "d",
+                        "ai-pm-pilot-06": "b",
+                        "ai-pm-pilot-07": "c",
+                        "ai-pm-pilot-08": "b",
+                    }
+                },
+            )
+            assert submit_diag.status_code == 200
+
+            ctx_resp = client.get("/api/v1/me/tutor-context", headers=headers)
+            assert ctx_resp.status_code == 200, ctx_resp.text
+            ctx = ctx_resp.json()
+            assert ctx["role_id"] == "ai-product-manager"
+            assert ctx["due_mistake_count"] >= 2
+            assert any(w["skill_id"] == "ai-pm-requirements-discovery" for w in ctx["weak_skills"])
+            assert len(ctx["error_focus"]) >= 1
+            assert ctx["next_task"] is not None
+            assert len(ctx["suggested_prompts"]) == 3
+            assert ctx["weak_skills"][0]["skill_name"] in ctx["suggested_prompts"][0]
+
+            # Cross-role check: llm-evaluation-engineer context must not leak ai-product-manager memory
+            other_ctx = client.get("/api/v1/me/tutor-context?role_id=llm-evaluation-engineer", headers=headers)
+            assert other_ctx.status_code == 200
+            other_data = other_ctx.json()
+            assert other_data["weak_skills"] == []
+            assert other_data["due_mistake_count"] == 0
+            assert other_data["error_focus"] == []
+            assert other_data["next_task"] is None
+
+            conv_resp = client.post("/api/v1/conversations", headers=headers, json={"role_id": "ai-product-manager"})
+            assert conv_resp.status_code == 201
+            conv_id = conv_resp.json()["id"]
+
+            msg_resp = client.post(
+                f"/api/v1/conversations/{conv_id}/messages",
+                headers=headers,
+                json={"client_message_id": str(uuid4()), "content": "怎么改善场景拆解薄弱项？"},
+            )
+            assert msg_resp.status_code == 200
+            assert len(captured_messages) == 1
+            sys_prompt = captured_messages[0][0]["content"]
+            assert "三层学习者记忆" in sys_prompt
+            assert "场景与需求拆解" in sys_prompt
+            assert ctx["error_focus"][0] in sys_prompt
+            assert ctx["next_task"]["title"] in sys_prompt
+    finally:
+        real_app.dependency_overrides.pop(get_tutor_llm_client, None)
+        real_app.dependency_overrides.pop(get_tutor_rag_search, None)
+        with Session(engine) as session:
+            if created_user_ids:
+                session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
                 session.execute(delete(User).where(User.id.in_(created_user_ids)))
             session.commit()

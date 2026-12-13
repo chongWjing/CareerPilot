@@ -129,6 +129,7 @@ internal fun AppScaffold(
     var showCatalog by rememberSaveable { mutableStateOf(false) }
     var dataVersion by remember { mutableIntStateOf(0) }
     var requestedCapabilitySection by remember { mutableStateOf<Int?>(null) }
+    var requestedTutorPrompt by remember { mutableStateOf<String?>(null) }
 
     fun openTrainingRoute(route: TrainingRoute, originTab: MainTab? = null) {
         returnTabName = originTab?.name
@@ -329,6 +330,8 @@ internal fun AppScaffold(
                     token = token,
                     profile = profile,
                     roleName = roleName,
+                    requestedPrompt = requestedTutorPrompt,
+                    onPromptConsumed = { requestedTutorPrompt = null },
                     onUnauthorized = onUnauthorized,
                 )
 
@@ -342,6 +345,10 @@ internal fun AppScaffold(
                     onSectionConsumed = { requestedCapabilitySection = null },
                     onGoDiagnostic = {
                         openTrainingRoute(TrainingRoute.Diagnostic, originTab = MainTab.CAPABILITY)
+                    },
+                    onAskTutor = { prompt ->
+                        requestedTutorPrompt = prompt
+                        currentTabName = MainTab.TUTOR.name
                     },
                     onUnauthorized = onUnauthorized,
                 )

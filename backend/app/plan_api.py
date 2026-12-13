@@ -11,6 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
+from app.fsrs_scheduler import (
+    FSRSState,
+    compute_current_retrievability,
+    is_due_for_review,
+    schedule_review,
+)
 from app.learner_api import CurrentSession, DatabaseSession
 from app.models import (
     DiagnosticAttempt,
@@ -605,6 +611,7 @@ def get_my_mistakes(
     login: CurrentSession,
     skill_id: str | None = None,
     resolved: str | None = None,
+    due_only: bool = False,
 ) -> dict:
     query = (
         select(MistakeEntry, Skill.name)
@@ -627,27 +634,50 @@ def get_my_mistakes(
     elif clean_resolved:
         raise HTTPException(422, "resolved 参数无效")
 
+    now = datetime.now(UTC)
     rows = session.execute(
         query.order_by(MistakeEntry.created_at.desc(), MistakeEntry.id.desc())
     ).all()
-    return {
-        "items": [
-            {
-                "id": str(mistake.id),
-                "skill_id": mistake.skill_id,
-                "skill_name": skill_name,
-                "question_id": mistake.question_id,
-                "prompt": mistake.prompt,
-                "selected_answer": mistake.selected_answer,
-                "correct_answer": mistake.correct_answer,
-                "explanation": mistake.explanation,
-                "error_tags": mistake.error_tags or [],
-                "resolved": mistake.resolved,
-                "created_at": mistake.created_at.isoformat(),
-            }
-            for mistake, skill_name in rows
-        ]
-    }
+
+    enriched: list[tuple[tuple, dict]] = []
+    for mistake, skill_name in rows:
+        ref_time = mistake.last_reviewed_at or mistake.created_at
+        r = compute_current_retrievability(mistake.stability, ref_time, now)
+        due = is_due_for_review(mistake.resolved, mistake.next_review_at, now)
+        if due_only and not due:
+            continue
+        item = {
+            "id": str(mistake.id),
+            "skill_id": mistake.skill_id,
+            "skill_name": skill_name,
+            "question_id": mistake.question_id,
+            "prompt": mistake.prompt,
+            "selected_answer": mistake.selected_answer,
+            "correct_answer": mistake.correct_answer,
+            "explanation": mistake.explanation,
+            "error_tags": mistake.error_tags or [],
+            "resolved": mistake.resolved,
+            "stability_days": round(float(mistake.stability), 2),
+            "difficulty": round(float(mistake.difficulty), 2),
+            "retrievability": round(float(r), 3),
+            "reps": int(mistake.reps),
+            "lapses": int(mistake.lapses),
+            "last_reviewed_at": mistake.last_reviewed_at.isoformat() if mistake.last_reviewed_at else None,
+            "next_review_at": mistake.next_review_at.isoformat() if mistake.next_review_at else None,
+            "due_for_review": due,
+            "created_at": mistake.created_at.isoformat(),
+        }
+        sort_key = (
+            not due,
+            mistake.resolved,
+            round(float(r), 4),
+            -int(mistake.lapses),
+            -mistake.created_at.timestamp(),
+        )
+        enriched.append((sort_key, item))
+
+    enriched.sort(key=lambda pair: pair[0])
+    return {"items": [item for _, item in enriched]}
 
 
 @router.patch("/me/mistakes/{mistake_id}")
@@ -664,9 +694,41 @@ def update_mistake(
     )
     if mistake is None:
         raise HTTPException(404, "错题记录不存在")
-    mistake.resolved = payload.resolved if payload is not None else True
+    now = datetime.now(UTC)
+    next_resolved = payload.resolved if payload is not None else True
+    next_state = schedule_review(
+        FSRSState(
+            stability=mistake.stability,
+            difficulty=mistake.difficulty,
+            reps=mistake.reps,
+            lapses=mistake.lapses,
+            last_reviewed_at=mistake.last_reviewed_at or mistake.created_at,
+            next_review_at=mistake.next_review_at,
+        ),
+        "good" if next_resolved else "again",
+        now,
+    )
+    mistake.resolved = next_resolved
+    mistake.stability = next_state.stability
+    mistake.difficulty = next_state.difficulty
+    mistake.reps = next_state.reps
+    mistake.lapses = next_state.lapses
+    mistake.last_reviewed_at = next_state.last_reviewed_at
+    mistake.next_review_at = next_state.next_review_at
+    r = compute_current_retrievability(mistake.stability, mistake.last_reviewed_at, now)
+    due = is_due_for_review(mistake.resolved, mistake.next_review_at, now)
     session.commit()
-    return {"id": str(mistake.id), "resolved": mistake.resolved}
+    return {
+        "id": str(mistake.id),
+        "resolved": mistake.resolved,
+        "stability_days": round(float(mistake.stability), 2),
+        "difficulty": round(float(mistake.difficulty), 2),
+        "retrievability": round(float(r), 3),
+        "reps": int(mistake.reps),
+        "lapses": int(mistake.lapses),
+        "next_review_at": mistake.next_review_at.isoformat() if mistake.next_review_at else None,
+        "due_for_review": due,
+    }
 
 
 @router.get("/plans/current")

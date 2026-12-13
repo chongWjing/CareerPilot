@@ -350,6 +350,7 @@ internal fun decodeLearningReport(body: String): LearningReport {
 internal fun decodeMistakeItems(body: String): List<MistakeItem> {
     val root = JSONObject(body)
     return root.optJSONArray("items")?.objects { item ->
+        val resolved = item.optBoolean("resolved", false)
         MistakeItem(
             id = item.getString("id"),
             skillId = item.optString("skill_id", ""),
@@ -360,10 +361,37 @@ internal fun decodeMistakeItems(body: String): List<MistakeItem> {
             correctAnswer = item.optString("correct_answer", ""),
             explanation = item.optString("explanation", ""),
             errorTags = item.optJSONArray("error_tags")?.strings().orEmpty(),
-            resolved = item.optBoolean("resolved", false),
+            resolved = resolved,
             createdAt = item.optString("created_at", ""),
+            stabilityDays = item.optDouble("stability_days", 0.4),
+            difficulty = item.optDouble("difficulty", 5.5),
+            retrievability = item.optDouble("retrievability", 1.0),
+            reps = item.optInt("reps", 0),
+            lapses = item.optInt("lapses", 1),
+            nextReviewAt = item.optNonBlankString("next_review_at"),
+            dueForReview = item.optBoolean("due_for_review", !resolved),
         )
     }.orEmpty()
+}
+
+internal fun decodeTutorContext(body: String): TutorContextSummary {
+    val root = JSONObject(body)
+    val weakSkills = root.optJSONArray("weak_skills")?.objects { item ->
+        TutorContextWeakSkill(
+            skillId = item.optString("skill_id", ""),
+            skillName = item.optString("skill_name", ""),
+            score = item.optDouble("score", 0.0),
+            targetMastery = item.optDouble("target_mastery", 0.8),
+        )
+    }.orEmpty()
+    return TutorContextSummary(
+        roleId = root.optString("role_id", ""),
+        weakSkills = weakSkills,
+        errorFocus = root.optJSONArray("error_focus")?.strings().orEmpty(),
+        dueMistakeCount = root.optInt("due_mistake_count", 0),
+        nextTaskTitle = root.optJSONObject("next_task")?.optNonBlankString("title"),
+        suggestedPrompts = root.optJSONArray("suggested_prompts")?.strings().orEmpty(),
+    )
 }
 
 internal fun decodeAgentRunEvent(
@@ -803,6 +831,12 @@ internal class CareerPilotApi(private val baseUrl: String) {
 
     suspend fun listConversations(token: String): List<TutorConversation> =
         request("/conversations", token = token, decode = ::decodeTutorConversations)
+
+    suspend fun tutorContext(token: String, roleId: String? = null): TutorContextSummary {
+        val cleanRole = roleId?.trim().orEmpty()
+        val query = if (cleanRole.isNotEmpty()) "?role_id=${encodeSegment(cleanRole)}" else ""
+        return request("/me/tutor-context$query", token = token, decode = ::decodeTutorContext)
+    }
 
     suspend fun getMessages(token: String, conversationId: String): List<TutorMessage> =
         request("/conversations/${encodeSegment(conversationId)}/messages", token = token, decode = ::decodeTutorMessages)

@@ -58,6 +58,7 @@ Muse 可先领取 CP-14，CP-15 可另轮交付。其他助手可独立复核 CP
 |---|---|---|---|---|
 | CP-31 | 学员训练续接与管理台复核体验 | 完成 | CodexLocal / Antigravity | 已保留 CodexLocal 人工复核审查修复与分页边界改动，并由 Antigravity 完成全栈落地：后端补充按岗位统计题库与待复核作答数及分页前 `role_id` 筛选；React 管理端将「实战作答复核」独立为导航标签页并直达 Rubric 评分区、合并健康探针与岗位卡片统计；Android 端持久化手选天数与来源返回入口，新增「下一项待办」卡、剩余预计时长、静默状态同步及窄屏按钮换行。已通过 17 项后端测试、React 桌面/窄屏实测与 Android 单测/Lint/APK/真机连通性校验。 |
 | CP-32 | 诊断题选项拉平同步正式数据 + 参考借鉴项目清单 | 完成 | Muse | 诊断题「最长选项即答案」漏洞修复落地：拉平版草稿推送并重新生成两份诊断 JSON（产品经理 8/8→4/8、评测 2/8→1/8），测试答案键同步，17 项后端测试全过；新增 [参考借鉴项目](参考借鉴项目.md) 23 个项目分组清单（许可证边界已标注）；本地旧版 retrieval-draft 修订作废、保留远端。待 Codex 按新答案键复查 CP-14/CP-20。 |
+| CP-33 | 融入 FSRS 错题间隔复训与 DeepTutor 三层学习者记忆 | 完成 | Antigravity | 参考 [参考借鉴项目](参考借鉴项目.md) 无许可证污染净室实现：新增 [fsrs_scheduler.py](backend/app/fsrs_scheduler.py) 与迁移 `0007`（错题 `stability`/`difficulty`/`reps`/`lapses`/`next_review_at`），升级错题复训与测验优先级；在 [tutor_api.py](backend/app/tutor_api.py) 接入三层学习者记忆并新增 `GET /api/v1/me/tutor-context`；在 Android 错题本展示记忆保持度并打通「问助教补救」跨模块引导。后端 19 项测试全过，Android 单测/Lint/APK 与 Admin 构建通过。 |
 | CP-01 | 补写 AI 产品经理「场景与需求拆解」首篇资料 | 待复核 | Muse | 草稿已合并到 `knowledge/ai-product-manager/requirements-discovery.md` 并按岗位知识材料结构对齐，已加入知识库目录；相对链接 18 条全通，出处核对见下方合并记录；合并结果已提交推送至 main，等待 CP-02 复核 |
 | CP-02 | 复核 CP-01 的原始出处与案例验收是否可测 | 待复核 | Codex 云端 | 已审案例。灰度门槛缺采样窗口、基线与通过条件，法规全文与部分出处仍待复核 |
 | CP-03 | 复核 4 篇大模型评测工程师草稿的外部参考资料 | 完成 | Muse | 5 个唯一出处已逐条打开核对，修正 3 处注释错误与 1 处过时引用，结论见下方 CP-03 复核记录 |
