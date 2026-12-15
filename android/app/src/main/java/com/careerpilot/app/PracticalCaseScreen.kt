@@ -215,6 +215,7 @@ internal fun PracticalCaseScreen(
         ScreenHeader(
             title = "岗位实战任务",
             subtitle = "阅读评分规范（Rubric），提交结构化实战方案并获取逐条反馈",
+            iconRes = R.drawable.cp_icon_case,
             onBack = {
                 if (attempt != null && initialTaskId == null) {
                     attempt = null
@@ -541,14 +542,15 @@ internal fun PracticalCaseScreen(
                             maxLines = 14,
                             enabled = !busy && submitKey == null,
                             shape = RoundedCornerShape(14.dp),
+                            colors = cpTextFieldColors(),
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Button(
+                        PrimaryGradientButton(
+                            text = if (submitKey == null) "提交实战方案" else "重试提交",
                             enabled = !busy && draftAnswer.isNotBlank(),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 50.dp),
+                            minHeight = 50.dp,
+                            cornerRadius = 14.dp,
+                            modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 val key = submitKey ?: UUID.randomUUID().toString().also { submitKey = it }
                                 busy = true
@@ -565,9 +567,7 @@ internal fun PracticalCaseScreen(
                                     }
                                 }
                             },
-                        ) {
-                            Text(if (submitKey == null) "提交实战方案" else "重试提交", style = MaterialTheme.typography.labelLarge)
-                        }
+                        )
                     } else {
                         PracticalCaseResultSection(result = result)
                         Row(

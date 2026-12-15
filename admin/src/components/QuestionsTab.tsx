@@ -733,7 +733,8 @@ export function QuestionsTab({
         )}
 
         {loadState === 'ready' && questions.length === 0 && (
-          <div className="state-box" role="status">
+          <div className="state-box state-box-illustrated" role="status">
+            <img src="/assets/empty-state.png" alt="" aria-hidden="true" className="empty-state-art" />
             <span>当前筛选条件下暂无题目或实战案例。</span>
           </div>
         )}

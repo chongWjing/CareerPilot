@@ -110,6 +110,7 @@ internal fun DiagnosticScreen(
         ScreenHeader(
             title = "能力诊断",
             subtitle = "完成 8 道岗位摸底题，生成或更新七天训练计划",
+            iconRes = R.drawable.cp_icon_diagnostic,
             onBack = onBack,
             backEnabled = !busy,
         )
@@ -139,12 +140,12 @@ internal fun DiagnosticScreen(
                     }
                     PlanSummary(it)
                 }
-                Button(
+                PrimaryGradientButton(
+                    text = if (result != null || plan != null) "重新诊断" else "开始诊断",
                     enabled = !busy,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 50.dp),
+                    minHeight = 50.dp,
+                    cornerRadius = 14.dp,
+                    modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         val key = if (result != null) UUID.randomUUID().toString() else
                             startKey ?: UUID.randomUUID().toString()
@@ -160,7 +161,7 @@ internal fun DiagnosticScreen(
                             }
                         }
                     },
-                ) { Text(if (result != null || plan != null) "重新诊断" else "开始诊断") }
+                )
             }
             else -> {
                 McqAttemptSection(

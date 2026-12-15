@@ -9,7 +9,6 @@ import {
 } from './api';
 import { EvaluationsTab } from './components/EvaluationsTab';
 import {
-  BrandLogo,
   CaseReviewIcon,
   EvalIcon,
   KnowledgeIcon,
@@ -22,7 +21,7 @@ import { KnowledgeTab } from './components/KnowledgeTab';
 import { LoginView } from './components/LoginView';
 import { OverviewTab } from './components/OverviewTab';
 import { QuestionsTab } from './components/QuestionsTab';
-import { CaseReviews } from './components/CaseReviews';
+import { CaseReviews, hasReviewDraftContent, type CaseReviewDraft } from './components/CaseReviews';
 import { RunsTab } from './components/RunsTab';
 import type { AdminRoleSummary, AdminUser, TabId } from './types';
 
@@ -46,6 +45,28 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [tabRoleFilter, setTabRoleFilter] = useState<Partial<Record<TabId, string>>>({});
+  const [caseReviewDrafts, setCaseReviewDrafts] = useState<Record<string, CaseReviewDraft>>({});
+
+  const updateCaseReviewDraft = useCallback((submissionId: string, draft: CaseReviewDraft) => {
+    setCaseReviewDrafts((prev) => {
+      if (!hasReviewDraftContent(draft)) {
+        if (!(submissionId in prev)) return prev;
+        const next = { ...prev };
+        delete next[submissionId];
+        return next;
+      }
+      return { ...prev, [submissionId]: draft };
+    });
+  }, []);
+
+  const clearCaseReviewDraft = useCallback((submissionId: string) => {
+    setCaseReviewDrafts((prev) => {
+      if (!(submissionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[submissionId];
+      return next;
+    });
+  }, []);
 
   const [roles, setRoles] = useState<AdminRoleSummary[]>([]);
   const [rolesStatus, setRolesStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -65,11 +86,17 @@ export default function App() {
       setUser(null);
       if (err instanceof ApiError && err.status === 401) {
         setStoredToken(null);
+        setCaseReviewDrafts({});
+        setTabRoleFilter({});
+        setActiveTab('overview');
         setAuthStatus('unauthenticated');
         return;
       }
       if (err instanceof ApiError && err.status === 403) {
         setStoredToken(null);
+        setCaseReviewDrafts({});
+        setTabRoleFilter({});
+        setActiveTab('overview');
         setAuthCheckError('当前账号无管理员权限，请使用管理员账号登录。');
         setAuthStatus('unauthenticated');
         return;
@@ -82,6 +109,9 @@ export default function App() {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setUser(null);
+      setCaseReviewDrafts({});
+      setTabRoleFilter({});
+      setActiveTab('overview');
       setAuthNotice('登录会话已过期或失效，请重新登录。');
       setAuthStatus('unauthenticated');
     });
@@ -126,6 +156,9 @@ export default function App() {
       setSigningOut(false);
       setUser(null);
       setRoles([]);
+      setCaseReviewDrafts({});
+      setTabRoleFilter({});
+      setActiveTab('overview');
       setAuthNotice('您已安全退出管理台。');
       setAuthStatus('unauthenticated');
     }
@@ -143,9 +176,7 @@ export default function App() {
       <main className="shell login-shell">
         <header className="topbar">
           <div className="brand">
-            <span className="brand-mark">
-              <BrandLogo className="brand-svg" />
-            </span>
+            <img src="/assets/brand-icon.png" alt="CareerPilot" className="brand-mark-img" />
             <span className="brand-copy">
               CareerPilot
               <span className="brand-tag">ADMIN WORKBENCH</span>
@@ -189,14 +220,36 @@ export default function App() {
   return (
     <div className="workbench-layout">
       <aside className="sidebar" aria-label="管理台导航">
-        <div className="sidebar-brand">
-          <span className="brand-mark">
-            <BrandLogo className="brand-svg" />
-          </span>
-          <div className="sidebar-brand-text">
-            <span className="brand-name">CareerPilot</span>
-            <span className="brand-tag">ADMIN WORKBENCH</span>
+        <div className="sidebar-top-row">
+          <div className="sidebar-brand">
+            <img src="/assets/brand-icon.png" alt="CareerPilot" className="brand-mark-img" />
+            <div className="sidebar-brand-text">
+              <span className="brand-name">CareerPilot</span>
+              <span className="brand-tag">ADMIN WORKBENCH</span>
+            </div>
           </div>
+
+          <details className="mobile-account-menu">
+            <summary className="mobile-account-trigger" aria-label="账号与退出菜单">
+              <span className="user-dot" aria-hidden="true" />
+              <span>账号</span>
+            </summary>
+            <div className="mobile-account-popover">
+              <div className="mobile-account-info">
+                <strong className="mobile-account-email">{user.email}</strong>
+                <span className="muted-copy small">角色：{user.account_role}</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm btn-logout"
+                onClick={() => void handleLogout()}
+                disabled={signingOut}
+              >
+                <LogOutIcon className="btn-icon" />
+                <span>{signingOut ? '退出中…' : '退出登录'}</span>
+              </button>
+            </div>
+          </details>
         </div>
 
         <div className="sidebar-section-label">工作模块</div>
@@ -258,18 +311,6 @@ export default function App() {
             <span className="context-title">{activeTabMeta.label}</span>
             <span className="context-desc">{activeTabMeta.desc}</span>
           </div>
-          <div className="context-right">
-            {totalPendingCaseReviews > 0 && activeTab !== 'case-reviews' && (
-              <button
-                type="button"
-                className="pill-meta pill-meta-action"
-                onClick={() => handleJumpToTab('case-reviews', '')}
-              >
-                待复核作答 {totalPendingCaseReviews}
-              </button>
-            )}
-            <span className="pill-meta">{roles.length} 个已配置岗位</span>
-          </div>
         </header>
 
         <main className="content">
@@ -304,6 +345,9 @@ export default function App() {
               <CaseReviews
                 roles={roles}
                 initialRoleFilter={tabRoleFilter['case-reviews']}
+                drafts={caseReviewDrafts}
+                onUpdateDraft={updateCaseReviewDraft}
+                onClearDraft={clearCaseReviewDraft}
                 onDataChanged={() => void loadRoles()}
               />
             )}

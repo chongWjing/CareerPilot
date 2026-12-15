@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -89,42 +91,76 @@ internal fun ProfileTabScreen(
             StatusBadge(roleName, BadgeTone.PRIMARY, showDot = true)
         }
 
-        SurfaceCard(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Image(
-                    painter = painterResource(roleCoverDrawableRes(profile.roleId)),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
+        SurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
+            Column {
+                Box(
                     modifier = Modifier
-                        .size(width = 76.dp, height = 52.dp)
-                        .clip(RoundedCornerShape(12.dp)),
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                        .fillMaxWidth()
+                        .height(116.dp),
                 ) {
+                    Image(
+                        painter = painterResource(roleCoverDrawableRes(profile.roleId)),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(12.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        BrandLogoMark(size = 20.dp)
+                        Surface(
+                            color = cp.cardSurface.copy(alpha = 0.88f),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, cp.cardBorder),
+                        ) {
+                            Text(
+                                text = levelLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                        Surface(
+                            color = cp.cardSurface.copy(alpha = 0.88f),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, cp.cardBorder),
+                        ) {
+                            Text(
+                                text = "每天 ${profile.dailyMinutes} 分钟",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    BrandLogoMark(size = 34.dp)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
                         Text(
                             roleName,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
+                        Text(
+                            profile.goal,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
                     }
-                    Text(
-                        "$levelLabel · 每天 ${profile.dailyMinutes} 分钟 · ${profile.goal}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                    )
                 }
             }
         }
@@ -265,6 +301,7 @@ internal fun RoleCatalogScreen(
         ScreenHeader(
             title = "岗位与能力目录",
             subtitle = "查看平台开放岗位的能力项、权重与目标掌握度",
+            iconRes = R.drawable.cp_icon_knowledge,
             onBack = onBack,
         )
 

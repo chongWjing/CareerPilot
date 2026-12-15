@@ -1,23 +1,30 @@
 package com.careerpilot.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,11 +34,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 internal enum class MainTab(val label: String, val icon: ImageVector) {
     TODAY("今日", CareerPilotIcons.CalendarCheck),
@@ -162,67 +176,42 @@ internal fun AppScaffold(
     val cp = CpTheme.colors
 
     Scaffold(
-        containerColor = scheme.background,
+        containerColor = Color.Transparent,
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
             if (showBottomBar) {
-                Column {
-                    HorizontalDivider(thickness = 1.dp, color = cp.cardBorder)
-                    NavigationBar(
-                        containerColor = scheme.surface,
-                        tonalElevation = 0.dp,
-                    ) {
-                        MainTab.entries.forEach { tab ->
-                            val selected = currentTab == tab
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    returnTabName = null
-                                    if (tab != currentTab) {
-                                        currentTabName = tab.name
-                                    }
-                                    if (tab == MainTab.TRAINING) {
-                                        trainingRoute = TrainingRoute.Hub
-                                    }
-                                    if (tab == MainTab.PROFILE) {
-                                        showCatalog = false
-                                    }
-                                },
-                                icon = {
-                                    Icon(
-                                        tab.icon,
-                                        contentDescription = tab.label,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        tab.label,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = scheme.primary,
-                                    selectedTextColor = scheme.primary,
-                                    indicatorColor = scheme.primaryContainer,
-                                    unselectedIconColor = scheme.onSurfaceVariant,
-                                    unselectedTextColor = scheme.onSurfaceVariant,
-                                ),
-                            )
+                FloatingBottomNavBar(
+                    currentTab = currentTab,
+                    onSelectTab = { tab ->
+                        returnTabName = null
+                        if (tab != currentTab) {
+                            currentTabName = tab.name
                         }
-                    }
-                }
+                        if (tab == MainTab.TRAINING) {
+                            trainingRoute = TrainingRoute.Hub
+                        }
+                        if (tab == MainTab.PROFILE) {
+                            showCatalog = false
+                        }
+                    },
+                )
             }
         },
     ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .imePadding(),
-        ) {
-            when (currentTab) {
+        AppScreenBackdrop {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .imePadding(),
+            ) {
+                Crossfade(
+                    targetState = currentTab,
+                    animationSpec = tween(durationMillis = 220),
+                    label = "mainTabCrossfade",
+                ) { tab ->
+                    when (tab) {
                 MainTab.TODAY -> TodayScreen(
                     api = api,
                     token = token,
@@ -373,6 +362,87 @@ internal fun AppScaffold(
                         onLogout = onLogout,
                         onUnauthorized = onUnauthorized,
                     )
+                }
+            }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FloatingBottomNavBar(
+    currentTab: MainTab,
+    onSelectTab: (MainTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val cp = CpTheme.colors
+    val dark = isSystemInDarkTheme()
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = cp.cardSurface.copy(alpha = 0.96f),
+            border = BorderStroke(1.dp, cp.cardBorder),
+            shadowElevation = if (dark) 4.dp else 8.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MainTab.entries.forEach { tab ->
+                    val isSelected = currentTab == tab
+                    val pillColor by animateColorAsState(
+                        targetValue = if (isSelected) scheme.primaryContainer else Color.Transparent,
+                        animationSpec = tween(durationMillis = 180),
+                        label = "navPillBg_${tab.name}",
+                    )
+                    val contentColor by animateColorAsState(
+                        targetValue = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
+                        animationSpec = tween(durationMillis = 180),
+                        label = "navPillFg_${tab.name}",
+                    )
+                    Surface(
+                        onClick = { onSelectTab(tab) },
+                        shape = RoundedCornerShape(18.dp),
+                        color = pillColor,
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics {
+                                selected = isSelected
+                            },
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = contentColor,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = tab.label,
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = contentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }

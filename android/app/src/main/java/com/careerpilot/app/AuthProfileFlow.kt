@@ -1,18 +1,18 @@
 package com.careerpilot.app
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -26,6 +26,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -41,7 +44,8 @@ internal fun SignInForm(
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val action = if (registering) "注册" else "登录"
-    val fieldShape = RoundedCornerShape(12.dp)
+    val fieldShape = RoundedCornerShape(14.dp)
+    val textColors = cpTextFieldColors()
 
     SegmentedPillTabs(
         titles = listOf("登录", "注册账号"),
@@ -73,6 +77,7 @@ internal fun SignInForm(
         singleLine = true,
         enabled = !busy,
         shape = fieldShape,
+        colors = textColors,
         modifier = Modifier.fillMaxWidth(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
     )
@@ -84,22 +89,21 @@ internal fun SignInForm(
         singleLine = true,
         enabled = !busy,
         shape = fieldShape,
+        colors = textColors,
         modifier = Modifier.fillMaxWidth(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         visualTransformation = PasswordVisualTransformation(),
     )
     val emailValue = email.trim()
     val hasValidInput = android.util.Patterns.EMAIL_ADDRESS.matcher(emailValue).matches() && password.length >= 12
-    Button(
+    PrimaryGradientButton(
+        text = if (busy) "正在提交…" else action,
         enabled = !busy && hasValidInput,
         onClick = { onSubmit(emailValue, password, registering) },
-        shape = fieldShape,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 50.dp),
-    ) {
-        Text(if (busy) "正在提交…" else action, style = MaterialTheme.typography.labelLarge)
-    }
+        minHeight = 50.dp,
+        cornerRadius = 14.dp,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 private val learningLevels = listOf("beginner" to "入门", "intermediate" to "进阶", "advanced" to "熟练")
@@ -122,20 +126,24 @@ internal fun ProfileForm(
         mutableStateOf(profile?.dailyMinutes?.toString() ?: "45")
     }
     var preferences by rememberSaveable(profile?.preferences) { mutableStateOf(profile?.preferences.orEmpty()) }
-    val fieldShape = RoundedCornerShape(12.dp)
+    val fieldShape = RoundedCornerShape(14.dp)
+    val textColors = cpTextFieldColors()
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("目标岗位", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         if (roles.isEmpty()) Text("暂无可用岗位", style = MaterialTheme.typography.bodySmall)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             roles.forEach { role ->
-                SelectOption(role.name, roleId == role.id, !busy) {
-                    roleId = role.id
-                    onEdit()
-                }
+                VisualRoleOptionCard(
+                    roleId = role.id,
+                    label = role.name,
+                    selected = roleId == role.id,
+                    enabled = !busy,
+                    onClick = {
+                        roleId = role.id
+                        onEdit()
+                    },
+                )
             }
         }
         Text("基础水平", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -156,6 +164,7 @@ internal fun ProfileForm(
             label = { Text("学习目标") },
             placeholder = { Text("例如：2 周内掌握 AI 产品需求拆解与上线指标设计") },
             shape = fieldShape,
+            colors = textColors,
             modifier = Modifier.fillMaxWidth(),
             enabled = !busy,
             maxLines = 5,
@@ -166,6 +175,7 @@ internal fun ProfileForm(
             label = { Text("每天可投入的分钟数") },
             supportingText = { Text("5–480 分钟") },
             shape = fieldShape,
+            colors = textColors,
             modifier = Modifier.fillMaxWidth(),
             enabled = !busy,
             singleLine = true,
@@ -177,24 +187,88 @@ internal fun ProfileForm(
             label = { Text("学习偏好（选填）") },
             placeholder = { Text("例如：偏实战案例、多给反例") },
             shape = fieldShape,
+            colors = textColors,
             modifier = Modifier.fillMaxWidth(),
             enabled = !busy,
             maxLines = 5,
         )
         val duration = minutes.toIntOrNull()
         val canSave = roles.any { it.id == roleId } && goal.isNotBlank() && duration != null && duration in 5..480
-        Button(
+        PrimaryGradientButton(
+            text = if (busy) "正在提交…" else submitLabel,
             enabled = !busy && canSave,
-            shape = fieldShape,
             onClick = {
                 if (canSave) {
                     onSave(LearningProfile(roleId, level, goal.trim(), duration, preferences.trim()))
                 }
             },
+            minHeight = 50.dp,
+            cornerRadius = 14.dp,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun VisualRoleOptionCard(
+    roleId: String,
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val cp = CpTheme.colors
+    val dark = isSystemInDarkTheme()
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) scheme.primaryContainer.copy(alpha = 0.65f) else scheme.surface,
+        border = BorderStroke(
+            width = if (selected) 1.6.dp else 1.dp,
+            color = if (selected) scheme.primary else cp.cardBorder,
+        ),
+        shadowElevation = if (selected && !dark) 2.dp else 0.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 50.dp),
-        ) { Text(if (busy) "正在提交…" else submitLabel, style = MaterialTheme.typography.labelLarge) }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Image(
+                painter = painterResource(roleCoverDrawableRes(roleId)),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(width = 48.dp, height = 34.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                )
+                Text(
+                    text = roleId,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            if (selected) {
+                Icon(
+                    imageVector = CareerPilotIcons.CheckCircle,
+                    contentDescription = "已选",
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
     }
 }
 

@@ -265,6 +265,7 @@ internal fun RunResourceScreen(
         ScreenHeader(
             title = "训练运行与资源阅读",
             subtitle = selectedTaskTitle.ifBlank { "多智能体内容生成、SSE 续播与引用溯源" },
+            iconRes = R.drawable.cp_icon_agents,
             onBack = onBack,
             backEnabled = !busy,
         )
@@ -348,6 +349,7 @@ internal fun RunResourceScreen(
                             value = manualRunInput,
                             onValueChange = { manualRunInput = it.trim() },
                             label = { Text("Run UUID") },
+                            colors = cpTextFieldColors(),
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth(),

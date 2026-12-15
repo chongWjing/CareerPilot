@@ -7,14 +7,17 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,8 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -49,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -196,7 +199,17 @@ internal fun CapabilityScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("能力画像", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TactileIconBadge(
+                        drawableRes = R.drawable.cp_icon_diagnostic,
+                        size = 36.dp,
+                        cornerRadius = 10.dp,
+                    )
+                    Text("能力画像", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                }
                 StatusBadge(roleName, BadgeTone.PRIMARY, showDot = true)
             }
             SegmentedPillTabs(
@@ -311,18 +324,26 @@ internal fun CapabilityScreen(
                                                         style = MaterialTheme.typography.titleMedium,
                                                         fontWeight = FontWeight.SemiBold,
                                                     )
-                                                    Text(
-                                                        "当前掌握 ${formatPercent(item.score)}",
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        color = barColor,
-                                                        fontWeight = FontWeight.Bold,
+                                                    Spacer(Modifier.height(4.dp))
+                                                    StatusBadge(
+                                                        formatConfidenceLabel(item.confidence),
+                                                        confidenceTone(item.confidence),
+                                                        showDot = true,
                                                     )
                                                 }
-                                                StatusBadge(
-                                                    formatConfidenceLabel(item.confidence),
-                                                    confidenceTone(item.confidence),
-                                                    showDot = true,
-                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = barColor.copy(alpha = 0.12f),
+                                                    border = BorderStroke(1.dp, barColor.copy(alpha = 0.25f)),
+                                                ) {
+                                                    Text(
+                                                        text = formatPercent(item.score),
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = barColor,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                    )
+                                                }
                                             }
 
                                             MasteryBarWithTarget(
@@ -361,66 +382,41 @@ internal fun CapabilityScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 item {
-                                    FilterChip(
+                                    CapabilityFilterPill(
+                                        label = "未解决",
                                         selected = filterResolved == "unresolved",
                                         onClick = { filterResolved = "unresolved" },
-                                        shape = CircleShape,
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = scheme.primaryContainer,
-                                            selectedLabelColor = scheme.onPrimaryContainer,
-                                        ),
-                                        label = { Text("未解决") },
                                     )
                                 }
                                 item {
-                                    FilterChip(
+                                    CapabilityFilterPill(
+                                        label = "全部",
                                         selected = filterResolved == "all",
                                         onClick = { filterResolved = "all" },
-                                        shape = CircleShape,
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = scheme.primaryContainer,
-                                            selectedLabelColor = scheme.onPrimaryContainer,
-                                        ),
-                                        label = { Text("全部") },
                                     )
                                 }
                                 item {
-                                    FilterChip(
+                                    CapabilityFilterPill(
+                                        label = "已解决",
                                         selected = filterResolved == "resolved",
                                         onClick = { filterResolved = "resolved" },
-                                        shape = CircleShape,
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = scheme.primaryContainer,
-                                            selectedLabelColor = scheme.onPrimaryContainer,
-                                        ),
-                                        label = { Text("已解决") },
                                     )
                                 }
                             }
                             if (skills.any { it.id.isNotBlank() }) {
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     item {
-                                        FilterChip(
+                                        CapabilityFilterPill(
+                                            label = "全部能力",
                                             selected = filterSkillId == null,
                                             onClick = { filterSkillId = null },
-                                            shape = CircleShape,
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = scheme.primaryContainer,
-                                                selectedLabelColor = scheme.onPrimaryContainer,
-                                            ),
-                                            label = { Text("全部能力") },
                                         )
                                     }
                                     items(skills.filter { it.id.isNotBlank() }, key = { it.id }) { skill ->
-                                        FilterChip(
+                                        CapabilityFilterPill(
+                                            label = skill.name,
                                             selected = filterSkillId == skill.id,
                                             onClick = { filterSkillId = skill.id },
-                                            shape = CircleShape,
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = scheme.primaryContainer,
-                                                selectedLabelColor = scheme.onPrimaryContainer,
-                                            ),
-                                            label = { Text(skill.name) },
                                         )
                                     }
                                 }
@@ -474,6 +470,42 @@ internal fun CapabilityScreen(
                                                 }
                                                 item.errorTags.forEach { tag -> StatusBadge(tag, BadgeTone.NEUTRAL) }
                                             }
+                                            val retentionRatio = item.retrievability.toFloat().coerceIn(0f, 1f)
+                                            val retentionColor = when {
+                                                retentionRatio >= 0.8f -> cp.success
+                                                retentionRatio >= 0.5f -> scheme.primary
+                                                else -> cp.warning
+                                            }
+                                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                ) {
+                                                    Text(
+                                                        "FSRS 记忆强度",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = scheme.onSurfaceVariant,
+                                                    )
+                                                    Text(
+                                                        "${(retentionRatio * 100f).roundToInt()}%",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = retentionColor,
+                                                    )
+                                                }
+                                                LinearProgressIndicator(
+                                                    progress = { retentionRatio },
+                                                    color = retentionColor,
+                                                    trackColor = cp.subtleSurface,
+                                                    strokeCap = StrokeCap.Round,
+                                                    gapSize = 0.dp,
+                                                    drawStopIndicator = {},
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(6.dp)
+                                                        .clip(CircleShape),
+                                                )
+                                            }
                                             Text(
                                                 item.prompt,
                                                 style = MaterialTheme.typography.titleSmall,
@@ -484,24 +516,40 @@ internal fun CapabilityScreen(
                                                 shape = RoundedCornerShape(10.dp),
                                                 modifier = Modifier.fillMaxWidth(),
                                             ) {
-                                                Text(
-                                                    "你的答案：${item.selectedAnswer}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = scheme.onErrorContainer,
-                                                    modifier = Modifier.padding(10.dp),
-                                                )
+                                                Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(3.dp)
+                                                            .fillMaxHeight()
+                                                            .background(scheme.error),
+                                                    )
+                                                    Text(
+                                                        "你的答案：${item.selectedAnswer}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = scheme.onErrorContainer,
+                                                        modifier = Modifier.padding(10.dp),
+                                                    )
+                                                }
                                             }
                                             Surface(
                                                 color = cp.successContainer,
                                                 shape = RoundedCornerShape(10.dp),
                                                 modifier = Modifier.fillMaxWidth(),
                                             ) {
-                                                Text(
-                                                    "正确答案：${item.correctAnswer}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = cp.onSuccessContainer,
-                                                    modifier = Modifier.padding(10.dp),
-                                                )
+                                                Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(3.dp)
+                                                            .fillMaxHeight()
+                                                            .background(cp.success),
+                                                    )
+                                                    Text(
+                                                        "正确答案：${item.correctAnswer}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = cp.onSuccessContainer,
+                                                        modifier = Modifier.padding(10.dp),
+                                                    )
+                                                }
                                             }
                                             if (item.explanation.isNotBlank()) {
                                                 Text(
@@ -547,13 +595,31 @@ internal fun CapabilityScreen(
                                                         Text(if (updating) "更新中…" else "标记已解决", maxLines = 1)
                                                     }
                                                 }
-                                                OutlinedButton(
+                                                Surface(
+                                                    onClick = { if (busyMistakeId == null) onAskTutor(tutorPrompt) },
                                                     enabled = busyMistakeId == null,
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    border = BorderStroke(1.dp, cp.cardBorder),
-                                                    onClick = { onAskTutor(tutorPrompt) },
+                                                    shape = CircleShape,
+                                                    color = cp.aiAccentContainer,
+                                                    border = BorderStroke(1.dp, cp.aiAccent.copy(alpha = 0.32f)),
                                                 ) {
-                                                    Text("问助教补救", maxLines = 1)
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = CareerPilotIcons.Sparkles,
+                                                            contentDescription = null,
+                                                            tint = cp.aiAccent,
+                                                            modifier = Modifier.size(16.dp),
+                                                        )
+                                                        Text(
+                                                            "问助教补救",
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            color = cp.onAiAccentContainer,
+                                                            maxLines = 1,
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -576,39 +642,39 @@ internal fun CapabilityScreen(
                                 0f
                             }
                             item {
-                                val animatedRatio by animateFloatAsState(
-                                    targetValue = ratio.coerceIn(0f, 1f),
-                                    animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
-                                    label = "reportTaskProgress",
-                                )
-                                SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
-                                    Column(
-                                        modifier = Modifier.padding(16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                HeroBannerCard(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
                                         ) {
-                                            Text("任务完成概览", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                            StatusBadge(formatPercent(ratio.toDouble()), BadgeTone.PRIMARY)
+                                            Text(
+                                                "阶段成长报告",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = cp.heroOnSurface,
+                                            )
+                                            Text(
+                                                "已完成 ${report.completedTasks} / ${report.totalTasks} 项任务",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = cp.heroMuted,
+                                            )
+                                            Text(
+                                                "累计 ${report.changes.size} 次能力更新 · 计划版本 ${report.planHistory.size} 轮",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = cp.heroMuted,
+                                            )
                                         }
-                                        LinearProgressIndicator(
-                                            progress = { animatedRatio },
-                                            trackColor = cp.subtleSurface,
-                                            strokeCap = StrokeCap.Round,
-                                            gapSize = 0.dp,
-                                            drawStopIndicator = {},
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(8.dp)
-                                                .clip(CircleShape),
-                                        )
-                                        Text(
-                                            "已完成 ${report.completedTasks} / ${report.totalTasks} 项任务（${formatPercent(ratio.toDouble())}）",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = scheme.onSurfaceVariant,
+                                        ProgressRing(
+                                            progress = ratio.coerceIn(0f, 1f),
+                                            centerLabel = formatPercent(ratio.toDouble()),
+                                            subLabel = "任务完成",
+                                            size = 72.dp,
+                                            activeColor = if (ratio >= 0.8f) cp.success else cp.heroAccent,
                                         )
                                     }
                                 }
@@ -637,45 +703,60 @@ internal fun CapabilityScreen(
                                         deltaPct < 0 -> BadgeTone.ERROR
                                         else -> BadgeTone.NEUTRAL
                                     }
+                                    val stripeColor = when {
+                                        deltaPct > 0 -> cp.success
+                                        deltaPct < 0 -> scheme.error
+                                        else -> cp.cardBorder
+                                    }
                                     SurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                                        Column(
-                                            modifier = Modifier.padding(14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Text(
-                                                    change.skillName,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                )
-                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    StatusBadge(deltaLabel, deltaTone)
-                                                    StatusBadge(formatSourceTypeLabel(change.sourceType), BadgeTone.PRIMARY)
-                                                }
-                                            }
-                                            Text(
-                                                "${formatPercent(change.beforeScore)} → ${formatPercent(change.afterScore)}",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
+                                        Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(4.dp)
+                                                    .fillMaxHeight()
+                                                    .background(stripeColor),
                                             )
-                                            if (change.reason.isNotBlank()) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Text(
+                                                        change.skillName,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        StatusBadge(deltaLabel, deltaTone)
+                                                        StatusBadge(formatSourceTypeLabel(change.sourceType), BadgeTone.PRIMARY)
+                                                    }
+                                                }
                                                 Text(
-                                                    change.reason,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = scheme.onSurfaceVariant,
+                                                    "${formatPercent(change.beforeScore)} → ${formatPercent(change.afterScore)}",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
                                                 )
-                                            }
-                                            val formattedTime = formatShortTimestamp(change.createdAt)
-                                            if (formattedTime.isNotBlank()) {
-                                                Text(
-                                                    formattedTime,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = scheme.onSurfaceVariant,
-                                                )
+                                                if (change.reason.isNotBlank()) {
+                                                    Text(
+                                                        change.reason,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = scheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                                val formattedTime = formatShortTimestamp(change.createdAt)
+                                                if (formattedTime.isNotBlank()) {
+                                                    Text(
+                                                        formattedTime,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = scheme.onSurfaceVariant,
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -743,7 +824,34 @@ internal fun CapabilityScreen(
 }
 
 @Composable
-private fun SkillRadarChart(
+private fun CapabilityFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val cp = CpTheme.colors
+    val dark = isSystemInDarkTheme()
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) scheme.primary else cp.cardSurface,
+        border = BorderStroke(1.dp, if (selected) scheme.primary else cp.cardBorder),
+        shadowElevation = if (selected && !dark) 2.dp else 0.dp,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) Color.White else scheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+        )
+    }
+}
+
+@Composable
+internal fun SkillRadarChart(
     items: List<SkillMasteryItem>,
     modifier: Modifier = Modifier,
 ) {
@@ -874,7 +982,14 @@ private fun SkillRadarChart(
                 }
                 drawPath(
                     path = masteryPath,
-                    color = scheme.primary.copy(alpha = 0.24f),
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            scheme.primary.copy(alpha = 0.34f),
+                            cp.aiAccent.copy(alpha = 0.14f),
+                        ),
+                        center = Offset(cx, cy),
+                        radius = maxRadius,
+                    ),
                 )
                 drawPath(
                     path = masteryPath,
@@ -882,6 +997,11 @@ private fun SkillRadarChart(
                     style = Stroke(width = 2.2.dp.toPx(), join = StrokeJoin.Round),
                 )
                 masteryPoints.forEach { pt ->
+                    drawCircle(
+                        color = scheme.primary.copy(alpha = 0.22f),
+                        radius = 8.dp.toPx(),
+                        center = pt,
+                    )
                     drawCircle(
                         color = cp.cardSurface,
                         radius = 5.5.dp.toPx(),
@@ -990,7 +1110,7 @@ private fun SkillRadarChart(
 }
 
 @Composable
-private fun MasteryBarWithTarget(
+internal fun MasteryBarWithTarget(
     score: Float,
     target: Float,
     fillColor: Color,
@@ -1021,7 +1141,11 @@ private fun MasteryBarWithTarget(
             val fillWidth = (size.width * animatedScore).coerceAtLeast(if (animatedScore > 0f) barHeight else 0f)
             if (fillWidth > 0f) {
                 drawRoundRect(
-                    color = fillColor,
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(fillColor, fillColor.copy(alpha = 0.80f)),
+                        startX = 0f,
+                        endX = fillWidth,
+                    ),
                     topLeft = Offset(0f, topY),
                     size = Size(fillWidth, barHeight),
                     cornerRadius = radius,
@@ -1033,6 +1157,11 @@ private fun MasteryBarWithTarget(
                 start = Offset(targetX, 0f),
                 end = Offset(targetX, size.height),
                 strokeWidth = 2.dp.toPx(),
+            )
+            drawCircle(
+                color = tickColor,
+                radius = 3.dp.toPx(),
+                center = Offset(targetX, size.height / 2f),
             )
         }
     }

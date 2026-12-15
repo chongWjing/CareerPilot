@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -126,47 +128,50 @@ internal fun AccountScreen() {
     }
 
     if (activeToken != null && onboardingCatalog && availableRoles != null) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
-        ) {
-            RoleCatalogScreen(
-                api = api,
-                initialRoleId = availableRoles.firstOrNull { it.id == PRIMARY_ROLE_ID }?.id,
-                onBack = { onboardingCatalog = false },
-            )
+        AppScreenBackdrop {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            ) {
+                RoleCatalogScreen(
+                    api = api,
+                    initialRoleId = availableRoles.firstOrNull { it.id == PRIMARY_ROLE_ID }?.id,
+                    onBack = { onboardingCatalog = false },
+                )
+            }
         }
         return
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+    AppScreenBackdrop {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            BrandLogoMark(size = 44.dp)
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    "CareerPilot",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    "AI 岗位实战训练平台",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                BrandLogoMark(size = 40.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "CareerPilot",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        "AI 岗位实战训练平台",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-        }
 
         if (!api.isConfigured) {
             ErrorBanner("尚未配置服务地址，请检查构建配置")
@@ -194,11 +199,14 @@ internal fun AccountScreen() {
             }
 
             activeToken == null -> {
-                AccountEditorialHero(
-                    badgeText = "AI 岗位能力驾驶舱",
-                    headline = "精准诊断短板，实战进阶更快",
-                )
-                SurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
+                val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                if (!imeVisible) {
+                    AccountEditorialHero(
+                        badgeText = "AI 岗位能力驾驶舱",
+                        headline = "精准诊断短板，实战进阶更快",
+                    )
+                }
+                SurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
                     Column(
                         modifier = Modifier.padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -326,26 +334,28 @@ internal fun AccountScreen() {
             }
         }
         error?.let { ErrorBanner(it, onDismiss = { error = null }) }
+        }
     }
 }
 
 @Composable
-private fun AccountEditorialHero(
+internal fun AccountEditorialHero(
     badgeText: String,
     headline: String,
 ) {
     val cp = CpTheme.colors
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(22.dp)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = shape,
         border = BorderStroke(1.dp, cp.cardBorder),
         color = cp.heroStart,
+        shadowElevation = 2.dp,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(128.dp)
+                .height(116.dp)
                 .clip(shape),
         ) {
             Image(
@@ -360,8 +370,8 @@ private fun AccountEditorialHero(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                cp.heroStart.copy(alpha = 0.20f),
-                                cp.heroStart.copy(alpha = 0.88f),
+                                cp.heroStart.copy(alpha = 0.08f),
+                                cp.heroStart.copy(alpha = 0.86f),
                             ),
                         ),
                     ),
@@ -369,10 +379,15 @@ private fun AccountEditorialHero(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                StatusBadge(badgeText, BadgeTone.PRIMARY, showDot = true)
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cp.heroMuted,
+                )
                 Text(
                     text = headline,
                     style = MaterialTheme.typography.titleMedium,

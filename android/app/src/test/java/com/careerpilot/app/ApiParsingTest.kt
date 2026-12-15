@@ -529,8 +529,107 @@ class ApiParsingTest {
 
         val invalidDayView = summarizeTodayPlan(plan, selectedDay = 9)
         assertEquals(0, invalidDayView.effectiveSelectedDay)
+        assertEquals(RecommendedTaskScope.ALL_PLAN, invalidDayView.recommendedScope)
+        assertEquals("t-next", invalidDayView.nextPendingTask?.id)
         assertEquals(4, invalidDayView.filteredTasks.size)
         assertEquals(2, invalidDayView.filteredPendingCount)
+    }
+
+    @Test
+    fun summarizeTodayPlan_alignsRecommendationWithSelectedDayFallbackAndCompletion() {
+        val tasks = listOf(
+            TrainingTask(
+                id = "day1-pending",
+                day = 1,
+                skillId = "s1",
+                skillName = "需求拆解",
+                taskType = "study",
+                title = "第1天待办",
+                activity = "学习讲义",
+                minutes = 15,
+                difficulty = "basic",
+                sourcePath = null,
+                status = "pending",
+            ),
+            TrainingTask(
+                id = "day2-done",
+                day = 2,
+                skillId = "s2",
+                skillName = "AI 功能设计",
+                taskType = "quiz",
+                title = "第2天已完成",
+                activity = "测验",
+                minutes = 20,
+                difficulty = "medium",
+                sourcePath = null,
+                status = "completed",
+            ),
+            TrainingTask(
+                id = "day3-pending",
+                day = 3,
+                skillId = "s3",
+                skillName = "上线指标",
+                taskType = "practical_case",
+                title = "第3天实战",
+                activity = "设计指标",
+                minutes = 30,
+                difficulty = "challenge",
+                sourcePath = null,
+                status = "pending",
+            ),
+        )
+        val plan = TrainingPlan(
+            id = "p-2",
+            roleId = "ai-product-manager",
+            version = 4,
+            dailyMinutes = 45,
+            replanReason = "",
+            tasks = tasks,
+        )
+
+        // Cross-day: Day 1 is still pending, but user selects Day 3 -> recommends Day 3 task
+        val dayThree = summarizeTodayPlan(plan, selectedDay = 3)
+        assertEquals(3, dayThree.effectiveSelectedDay)
+        assertEquals(RecommendedTaskScope.SELECTED_DAY, dayThree.recommendedScope)
+        assertEquals("day3-pending", dayThree.nextPendingTask?.id)
+        assertEquals("day3-pending", dayThree.selectedDayNextPendingTask?.id)
+        assertEquals("day1-pending", dayThree.weekNextPendingTask?.id)
+
+        // Selected day has no pending tasks -> falls back to earliest pending task in week
+        val dayTwo = summarizeTodayPlan(plan, selectedDay = 2)
+        assertEquals(2, dayTwo.effectiveSelectedDay)
+        assertNull(dayTwo.selectedDayNextPendingTask)
+        assertEquals(RecommendedTaskScope.FALLBACK_WEEK, dayTwo.recommendedScope)
+        assertEquals("day1-pending", dayTwo.nextPendingTask?.id)
+
+        // Restore all -> ALL_PLAN points to earliest pending task in week
+        val allDays = summarizeTodayPlan(plan, selectedDay = 0)
+        assertEquals(0, allDays.effectiveSelectedDay)
+        assertNull(allDays.selectedDayNextPendingTask)
+        assertEquals(RecommendedTaskScope.ALL_PLAN, allDays.recommendedScope)
+        assertEquals("day1-pending", allDays.nextPendingTask?.id)
+
+        // Replan removes old day (e.g. selectedDay = 5 not in availableDays) -> resets to 0
+        val replannedMissingDay = summarizeTodayPlan(plan, selectedDay = 5)
+        assertEquals(0, replannedMissingDay.effectiveSelectedDay)
+        assertEquals(RecommendedTaskScope.ALL_PLAN, replannedMissingDay.recommendedScope)
+        assertEquals("day1-pending", replannedMissingDay.nextPendingTask?.id)
+
+        // All completed or skipped -> NONE
+        val finishedPlan = plan.copy(
+            tasks = tasks.mapIndexed { idx, task ->
+                task.copy(status = if (idx == 0) "completed" else "skipped")
+            },
+        )
+        val noneAll = summarizeTodayPlan(finishedPlan, selectedDay = 0)
+        assertNull(noneAll.nextPendingTask)
+        assertNull(noneAll.weekNextPendingTask)
+        assertNull(noneAll.selectedDayNextPendingTask)
+        assertEquals(RecommendedTaskScope.NONE, noneAll.recommendedScope)
+
+        val noneDayThree = summarizeTodayPlan(finishedPlan, selectedDay = 3)
+        assertNull(noneDayThree.nextPendingTask)
+        assertEquals(RecommendedTaskScope.NONE, noneDayThree.recommendedScope)
     }
 
     @Test

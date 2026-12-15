@@ -1,15 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { checkHealthReady } from '../api';
 import type { AdminRoleSummary, HealthState, TabId } from '../types';
-import {
-  ArrowRightIcon,
-  CaseReviewIcon,
-  EvalIcon,
-  KnowledgeIcon,
-  QuestionsIcon,
-  RefreshIcon,
-} from './Icons';
-import { StatusBadge } from './StatusBadge';
+import { ArrowRightIcon, RefreshIcon } from './Icons';
 
 interface OverviewTabProps {
   roles: AdminRoleSummary[];
@@ -19,18 +11,12 @@ interface OverviewTabProps {
   onJumpToTab: (tab: TabId, roleId?: string) => void;
 }
 
-function getRoleCoverAsset(roleId: string): { src: string; subtitle: string } {
+function getRoleSubtitle(roleId: string): string {
   const lower = roleId.toLowerCase();
   if (lower.includes('eval') || lower.includes('llm')) {
-    return {
-      src: '/assets/role-llmeval.png',
-      subtitle: '评测集设计、模型幻觉/拒答测试与质量门禁',
-    };
+    return '评测集设计、模型幻觉与质量门禁';
   }
-  return {
-    src: '/assets/role-aipm.png',
-    subtitle: 'AI 需求拆解、功能架构设计、指标体系与上线风控',
-  };
+  return 'AI 需求拆解、功能架构、指标与风控';
 }
 
 export function OverviewTab({
@@ -41,7 +27,6 @@ export function OverviewTab({
   onJumpToTab,
 }: OverviewTabProps) {
   const [healthState, setHealthState] = useState<HealthState>('loading');
-  const [checkedAt, setCheckedAt] = useState<string | null>(null);
 
   const checkHealth = useCallback(async (signal?: AbortSignal) => {
     setHealthState('loading');
@@ -52,10 +37,6 @@ export function OverviewTab({
     } catch {
       if (signal?.aborted) return;
       setHealthState('unavailable');
-    } finally {
-      if (!signal?.aborted) {
-        setCheckedAt(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
-      }
     }
   }, []);
 
@@ -82,88 +63,105 @@ export function OverviewTab({
     0,
   );
 
+  const healthLabel =
+    healthState === 'healthy'
+      ? '服务正常'
+      : healthState === 'loading'
+        ? '检查中…'
+        : '服务异常';
+
   return (
     <div className="tab-stack">
-      <section className="overview-hero" aria-labelledby="overview-hero-heading">
-        <img
-          src="/assets/hero-briefing.png"
-          alt=""
-          aria-hidden="true"
-          className="overview-hero-bg"
-        />
-        <div className="overview-hero-scrim" aria-hidden="true" />
-
-        <div className="overview-hero-inner">
-          <div className="overview-hero-copy">
-            <span className="overview-hero-eyebrow">CAREERPILOT EXECUTIVE BRIEFING</span>
-            <h1 id="overview-hero-heading">运行概览</h1>
-            <p>
-              实时监测后端服务与数据库就绪状态，统筹管理岗位待复核实战作答、题库审核与知识切片检索。
-            </p>
-            <div className="overview-hero-actions">
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => onJumpToTab('case-reviews', '')}
-              >
-                <span>
-                  处理待复核作答{totalPendingCaseReviews > 0 ? ` (${totalPendingCaseReviews})` : ''}
-                </span>
-                <ArrowRightIcon className="btn-icon-xs" />
-              </button>
-              <button
-                type="button"
-                className="btn btn-hero-ghost btn-sm"
-                onClick={() => onJumpToTab('questions', '')}
-              >
-                <span>题库管理{totalDraftQuestions > 0 ? ` · 草稿 ${totalDraftQuestions}` : ''}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-hero-ghost btn-sm"
-                onClick={() => onJumpToTab('knowledge', '')}
-              >
-                <span>知识库与检索</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-hero-ghost btn-sm"
-                onClick={() => onJumpToTab('evaluations')}
-              >
-                <span>实验与评测</span>
-              </button>
+      <section className="panel overview-focus-panel" aria-labelledby="overview-focus-heading">
+        <div className="overview-focus-main">
+          <div className="overview-focus-copy">
+            <div className="overview-focus-top">
+              <h1 id="overview-focus-heading" className="overview-focus-title">
+                {rolesStatus === 'ready'
+                  ? totalPendingCaseReviews > 0
+                    ? `待复核 ${totalPendingCaseReviews} 份`
+                    : '暂无待复核作答'
+                  : '运行概览'}
+              </h1>
+              <div className="health-inline" aria-live="polite">
+                <span className={`health-dot is-${healthState}`} aria-hidden="true" />
+                <span className="health-inline-label">{healthLabel}</span>
+                <button
+                  type="button"
+                  className="btn-icon-only"
+                  onClick={() => void checkHealth()}
+                  disabled={healthState === 'loading'}
+                  title="重新检查服务状态"
+                  aria-label="重新检查服务状态"
+                >
+                  <RefreshIcon className="btn-icon-xs" />
+                </button>
+              </div>
             </div>
+            <p className="muted-copy small">
+              {totalPendingCaseReviews > 0
+                ? '规则初评已完成，进入工作台核对学员作答并提交正式成绩。'
+                : '当前岗位实战作答均已完成复核，可继续维护题库、知识切片与评测实验。'}
+            </p>
           </div>
 
-          <div className="overview-hero-status">
-            <div className="overview-hero-status-top">
-              <span className="overview-hero-status-label">API 与数据库健康</span>
-              <StatusBadge status={healthState} />
-            </div>
-            <code className="hero-endpoint-code">GET /api/v1/health/ready</code>
-            <div className="overview-hero-status-foot">
-              <span className="overview-hero-status-meta">最近检查：{checkedAt ?? '—'}</span>
-              <button
-                type="button"
-                className="btn btn-hero-ghost btn-sm"
-                onClick={() => void checkHealth()}
-                disabled={healthState === 'loading'}
-              >
-                {healthState === 'loading' ? (
-                  <span className="spinner" aria-hidden="true" />
-                ) : (
-                  <RefreshIcon className="btn-icon-xs" />
-                )}
-                <span>{healthState === 'loading' ? '检查中…' : '重新检查'}</span>
-              </button>
-            </div>
+          <div className="overview-focus-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => onJumpToTab('case-reviews', '')}
+            >
+              <span>开始复核</span>
+              <ArrowRightIcon className="btn-icon-xs" />
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => onJumpToTab('questions', '')}
+            >
+              <span>题库管理{totalDraftQuestions > 0 ? ` · 草稿 ${totalDraftQuestions}` : ''}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="overview-stats-strip" aria-label="平台资产汇总">
+          <div className="overview-stat-cell">
+            <span className="overview-stat-label">题库规模</span>
+            <strong className="overview-stat-value">
+              {rolesStatus === 'ready' ? totalQuestions : '—'}
+            </strong>
+            <span className="overview-stat-sub">
+              {rolesStatus === 'ready'
+                ? `已通过 ${totalApprovedQuestions} · 草稿 ${totalDraftQuestions}`
+                : '单选题与实战案例'}
+            </span>
+          </div>
+
+          <div className="overview-stat-cell">
+            <span className="overview-stat-label">知识文档</span>
+            <strong className="overview-stat-value">
+              {rolesStatus === 'ready' ? totalDocs : '—'}
+            </strong>
+            <span className="overview-stat-sub">
+              {rolesStatus === 'ready' ? `共 ${totalChunks} 个切片` : '已入库材料'}
+            </span>
+          </div>
+
+          <div className="overview-stat-cell">
+            <span className="overview-stat-label">配置岗位</span>
+            <strong className="overview-stat-value">
+              {rolesStatus === 'ready' ? roles.length : '—'}
+            </strong>
+            <span className="overview-stat-sub">
+              {rolesStatus === 'ready' ? `覆盖 ${totalSkills} 项能力` : '岗位能力树'}
+            </span>
           </div>
         </div>
       </section>
 
       {healthState === 'unavailable' && (
         <div className="alert alert-danger row-between wrap" role="alert">
-          <span>无法连接或数据库尚未就绪，请确认后端服务及 PostgreSQL 后重试。</span>
+          <span>后端服务或 PostgreSQL 数据库尚未就绪（GET /api/v1/health/ready 检查异常），请确认容器或本机服务状态后重试。</span>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -174,81 +172,12 @@ export function OverviewTab({
         </div>
       )}
 
-      <section className="kpi-grid" aria-label="核心待办与资产汇总">
-        <article
-          className={`kpi-card ${totalPendingCaseReviews > 0 ? 'kpi-card-highlight' : ''}`}
-        >
-          <div className="kpi-top">
-            <span className="kpi-label">待复核作答</span>
-            <span
-              className={`kpi-icon ${totalPendingCaseReviews > 0 ? 'kpi-icon-warning' : 'kpi-icon-primary'}`}
-            >
-              <CaseReviewIcon />
-            </span>
-          </div>
-          <strong className="kpi-value">
-            {rolesStatus === 'ready' ? totalPendingCaseReviews : '—'}
-          </strong>
-          <div className="row-between">
-            <span className="kpi-sub">规则初评待人工复核</span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm kpi-jump-btn"
-              onClick={() => onJumpToTab('case-reviews', '')}
-            >
-              去处理
-            </button>
-          </div>
-        </article>
-
-        <article className="kpi-card">
-          <div className="kpi-top">
-            <span className="kpi-label">题库规模</span>
-            <span className="kpi-icon kpi-icon-accent">
-              <QuestionsIcon />
-            </span>
-          </div>
-          <strong className="kpi-value">{rolesStatus === 'ready' ? totalQuestions : '—'}</strong>
-          <span className="kpi-sub">
-            {rolesStatus === 'ready'
-              ? `已通过 ${totalApprovedQuestions} · 草稿 ${totalDraftQuestions}`
-              : '单选题与岗位实战案例'}
-          </span>
-        </article>
-
-        <article className="kpi-card">
-          <div className="kpi-top">
-            <span className="kpi-label">知识文档数</span>
-            <span className="kpi-icon kpi-icon-success">
-              <KnowledgeIcon />
-            </span>
-          </div>
-          <strong className="kpi-value">{rolesStatus === 'ready' ? totalDocs : '—'}</strong>
-          <span className="kpi-sub">
-            {rolesStatus === 'ready' ? `共 ${totalChunks} 个知识切片` : '已入库文档与版本'}
-          </span>
-        </article>
-
-        <article className="kpi-card">
-          <div className="kpi-top">
-            <span className="kpi-label">配置岗位</span>
-            <span className="kpi-icon kpi-icon-primary">
-              <EvalIcon />
-            </span>
-          </div>
-          <strong className="kpi-value">{rolesStatus === 'ready' ? roles.length : '—'}</strong>
-          <span className="kpi-sub">
-            {rolesStatus === 'ready' ? `覆盖 ${totalSkills} 项岗位能力` : '岗位技能树节点'}
-          </span>
-        </article>
-      </section>
-
       <section className="panel" aria-labelledby="roles-overview-heading">
         <div className="panel-header wrap">
           <div>
-            <h2 id="roles-overview-heading">岗位配置与待办分布</h2>
+            <h2 id="roles-overview-heading">岗位配置与待办</h2>
             <p className="muted-copy small">
-              按岗位汇总能力树、知识切片、草稿/通过题库及待复核作答数，支持直接跳转过滤处理
+              按岗位查看能力项、知识切片、题库审核与待复核作答数
             </p>
           </div>
           <button
@@ -262,7 +191,7 @@ export function OverviewTab({
             ) : (
               <RefreshIcon className="btn-icon-xs" />
             )}
-            <span>{rolesStatus === 'loading' ? '加载中…' : '刷新岗位统计'}</span>
+            <span>{rolesStatus === 'loading' ? '加载中…' : '刷新'}</span>
           </button>
         </div>
 
@@ -283,99 +212,85 @@ export function OverviewTab({
         )}
 
         {rolesStatus === 'ready' && roles.length === 0 && (
-          <div className="state-box" role="status">
+          <div className="state-box state-box-illustrated" role="status">
+            <img src="/assets/empty-state.png" alt="" aria-hidden="true" className="empty-state-art" />
             <span>暂无岗位目录数据，请先执行岗位种子初始化脚本。</span>
           </div>
         )}
 
         {roles.length > 0 && (
-          <div className="role-visual-grid" aria-label="岗位工作台快捷卡片">
+          <ul className="role-compact-list" aria-label="岗位待办与资产列表">
             {roles.map((role) => {
-              const cover = getRoleCoverAsset(role.id);
               const pendingReviews = role.pending_case_review_count ?? 0;
               const approvedQuestions = role.approved_question_count ?? 0;
               const draftQuestions =
                 role.draft_question_count ?? role.pending_question_count ?? 0;
 
               return (
-                <article key={role.id} className="role-visual-card">
-                  <div className="role-visual-cover">
-                    <img src={cover.src} alt={`${role.name} 岗位视觉封面`} />
-                    <div className="role-visual-cover-scrim" aria-hidden="true" />
-                    <span className="role-visual-id-pill">{role.id}</span>
-                    {pendingReviews > 0 && (
-                      <span className="role-visual-pending-pill">
-                        待复核 {pendingReviews}
-                      </span>
-                    )}
-                  </div>
-                  <div className="role-visual-body">
-                    <div>
+                <li key={role.id} className="role-compact-row">
+                  <div className="role-compact-info">
+                    <div className="role-compact-title-line">
                       <h3>{role.name}</h3>
-                      <p className="muted-copy small">{cover.subtitle}</p>
+                      <span className="role-compact-id">{role.id}</span>
                     </div>
+                    <p className="muted-copy small">{getRoleSubtitle(role.id)}</p>
+                  </div>
 
-                    <div className="role-visual-metrics role-visual-metrics-4">
-                      <div className="role-visual-stat">
-                        <strong>{role.skill_count}</strong>
-                        <span>能力项</span>
-                      </div>
-                      <div className="role-visual-stat">
-                        <strong>{role.document_count}</strong>
-                        <span>
-                          文档
-                          {role.chunk_count !== undefined ? ` · ${role.chunk_count}片` : ''}
-                        </span>
-                      </div>
-                      <div className="role-visual-stat">
-                        <strong>{role.question_count}</strong>
-                        <span>过{approvedQuestions} / 草{draftQuestions}</span>
-                      </div>
-                      <div
-                        className={`role-visual-stat ${pendingReviews > 0 ? 'is-pending' : ''}`}
-                      >
-                        <strong>{pendingReviews}</strong>
-                        <span>待复核</span>
-                      </div>
+                  <div className="role-compact-metrics">
+                    <div className="role-compact-stat">
+                      <strong>{role.skill_count}</strong>
+                      <span>能力项</span>
                     </div>
-
-                    <div className="action-row">
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${pendingReviews > 0 ? 'btn-primary' : 'btn-secondary'}`}
-                        onClick={() => onJumpToTab('case-reviews', role.id)}
-                      >
-                        <span>复核作答{pendingReviews > 0 ? ` (${pendingReviews})` : ''}</span>
-                        <ArrowRightIcon className="btn-icon-xs" />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => onJumpToTab('questions', role.id)}
-                      >
-                        <span>管理题库</span>
-                        <ArrowRightIcon className="btn-icon-xs" />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => onJumpToTab('knowledge', role.id)}
-                      >
-                        <span>知识库</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => onJumpToTab('runs', role.id)}
-                      >
-                        <span>运行轨迹</span>
-                      </button>
+                    <div className="role-compact-stat">
+                      <strong>{role.document_count}</strong>
+                      <span>
+                        文档{role.chunk_count !== undefined ? ` / ${role.chunk_count}片` : ''}
+                      </span>
+                    </div>
+                    <div className="role-compact-stat">
+                      <strong>{role.question_count}</strong>
+                      <span>过{approvedQuestions} / 草{draftQuestions}</span>
+                    </div>
+                    <div className={`role-compact-stat ${pendingReviews > 0 ? 'is-pending' : ''}`}>
+                      <strong>{pendingReviews}</strong>
+                      <span>待复核</span>
                     </div>
                   </div>
-                </article>
+
+                  <div className="role-compact-actions">
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${pendingReviews > 0 ? 'btn-primary' : 'btn-secondary'}`}
+                      onClick={() => onJumpToTab('case-reviews', role.id)}
+                    >
+                      <span>复核{pendingReviews > 0 ? ` (${pendingReviews})` : ''}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onJumpToTab('questions', role.id)}
+                    >
+                      题库
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => onJumpToTab('knowledge', role.id)}
+                    >
+                      知识库
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => onJumpToTab('runs', role.id)}
+                    >
+                      运行
+                    </button>
+                  </div>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
       </section>
     </div>

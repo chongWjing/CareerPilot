@@ -5,15 +5,66 @@ import type { AdminRoleSummary } from '../types';
 import { RefreshIcon } from './Icons';
 import { formatDateTime, roleDisplayName, StatusBadge } from './StatusBadge';
 
+export interface CaseReviewCriterionDraft {
+  score: string;
+  feedback: string;
+}
+
+export interface CaseReviewDraft {
+  scores: CaseReviewCriterionDraft[];
+  note: string;
+}
+
+export function hasReviewDraftContent(draft?: CaseReviewDraft): boolean {
+  if (!draft) return false;
+  return (
+    draft.note.trim().length > 0 ||
+    draft.scores.some((row) => row.score.trim().length > 0 || row.feedback.trim().length > 0)
+  );
+}
+
+function normalizeDraftScores(
+  criteriaCount: number,
+  draft?: CaseReviewDraft,
+): CaseReviewCriterionDraft[] {
+  return Array.from({ length: criteriaCount }, (_, idx) => ({
+    score: draft?.scores[idx]?.score ?? '',
+    feedback: draft?.scores[idx]?.feedback ?? '',
+  }));
+}
+
+function parseCriterionScore(
+  raw: string,
+  maxScore: number,
+): { valid: boolean; value: number | null; outOfRange: boolean } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: false, value: null, outOfRange: false };
+  }
+  if (/^[0-9]+$/.test(trimmed)) {
+    const value = Number(trimmed);
+    if (value <= maxScore) {
+      return { valid: true, value, outOfRange: false };
+    }
+  }
+  return { valid: false, value: null, outOfRange: true };
+}
+
 interface CaseReviewsProps {
   roles: AdminRoleSummary[];
   initialRoleFilter?: string;
+  drafts: Record<string, CaseReviewDraft>;
+  onUpdateDraft: (submissionId: string, draft: CaseReviewDraft) => void;
+  onClearDraft: (submissionId: string) => void;
   onDataChanged?: () => void;
 }
 
 export function CaseReviews({
   roles,
   initialRoleFilter = '',
+  drafts,
+  onUpdateDraft,
+  onClearDraft,
   onDataChanged,
 }: CaseReviewsProps) {
   const [status, setStatus] = useState<'pending' | 'reviewed'>('pending');
@@ -68,11 +119,11 @@ export function CaseReviews({
 
   return (
     <section className="panel" aria-labelledby="case-reviews-title">
-      <div className="panel-header wrap">
-        <div>
-          <h2 id="case-reviews-title">实战作答复核</h2>
+      <div className="panel-header wrap case-list-header">
+        <div className="case-list-heading-group">
+          <h2 id="case-reviews-title" className="mobile-only-title">实战作答复核</h2>
           <p className="muted-copy small">
-            按岗位筛选并打开实战作答直达评分台，完成后正式成绩与评语将同步给学员。
+            筛选并打开作答进行 Rubric 逐项评分，完成后同步正式成绩。
           </p>
         </div>
 
@@ -156,7 +207,8 @@ export function CaseReviews({
       )}
 
       {page && page.items.length === 0 && (
-        <div className="state-box" role="status">
+        <div className="state-box state-box-illustrated" role="status">
+          <img src="/assets/empty-state.png" alt="" aria-hidden="true" className="empty-state-art" />
           <span>暂无{status === 'pending' ? '待复核' : '已复核'}的作答。</span>
         </div>
       )}
@@ -166,10 +218,7 @@ export function CaseReviews({
           {page.items.map((item) => {
             const isSelected = selected?.id === item.id;
             const isPendingMode = item.result.grading_mode === 'rule_pending_review';
-            const pct =
-              item.result.max_score > 0
-                ? Math.min(100, Math.max(0, Math.round((item.result.total_score / item.result.max_score) * 100)))
-                : 0;
+            const hasDraft = isPendingMode && hasReviewDraftContent(drafts[item.id]);
             return (
               <li
                 key={item.id}
@@ -186,6 +235,7 @@ export function CaseReviews({
                         status={isPendingMode ? 'rule_pending_review' : 'human_reviewed'}
                         labelOverride={isPendingMode ? '规则初评' : '人工复核'}
                       />
+                      {hasDraft && <span className="draft-indicator">有未提交草稿</span>}
                     </div>
                     <span className="muted-copy small">
                       提交于 {formatDateTime(item.submitted_at)}
@@ -202,12 +252,6 @@ export function CaseReviews({
                       <strong className="case-score-value">
                         {item.result.total_score} / {item.result.max_score}
                       </strong>
-                      <div className="metric-bar metric-bar-sm" aria-hidden="true">
-                        <div
-                          className={`metric-bar-fill ${pct >= 80 ? 'tone-success' : pct >= 60 ? 'tone-primary' : 'tone-warning'}`}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
                     </div>
 
                     <button
@@ -265,8 +309,12 @@ export function CaseReviews({
           key={selected.id}
           item={selected}
           roleName={roleDisplayName(selected.role_id, roleMap)}
+          draft={drafts[selected.id]}
+          onUpdateDraft={onUpdateDraft}
+          onClearDraft={onClearDraft}
           close={() => setSelected(null)}
           saved={() => {
+            onClearDraft(selected.id);
             setSelected(null);
             setSaved(true);
             setRevision((n) => n + 1);
@@ -281,19 +329,26 @@ export function CaseReviews({
 function ReviewDetail({
   item,
   roleName,
+  draft,
+  onUpdateDraft,
+  onClearDraft,
   close,
   saved,
 }: {
   item: CaseSubmission;
   roleName: string;
+  draft?: CaseReviewDraft;
+  onUpdateDraft: (submissionId: string, draft: CaseReviewDraft) => void;
+  onClearDraft: (submissionId: string) => void;
   close: () => void;
   saved: () => void;
 }) {
   const workbenchRef = useRef<HTMLFormElement | null>(null);
   const firstScoreRef = useRef<HTMLInputElement | null>(null);
   const criteria = item.result.rubric_breakdown;
-  const [scores, setScores] = useState(() => criteria.map(() => ({ score: '', feedback: '' })));
-  const [note, setNote] = useState('');
+  const scores = normalizeDraftScores(criteria.length, draft);
+  const note = draft?.note ?? '';
+  const hasDraft = hasReviewDraftContent(draft);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = item.result.grading_mode === 'rule_pending_review';
@@ -305,32 +360,54 @@ function ReviewDetail({
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const rafId = window.requestAnimationFrame(() => {
-      workbenchRef.current?.scrollIntoView({
+      const target = workbenchRef.current;
+      if (!target) return;
+      let stickyHeight = 0;
+      const sidebar = document.querySelector<HTMLElement>('.sidebar');
+      if (sidebar) {
+        const sidebarStyle = window.getComputedStyle(sidebar);
+        const sidebarRect = sidebar.getBoundingClientRect();
+        if (sidebarStyle.position === 'sticky' && sidebarRect.width >= window.innerWidth - 4) {
+          stickyHeight += sidebarRect.height;
+        }
+      }
+      const contextBar = document.querySelector<HTMLElement>('.context-bar');
+      if (contextBar) {
+        const barStyle = window.getComputedStyle(contextBar);
+        if (barStyle.display !== 'none' && barStyle.position === 'sticky') {
+          stickyHeight += contextBar.getBoundingClientRect().height;
+        }
+      }
+      const offset = Math.ceil(stickyHeight) + 16;
+      target.style.scrollMarginTop = `${offset}px`;
+      const top = Math.max(0, target.getBoundingClientRect().top + window.scrollY - offset);
+      window.scrollTo({
+        top,
         behavior: prefersReducedMotion ? 'auto' : 'smooth',
-        block: 'start',
       });
       if (pending) {
         firstScoreRef.current?.focus({ preventScroll: true });
       } else {
-        workbenchRef.current?.focus({ preventScroll: true });
+        target.focus({ preventScroll: true });
       }
     });
     return () => window.cancelAnimationFrame(rafId);
   }, [item.id, pending]);
+
+  const parsedScores = criteria.map((criterion, idx) =>
+    parseCriterionScore(scores[idx]?.score ?? '', criterion.max_score),
+  );
+  const invalidScoreCount = parsedScores.filter((parsed) => parsed.outOfRange).length;
   const valid =
     criteria.length > 0 &&
-    scores.every(
-      ({ score, feedback }, idx) =>
-        /^[0-9]+$/.test(score) && Number(score) <= criteria[idx].max_score && feedback.trim(),
-    );
+    parsedScores.every((parsed, idx) => parsed.valid && (scores[idx]?.feedback ?? '').trim().length > 0);
 
-  const liveTotal = scores.reduce(
-    (sum, row) => sum + (/^[0-9]+$/.test(row.score) ? Number(row.score) : 0),
+  const liveTotal = parsedScores.reduce(
+    (sum, parsed) => sum + (parsed.valid && parsed.value !== null ? parsed.value : 0),
     0,
   );
-  const completedCount = scores.filter(
-    ({ score, feedback }, idx) =>
-      /^[0-9]+$/.test(score) && Number(score) <= criteria[idx].max_score && feedback.trim(),
+  const completedCount = parsedScores.filter(
+    (parsed, idx) => parsed.valid && (scores[idx]?.feedback ?? '').trim().length > 0,
   ).length;
   const previewMax = item.result.max_score || criteria.reduce((sum, c) => sum + c.max_score, 0);
   const previewScore = pending ? liveTotal : item.result.total_score;
@@ -350,9 +427,13 @@ function ReviewDetail({
         try {
           await submitCaseReview(
             item.id,
-            scores.map((row) => ({ score: Number(row.score), feedback: row.feedback.trim() })),
+            parsedScores.map((parsed, idx) => ({
+              score: parsed.value ?? 0,
+              feedback: (scores[idx]?.feedback ?? '').trim(),
+            })),
             note.trim(),
           );
+          onClearDraft(item.id);
           saved();
         } catch (failure) {
           setError(failure instanceof Error ? failure.message : '复核保存失败');
@@ -364,27 +445,36 @@ function ReviewDetail({
       <div className="case-workbench-head">
         <div>
           <div className="badge-row">
-            <span className="eyebrow" style={{ marginBottom: 0 }}>
-              RUBRIC REVIEW WORKBENCH
-            </span>
             <span className="pill-meta">{roleName}</span>
             <StatusBadge
               status={pending ? 'rule_pending_review' : 'human_reviewed'}
-              labelOverride={pending ? '规则初评' : '人工复核'}
+              labelOverride={pending ? '待人工复核' : '已人工复核'}
             />
           </div>
           <h3>
             {item.skill_name ?? item.role_id} · 作答与评分
           </h3>
           <p className="muted-copy small">
-            提交时间：{formatDateTime(item.submitted_at)} · 记录 ID：
+            提交于 {formatDateTime(item.submitted_at)} · ID：
             <code className="code-inline">{item.id}</code>
           </p>
         </div>
 
-        <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={close}>
-          关闭工作台
-        </button>
+        <div className="action-row">
+          {pending && hasDraft && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={busy}
+              onClick={() => onClearDraft(item.id)}
+            >
+              放弃草稿
+            </button>
+          )}
+          <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={close}>
+            关闭
+          </button>
+        </div>
       </div>
 
       <div className="case-score-banner">
@@ -398,20 +488,16 @@ function ReviewDetail({
               <span className="case-total-max"> / {previewMax} 分</span>
             </strong>
           </div>
-          <div>
-            <span className="field-label">规则初评参考分</span>
-            <span className="pill-meta">
-              {initialScore == null ? '历史记录未保留初评分' : `${initialScore} / ${item.result.max_score} 分`}
+          <div className="case-banner-meta-row">
+            <span className="muted-copy small">
+              规则初评参考：{initialScore == null ? '未保留' : `${initialScore} / ${item.result.max_score} 分`}
             </span>
-          </div>
-          {pending && (
-            <div>
-              <span className="field-label">维度完成度</span>
-              <span className="pill-meta">
-                {completedCount} / {criteria.length} 项已填写
+            {pending && (
+              <span className="muted-copy small">
+                已完成 {completedCount} / {criteria.length} 项
               </span>
-            </div>
-          )}
+            )}
+          </div>
         </div>
         <div className="metric-bar" aria-hidden="true">
           <div
@@ -419,41 +505,43 @@ function ReviewDetail({
             style={{ width: `${previewPct}%` }}
           />
         </div>
+        {pending && invalidScoreCount > 0 && (
+          <p className="text-danger small case-score-warning" role="alert">
+            有 {invalidScoreCount} 项分值超出范围，未计入总分，请先修正
+          </p>
+        )}
       </div>
 
-      <div className="case-context-grid">
-        <div className="subcard">
-          <h4>题目场景与要求</h4>
-          <p className="case-prompt-text">{item.prompt}</p>
+      <div className="case-context-stack">
+        <div className="case-answer-focus">
+          <div className="case-section-label">学员作答正文</div>
+          <div className="case-answer-body">{item.answer}</div>
         </div>
-        <div className="subcard">
-          <h4>学员作答正文</h4>
-          <pre className="json-pre case-answer-pre">{item.answer}</pre>
+        <div className="case-prompt-callout">
+          <div className="case-section-label">题目场景与要求</div>
+          <p className="case-prompt-text">{item.prompt}</p>
         </div>
       </div>
 
       <div className="case-criteria-grid">
         {criteria.map((criterion, idx) => {
           const row = scores[idx];
-          const hasValidInt =
-            /^[0-9]+$/.test(row.score) && Number(row.score) <= criterion.max_score;
-          const outOfRange =
-            row.score !== '' && (!/^[0-9]+$/.test(row.score) || Number(row.score) > criterion.max_score);
+          const parsed = parsedScores[idx];
+          const hasValidInt = parsed.valid;
+          const outOfRange = parsed.outOfRange;
           return (
-            <fieldset className="subcard case-criterion-card" key={idx} disabled={busy || !pending}>
-              <legend className="case-criterion-legend">
-                <span>
+            <fieldset className="case-criterion-row" key={idx} disabled={busy || !pending}>
+              <div className="case-criterion-head">
+                <strong className="case-criterion-title">
                   {idx + 1}. {criterion.criterion}
-                </span>
-                <span className="pill-meta">满分 {criterion.max_score} 分</span>
-              </legend>
-
-              <div className="case-rule-callout">
-                <span className="pill-meta">
-                  {pending ? '规则初评' : '人工评分'} {criterion.score} / {criterion.max_score} 分
-                </span>
-                <p className="muted-copy small">{criterion.feedback}</p>
+                </strong>
+                <span className="muted-copy small">满分 {criterion.max_score} 分</span>
               </div>
+
+              <p className="case-rule-meta">
+                {pending ? '规则初评参考' : '评分记录'}：{criterion.score} / {criterion.max_score} 分
+                {criterion.feedback ? ` · ${criterion.feedback}` : ''}
+              </p>
 
               {pending && (
                 <div className="case-criterion-inputs">
@@ -468,11 +556,12 @@ function ReviewDetail({
                       required
                       placeholder={`0 ~ ${criterion.max_score}`}
                       value={row.score}
-                      onChange={(event) =>
-                        setScores((rows) =>
-                          rows.map((r, i) => (i === idx ? { ...r, score: event.target.value } : r)),
-                        )
-                      }
+                      onChange={(event) => {
+                        const nextScores = scores.map((r, i) =>
+                          i === idx ? { ...r, score: event.target.value } : r,
+                        );
+                        onUpdateDraft(item.id, { scores: nextScores, note });
+                      }}
                     />
                     {outOfRange && (
                       <span className="text-danger small">
@@ -494,11 +583,12 @@ function ReviewDetail({
                       required
                       placeholder="说明得分依据、亮点与需要改进的具体点"
                       value={row.feedback}
-                      onChange={(event) =>
-                        setScores((rows) =>
-                          rows.map((r, i) => (i === idx ? { ...r, feedback: event.target.value } : r)),
-                        )
-                      }
+                      onChange={(event) => {
+                        const nextScores = scores.map((r, i) =>
+                          i === idx ? { ...r, feedback: event.target.value } : r,
+                        );
+                        onUpdateDraft(item.id, { scores: nextScores, note });
+                      }}
                     />
                   </label>
                 </div>
@@ -518,7 +608,9 @@ function ReviewDetail({
               disabled={busy}
               placeholder="给出整体改进方向或下一步训练建议"
               value={note}
-              onChange={(event) => setNote(event.target.value)}
+              onChange={(event) =>
+                onUpdateDraft(item.id, { scores, note: event.target.value })
+              }
             />
           </label>
           {error && (
@@ -527,11 +619,25 @@ function ReviewDetail({
             </div>
           )}
           <div className="action-row end">
+            {hasDraft && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy}
+                onClick={() => onClearDraft(item.id)}
+              >
+                放弃草稿
+              </button>
+            )}
             <button type="button" className="btn btn-secondary" disabled={busy} onClick={close}>
-              取消
+              关闭
             </button>
             <button className="btn btn-primary" type="submit" disabled={busy || !valid}>
-              {busy ? '保存中…' : `提交正式成绩（${liveTotal}/${previewMax} 分）`}
+              {busy
+                ? '保存中…'
+                : invalidScoreCount > 0
+                  ? '请先修正越界分值'
+                  : `提交正式成绩（${liveTotal}/${previewMax} 分）`}
             </button>
           </div>
         </div>

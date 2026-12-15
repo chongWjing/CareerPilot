@@ -4,6 +4,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +54,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -388,20 +391,11 @@ internal fun TutorScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Surface(
-                        color = cp.aiAccentContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = CareerPilotIcons.Sparkles,
-                                contentDescription = null,
-                                tint = cp.aiAccent,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
+                    TactileIconBadge(
+                        drawableRes = R.drawable.cp_icon_agents,
+                        size = 44.dp,
+                        cornerRadius = 13.dp,
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text("AI 助教", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         Text(
@@ -482,12 +476,13 @@ internal fun TutorScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Box(
+                            Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(152.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(cp.subtleSurface),
+                                    .height(168.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                color = cp.subtleSurface,
+                                border = BorderStroke(1.dp, cp.cardBorder),
                             ) {
                                 Image(
                                     painter = painterResource(R.drawable.cp_tutor_art),
@@ -580,14 +575,22 @@ internal fun TutorScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Icon(
-                                imageVector = CareerPilotIcons.Sparkles,
-                                contentDescription = null,
-                                tint = scheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            Surface(
+                                color = scheme.primaryContainer,
+                                shape = CircleShape,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = CareerPilotIcons.Sparkles,
+                                        contentDescription = null,
+                                        tint = scheme.primary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
                             Text(
                                 text = sample,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -607,6 +610,7 @@ internal fun TutorScreen(
                 items(messages, key = { it.id.ifBlank { "${it.role}_${it.clientMessageId}_${it.content.hashCode()}" } }) { msg ->
                     val isUser = msg.role == "user"
                     if (isUser) {
+                        val bubbleShape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -614,18 +618,26 @@ internal fun TutorScreen(
                             contentAlignment = Alignment.CenterEnd,
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp),
-                                color = scheme.primary,
-                                contentColor = scheme.onPrimary,
+                                shape = bubbleShape,
+                                color = Color.Transparent,
+                                contentColor = Color.White,
+                                shadowElevation = if (isSystemInDarkTheme()) 0.dp else 2.dp,
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                    modifier = Modifier
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(cp.primaryGradientStart, cp.primaryGradientEnd),
+                                            ),
+                                            bubbleShape,
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Text(
                                         "我",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = scheme.onPrimary.copy(alpha = 0.8f),
+                                        color = Color.White.copy(alpha = 0.82f),
                                     )
                                     Text(msg.content, style = MaterialTheme.typography.bodyMedium)
                                 }
@@ -644,13 +656,12 @@ internal fun TutorScreen(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Icon(
-                                            imageVector = CareerPilotIcons.Sparkles,
-                                            contentDescription = null,
-                                            tint = cp.aiAccent,
-                                            modifier = Modifier.size(15.dp),
+                                        TactileIconBadge(
+                                            drawableRes = R.drawable.cp_icon_agents,
+                                            size = 26.dp,
+                                            cornerRadius = 8.dp,
                                         )
                                         Text(
                                             "AI 助教",
@@ -759,7 +770,8 @@ internal fun TutorScreen(
                         placeholder = { Text("输入问题（支持多轮追问）…") },
                         maxLines = 4,
                         enabled = !streaming,
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        colors = cpTextFieldColors(),
                         modifier = Modifier.weight(1f),
                     )
                     if (streaming) {

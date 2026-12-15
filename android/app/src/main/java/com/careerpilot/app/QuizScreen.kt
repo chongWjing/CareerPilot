@@ -140,6 +140,7 @@ internal fun QuizScreen(
         ScreenHeader(
             title = "阶段强化测验",
             subtitle = "按技能或薄弱项组卷（最多 5 题，含错题复训加权）",
+            iconRes = R.drawable.cp_icon_quiz,
             onBack = onBack,
             backEnabled = !busy,
         )
@@ -211,12 +212,12 @@ internal fun QuizScreen(
                             }
                         }
 
-                        Button(
+                        PrimaryGradientButton(
+                            text = if (result != null) "再测一组" else "开始阶段测验",
                             enabled = !busy,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 50.dp),
+                            minHeight = 50.dp,
+                            cornerRadius = 14.dp,
+                            modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 val key = if (result != null) UUID.randomUUID().toString() else
                                     startKey ?: UUID.randomUUID().toString()
@@ -240,9 +241,7 @@ internal fun QuizScreen(
                                     }
                                 }
                             },
-                        ) {
-                            Text(if (result != null) "再测一组" else "开始阶段测验", style = MaterialTheme.typography.labelLarge)
-                        }
+                        )
                     }
                 }
             }

@@ -1,14 +1,17 @@
 package com.careerpilot.app
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,9 +54,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -136,6 +142,7 @@ internal fun ProgressRing(
     centerTextColor: Color = CpTheme.colors.heroOnSurface,
     subTextColor: Color = CpTheme.colors.heroMuted,
 ) {
+    val cp = CpTheme.colors
     val clamped = progress.coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = clamped,
@@ -191,9 +198,10 @@ internal fun SegmentedPillTabs(
     modifier: Modifier = Modifier,
 ) {
     val cp = CpTheme.colors
+    val dark = isSystemInDarkTheme()
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = cp.subtleSurface,
         border = BorderStroke(1.dp, cp.cardBorder),
     ) {
@@ -208,16 +216,17 @@ internal fun SegmentedPillTabs(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(9.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { onSelect(idx) },
-                    shape = RoundedCornerShape(9.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
                     border = if (selected) BorderStroke(1.dp, cp.cardBorder) else null,
+                    shadowElevation = if (selected && !dark) 2.dp else 0.dp,
                 ) {
                     Text(
                         text = title,
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
@@ -230,10 +239,12 @@ internal fun SegmentedPillTabs(
     }
 }
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun ScreenHeader(
     title: String,
     subtitle: String? = null,
+    @DrawableRes iconRes: Int? = null,
     onBack: (() -> Unit)? = null,
     backEnabled: Boolean = true,
 ) {
@@ -316,18 +327,63 @@ internal fun ErrorBanner(
 }
 
 @Composable
+internal fun TactileIconBadge(
+    @DrawableRes drawableRes: Int,
+    size: Dp = 50.dp,
+    cornerRadius: Dp = 14.dp,
+    modifier: Modifier = Modifier,
+) {
+    val cp = CpTheme.colors
+    val shape = RoundedCornerShape(cornerRadius)
+    Surface(
+        modifier = modifier.size(size),
+        shape = shape,
+        color = cp.subtleSurface,
+        border = BorderStroke(1.dp, cp.cardBorder),
+        shadowElevation = 0.dp,
+    ) {
+        Image(
+            painter = painterResource(drawableRes),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(size)
+                .clip(shape),
+        )
+    }
+}
+
+@Composable
 internal fun EmptyStateCard(
     title: String,
     description: String,
     actionLabel: String? = null,
+    @DrawableRes illustrationRes: Int? = R.drawable.cp_empty_state,
     onAction: (() -> Unit)? = null,
 ) {
     val cp = CpTheme.colors
     SurfaceCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (illustrationRes != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = cp.subtleSurface,
+                    border = BorderStroke(1.dp, cp.cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(136.dp),
+                ) {
+                    Image(
+                        painter = painterResource(illustrationRes),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -734,7 +790,12 @@ internal fun McqAttemptSection(
             animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing),
             label = "mcqProgress",
         )
-        SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize(), cornerRadius = 14.dp) {
+        SurfaceCard(
+            modifier = Modifier.fillMaxWidth().animateContentSize(),
+            containerColor = cp.cardSurface,
+            borderColor = scheme.primary.copy(alpha = 0.25f),
+            cornerRadius = 16.dp,
+        ) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -749,11 +810,7 @@ internal fun McqAttemptSection(
                         style = MaterialTheme.typography.labelLarge,
                         color = scheme.onSurfaceVariant,
                     )
-                    Text(
-                        "已完成 ${answers.size} / ${questions.size} 题",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = scheme.primary,
-                    )
+                    StatusBadge("已完成 ${answers.size} / ${questions.size} 题", BadgeTone.PRIMARY, showDot = true)
                 }
                 LinearProgressIndicator(
                     progress = { animatedRatio },
@@ -770,6 +827,7 @@ internal fun McqAttemptSection(
         }
     }
 
+    val dark = isSystemInDarkTheme()
     questions.forEachIndexed { index, question ->
         SurfaceCard(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -809,12 +867,13 @@ internal fun McqAttemptSection(
                     Surface(
                         onClick = { onSelectAnswer(question.id, option.id) },
                         enabled = enabled,
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (selected) scheme.primaryContainer.copy(alpha = 0.55f) else scheme.surface,
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) scheme.primaryContainer.copy(alpha = 0.60f) else scheme.surface,
                         border = BorderStroke(
                             width = if (selected) 2.dp else 1.dp,
                             color = if (selected) scheme.primary else cp.cardBorder,
                         ),
+                        shadowElevation = if (selected && !dark) 2.dp else 0.dp,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -856,16 +915,13 @@ internal fun McqAttemptSection(
         }
     }
     val canSubmit = questions.isNotEmpty() && questions.all { it.id in answers }
-    Button(
+    PrimaryGradientButton(
+        text = if (busy) "正在提交…" else submitLabel,
         enabled = !busy && canSubmit,
         onClick = onSubmit,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 50.dp),
-    ) {
-        Text(submitLabel, style = MaterialTheme.typography.labelLarge)
-    }
+        minHeight = 50.dp,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable

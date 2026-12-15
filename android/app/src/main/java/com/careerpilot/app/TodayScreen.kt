@@ -2,17 +2,14 @@ package com.careerpilot.app
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,9 +23,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -48,18 +42,31 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+internal enum class RecommendedTaskScope {
+    ALL_PLAN,
+    SELECTED_DAY,
+    FALLBACK_WEEK,
+    NONE,
+}
+
 internal data class TodayPlanOverview(
     val availableDays: List<Int>,
     val effectiveSelectedDay: Int,
+    val weekNextPendingTask: TrainingTask?,
+    val selectedDayNextPendingTask: TrainingTask?,
     val nextPendingTask: TrainingTask?,
+    val recommendedScope: RecommendedTaskScope,
     val remainingMinutes: Int,
     val filteredTasks: List<TrainingTask>,
     val filteredPendingCount: Int,
@@ -73,7 +80,30 @@ internal fun summarizeTodayPlan(plan: TrainingPlan, selectedDay: Int): TodayPlan
     val sortedPending = plan.tasks
         .filter { it.status == "pending" }
         .sortedBy { it.day }
-    val nextPendingTask = sortedPending.firstOrNull()
+    val weekNextPendingTask = sortedPending.firstOrNull()
+    val selectedDayNextPendingTask = if (effectiveSelectedDay > 0) {
+        sortedPending.firstOrNull { it.day == effectiveSelectedDay }
+    } else {
+        null
+    }
+    val (nextPendingTask, recommendedScope) = when {
+        effectiveSelectedDay == 0 -> {
+            weekNextPendingTask to if (weekNextPendingTask != null) {
+                RecommendedTaskScope.ALL_PLAN
+            } else {
+                RecommendedTaskScope.NONE
+            }
+        }
+        selectedDayNextPendingTask != null -> {
+            selectedDayNextPendingTask to RecommendedTaskScope.SELECTED_DAY
+        }
+        weekNextPendingTask != null -> {
+            weekNextPendingTask to RecommendedTaskScope.FALLBACK_WEEK
+        }
+        else -> {
+            null to RecommendedTaskScope.NONE
+        }
+    }
     val remainingMinutes = sortedPending.sumOf { it.minutes.coerceAtLeast(0) }
     val filteredTasks = if (effectiveSelectedDay == 0) {
         plan.tasks
@@ -84,7 +114,10 @@ internal fun summarizeTodayPlan(plan: TrainingPlan, selectedDay: Int): TodayPlan
     return TodayPlanOverview(
         availableDays = availableDays,
         effectiveSelectedDay = effectiveSelectedDay,
+        weekNextPendingTask = weekNextPendingTask,
+        selectedDayNextPendingTask = selectedDayNextPendingTask,
         nextPendingTask = nextPendingTask,
+        recommendedScope = recommendedScope,
         remainingMinutes = remainingMinutes,
         filteredTasks = filteredTasks,
         filteredPendingCount = filteredPending.size,
@@ -220,29 +253,64 @@ internal fun TodayScreen(
         )
     }
 
-    val cp = CpTheme.colors
     val scheme = MaterialTheme.colorScheme
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("今日训练", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    StatusBadge(roleName, BadgeTone.PRIMARY, showDot = true)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        BrandLogoMark(size = 30.dp)
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text("今日训练", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                roleName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (loadedPlan != null) {
+                        TextButton(
+                            enabled = !replanBusy && busyTaskId == null,
+                            onClick = {
+                                replanError = null
+                                showReplanDialog = true
+                            },
+                        ) {
+                            Icon(
+                                imageVector = CareerPilotIcons.Sliders,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("调整计划", maxLines = 1)
+                        }
+                    }
                 }
-                Text(
-                    "目标：${profile.goal}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                )
+                if (profile.goal.isNotBlank()) {
+                    Text(
+                        "目标：${profile.goal}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
 
@@ -284,191 +352,29 @@ internal fun TodayScreen(
                     }
                 } else {
                     val overview = planOverview ?: summarizeTodayPlan(plan, selectedDay)
-                    val completedCount = plan.tasks.count { it.status == "completed" }
-                    val totalCount = plan.tasks.size.coerceAtLeast(1)
-                    val progress = completedCount.toFloat() / totalCount.toFloat()
                     val availableDays = overview.availableDays
+                    val featuredTaskId = overview.nextPendingTask?.id.orEmpty()
 
                     item {
-                        HeroBannerCard(modifier = Modifier.fillMaxWidth()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Text(
-                                            "七天计划 v${plan.version} · 每天 ${plan.dailyMinutes} 分钟",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = cp.heroOnSurface,
-                                        )
-                                        Text(
-                                            "$completedCount / ${plan.tasks.size} 项已完成 · 待办预计 ${overview.remainingMinutes} 分钟",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = cp.heroMuted,
-                                        )
-                                        if (syncing) {
-                                            Text(
-                                                "正在核对最新任务状态…",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = cp.heroAccent,
-                                            )
-                                        }
-                                        if (plan.replanReason.isNotBlank()) {
-                                            Text(
-                                                "重排依据：${plan.replanReason}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = cp.heroMuted,
-                                            )
-                                        }
-                                    }
-                                    ProgressRing(
-                                        progress = progress,
-                                        centerLabel = "${(progress * 100f).roundToInt()}%",
-                                        subLabel = "进度",
-                                        size = 66.dp,
-                                        activeColor = if (progress >= 0.99f) cp.success else cp.heroAccent,
-                                    )
-                                }
-
-                                Surface(
-                                    onClick = {
-                                        replanError = null
-                                        showReplanDialog = true
-                                    },
-                                    enabled = !replanBusy && busyTaskId == null,
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = Color.White.copy(alpha = 0.12f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = CareerPilotIcons.Sliders,
-                                            contentDescription = null,
-                                            tint = cp.heroOnSurface,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            "调整每日时间并重排计划",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = cp.heroOnSurface,
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        TodayFocusTaskCard(
+                            overview = overview,
+                            busyTaskId = busyTaskId,
+                            onStartTask = onStartTask,
+                            onMarkCompleted = { taskId -> changeTaskStatus(taskId, "completed") },
+                            onSelectDay = onSelectDay,
+                            onOpenReplan = {
+                                replanError = null
+                                showReplanDialog = true
+                            },
+                        )
                     }
 
-                    val nextTask = overview.nextPendingTask
-                    if (nextTask != null) {
-                        item {
-                            SurfaceCard(
-                                modifier = Modifier.fillMaxWidth().animateContentSize(),
-                                borderColor = scheme.primary.copy(alpha = 0.35f),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            "下一项待办",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = scheme.primary,
-                                        )
-                                        StatusBadge("预计 ${nextTask.minutes} 分钟", BadgeTone.WARNING)
-                                    }
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        StatusBadge("第 ${nextTask.day} 天", BadgeTone.NEUTRAL)
-                                        StatusBadge(formatTaskTypeLabel(nextTask.taskType), BadgeTone.PRIMARY)
-                                        StatusBadge(nextTask.skillName, BadgeTone.NEUTRAL)
-                                    }
-                                    Text(
-                                        nextTask.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Button(
-                                            enabled = busyTaskId == null && nextTask.id.isNotBlank(),
-                                            shape = RoundedCornerShape(10.dp),
-                                            onClick = { onStartTask(nextTask) },
-                                        ) {
-                                            Text("立即开始", maxLines = 1)
-                                        }
-                                        if (nextTask.id.isNotBlank()) {
-                                            OutlinedButton(
-                                                enabled = busyTaskId == null,
-                                                shape = RoundedCornerShape(10.dp),
-                                                border = BorderStroke(1.dp, cp.cardBorder),
-                                                onClick = { changeTaskStatus(nextTask.id, "completed") },
-                                            ) {
-                                                Text(
-                                                    if (busyTaskId == nextTask.id) "更新中…" else "标记完成",
-                                                    maxLines = 1,
-                                                )
-                                            }
-                                        }
-                                        if (overview.effectiveSelectedDay != 0 &&
-                                            overview.effectiveSelectedDay != nextTask.day
-                                        ) {
-                                            TextButton(
-                                                onClick = { onSelectDay(nextTask.day) },
-                                            ) {
-                                                Text("定位第 ${nextTask.day} 天", maxLines = 1)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else if (plan.tasks.isNotEmpty()) {
-                        item {
-                            SurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier.padding(14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            "当前计划已全部处理",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                        Text(
-                                            "可结合最新能力短板重排计划或复盘错题本。",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = scheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    StatusBadge("0 分钟待办", BadgeTone.SUCCESS)
-                                }
-                            }
-                        }
+                    item {
+                        TodayWeeklyProgressStrip(
+                            plan = plan,
+                            remainingMinutes = overview.remainingMinutes,
+                            syncing = syncing,
+                        )
                     }
 
                     if (availableDays.isNotEmpty()) {
@@ -476,27 +382,17 @@ internal fun TodayScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     item {
-                                        FilterChip(
+                                        DayPillButton(
+                                            label = "全部 (${plan.tasks.size})",
                                             selected = overview.effectiveSelectedDay == 0,
                                             onClick = { onSelectDay(0) },
-                                            shape = CircleShape,
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = scheme.primaryContainer,
-                                                selectedLabelColor = scheme.onPrimaryContainer,
-                                            ),
-                                            label = { Text("全部 (${plan.tasks.size})") },
                                         )
                                     }
                                     items(availableDays) { day ->
-                                        FilterChip(
+                                        DayPillButton(
+                                            label = "第 $day 天",
                                             selected = overview.effectiveSelectedDay == day,
                                             onClick = { onSelectDay(day) },
-                                            shape = CircleShape,
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = scheme.primaryContainer,
-                                                selectedLabelColor = scheme.onPrimaryContainer,
-                                            ),
-                                            label = { Text("第 $day 天") },
                                         )
                                     }
                                 }
@@ -524,132 +420,364 @@ internal fun TodayScreen(
                         }
                     } else {
                         items(filteredTasks, key = { "${it.id}_${it.day}_${it.title}" }) { task ->
-                            val isUpdating = busyTaskId == task.id
-                            val stripeColor = when (task.taskType) {
-                                "practical_case" -> cp.aiAccent
-                                "quiz" -> cp.success
-                                else -> scheme.primary
-                            }
-                            SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
-                                Row(modifier = Modifier.height(IntrinsicSize.Min)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(4.dp)
-                                            .fillMaxHeight()
-                                            .background(stripeColor),
-                                    )
-                                    Column(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(9.dp),
-                                    ) {
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            StatusBadge("第 ${task.day} 天", BadgeTone.NEUTRAL)
-                                            StatusBadge(formatTaskTypeLabel(task.taskType), BadgeTone.PRIMARY)
-                                            StatusBadge(formatDifficultyLabel(task.difficulty), BadgeTone.NEUTRAL)
-                                            StatusBadge(
-                                                formatTaskStatusLabel(task.status),
-                                                taskStatusTone(task.status),
-                                                showDot = true,
-                                            )
-                                        }
-                                        Text(
-                                            task.title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = CareerPilotIcons.Clock,
-                                                contentDescription = null,
-                                                tint = scheme.onSurfaceVariant,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                            Text(
-                                                "${task.skillName} · 预计 ${task.minutes} 分钟",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = scheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        if (task.activity.isNotBlank()) {
-                                            Text(
-                                                task.activity,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = scheme.onSurface,
-                                            )
-                                        }
-                                        task.sourcePath?.let { path ->
-                                            Surface(
-                                                color = cp.subtleSurface,
-                                                shape = RoundedCornerShape(8.dp),
-                                            ) {
-                                                Text(
-                                                    "资料参考：$path",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                                    color = scheme.onSurfaceVariant,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                )
-                                            }
-                                        }
-                                        FlowRow(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            Button(
-                                                enabled = busyTaskId == null && task.id.isNotBlank(),
-                                                shape = RoundedCornerShape(10.dp),
-                                                onClick = { onStartTask(task) },
-                                            ) {
-                                                Text("开始训练", maxLines = 1)
-                                            }
-                                            if (task.id.isNotBlank()) {
-                                                if (task.status == "pending") {
-                                                    OutlinedButton(
-                                                        enabled = busyTaskId == null,
-                                                        shape = RoundedCornerShape(10.dp),
-                                                        border = BorderStroke(1.dp, cp.cardBorder),
-                                                        onClick = { changeTaskStatus(task.id, "completed") },
-                                                    ) {
-                                                        Text(
-                                                            if (isUpdating) "更新中…" else "标记完成",
-                                                            maxLines = 1,
-                                                        )
-                                                    }
-                                                    TextButton(
-                                                        enabled = busyTaskId == null,
-                                                        onClick = { changeTaskStatus(task.id, "skipped") },
-                                                    ) { Text("跳过", maxLines = 1) }
-                                                } else {
-                                                    OutlinedButton(
-                                                        enabled = busyTaskId == null,
-                                                        shape = RoundedCornerShape(10.dp),
-                                                        border = BorderStroke(1.dp, cp.cardBorder),
-                                                        onClick = { changeTaskStatus(task.id, "pending") },
-                                                    ) {
-                                                        Text(
-                                                            if (isUpdating) "更新中…" else "恢复待办",
-                                                            maxLines = 1,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            TodayTaskRowCard(
+                                task = task,
+                                isFeatured = task.id.isNotBlank() && task.id == featuredTaskId,
+                                busyTaskId = busyTaskId,
+                                onStartTask = onStartTask,
+                                onChangeStatus = ::changeTaskStatus,
+                            )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun TodayFocusTaskCard(
+    overview: TodayPlanOverview,
+    busyTaskId: String?,
+    onStartTask: (TrainingTask) -> Unit,
+    onMarkCompleted: (String) -> Unit,
+    onSelectDay: (Int) -> Unit,
+    onOpenReplan: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val cp = CpTheme.colors
+    val nextTask = overview.nextPendingTask
+    if (nextTask == null || overview.recommendedScope == RecommendedTaskScope.NONE) {
+        SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        "当前计划已全部处理",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "可重新调整每日时间重排计划，或前往能力页复盘错题本。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                OutlinedButton(
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, cp.cardBorder),
+                    onClick = onOpenReplan,
+                ) {
+                    Text("调整计划", maxLines = 1)
+                }
+            }
+        }
+        return
+    }
+
+    val scopeCaption = when (overview.recommendedScope) {
+        RecommendedTaskScope.SELECTED_DAY -> "第 ${overview.effectiveSelectedDay} 天推荐任务"
+        RecommendedTaskScope.FALLBACK_WEEK -> "第 ${overview.effectiveSelectedDay} 天任务已全部处理 · 继续本周待办（第 ${nextTask.day} 天）"
+        RecommendedTaskScope.ALL_PLAN -> "下一项推荐任务 · 第 ${nextTask.day} 天"
+        RecommendedTaskScope.NONE -> ""
+    }
+
+    SurfaceCard(
+        modifier = Modifier.fillMaxWidth().animateContentSize(),
+        borderColor = scheme.primary.copy(alpha = 0.32f),
+        cornerRadius = 18.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = scopeCaption,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.primary,
+            )
+            Text(
+                text = nextTask.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = CareerPilotIcons.Clock,
+                    contentDescription = null,
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = "预计 ${nextTask.minutes} 分钟 · ${nextTask.skillName} · ${formatTaskTypeLabel(nextTask.taskType)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (nextTask.activity.isNotBlank()) {
+                Text(
+                    text = nextTask.activity,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PrimaryGradientButton(
+                    text = "开始训练",
+                    enabled = busyTaskId == null && nextTask.id.isNotBlank(),
+                    minHeight = 44.dp,
+                    cornerRadius = 12.dp,
+                    onClick = { onStartTask(nextTask) },
+                )
+                if (nextTask.id.isNotBlank()) {
+                    TextButton(
+                        enabled = busyTaskId == null,
+                        onClick = { onMarkCompleted(nextTask.id) },
+                    ) {
+                        Text(
+                            if (busyTaskId == nextTask.id) "更新中…" else "标记完成",
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (overview.recommendedScope == RecommendedTaskScope.FALLBACK_WEEK) {
+                    TextButton(
+                        enabled = busyTaskId == null,
+                        onClick = { onSelectDay(nextTask.day) },
+                    ) {
+                        Text("切到第 ${nextTask.day} 天", maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TodayWeeklyProgressStrip(
+    plan: TrainingPlan,
+    remainingMinutes: Int,
+    syncing: Boolean,
+) {
+    val cp = CpTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    val completedCount = plan.tasks.count { it.status == "completed" }
+    val totalCount = plan.tasks.size.coerceAtLeast(1)
+    val progress = (completedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
+    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "七天计划 v${plan.version} · 已完成 $completedCount/${plan.tasks.size} · 待办约 $remainingMinutes 分钟",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "${(progress * 100f).roundToInt()}%",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (progress >= 0.99f) cp.success else scheme.primary,
+                )
+            }
+            LinearProgressIndicator(
+                progress = { progress },
+                color = if (progress >= 0.99f) cp.success else scheme.primary,
+                trackColor = cp.subtleSurface,
+                strokeCap = StrokeCap.Round,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape),
+            )
+            if (syncing || plan.replanReason.isNotBlank()) {
+                val note = if (syncing) "正在核对最新任务状态…" else "重排依据：${plan.replanReason}"
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (syncing) scheme.primary else scheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun TodayTaskRowCard(
+    task: TrainingTask,
+    isFeatured: Boolean,
+    busyTaskId: String?,
+    onStartTask: (TrainingTask) -> Unit,
+    onChangeStatus: (taskId: String, nextStatus: String) -> Unit,
+) {
+    val cp = CpTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    val isUpdating = busyTaskId == task.id
+    SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "第 ${task.day} 天 · ${formatTaskTypeLabel(task.taskType)} · ${formatDifficultyLabel(task.difficulty)} · ${task.minutes} 分钟",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                StatusBadge(
+                    formatTaskStatusLabel(task.status),
+                    taskStatusTone(task.status),
+                    showDot = true,
+                )
+            }
+            Text(
+                text = task.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "能力项：${task.skillName}",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            if (task.activity.isNotBlank()) {
+                Text(
+                    text = task.activity,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurface,
+                )
+            }
+            task.sourcePath?.let { path ->
+                Text(
+                    text = "资料参考：$path",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (task.id.isNotBlank()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (task.status == "pending") {
+                        if (isFeatured) {
+                            Text(
+                                text = "已在上方推荐",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.primary,
+                                modifier = Modifier.align(Alignment.CenterVertically),
+                            )
+                        } else {
+                            OutlinedButton(
+                                enabled = busyTaskId == null,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, cp.cardBorder),
+                                onClick = { onStartTask(task) },
+                            ) {
+                                Text("开始训练", maxLines = 1)
+                            }
+                        }
+                        TextButton(
+                            enabled = busyTaskId == null,
+                            onClick = { onChangeStatus(task.id, "completed") },
+                        ) {
+                            Text(
+                                if (isUpdating) "更新中…" else "标记完成",
+                                maxLines = 1,
+                            )
+                        }
+                        TextButton(
+                            enabled = busyTaskId == null,
+                            onClick = { onChangeStatus(task.id, "skipped") },
+                        ) { Text("跳过", maxLines = 1) }
+                    } else {
+                        TextButton(
+                            enabled = busyTaskId == null,
+                            onClick = { onChangeStatus(task.id, "pending") },
+                        ) {
+                            Text(
+                                if (isUpdating) "更新中…" else "恢复待办",
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayPillButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val cp = CpTheme.colors
+    val dark = isSystemInDarkTheme()
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) scheme.primary else cp.cardSurface,
+        border = BorderStroke(1.dp, if (selected) scheme.primary else cp.cardBorder),
+        shadowElevation = if (selected && !dark) 2.dp else 0.dp,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) Color.White else scheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
     }
 }
 
@@ -666,7 +794,8 @@ private fun ReplanDialog(
     var reasonInput by rememberSaveable { mutableStateOf("") }
     val parsedMinutes = minutesInput.toIntOrNull()
     val valid = parsedMinutes != null && parsedMinutes in 5..480
-    val fieldShape = RoundedCornerShape(12.dp)
+    val fieldShape = RoundedCornerShape(14.dp)
+    val textColors = cpTextFieldColors()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -693,6 +822,7 @@ private fun ReplanDialog(
                     singleLine = true,
                     enabled = !busy,
                     shape = fieldShape,
+                    colors = textColors,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -707,18 +837,19 @@ private fun ReplanDialog(
                     maxLines = 3,
                     enabled = !busy,
                     shape = fieldShape,
+                    colors = textColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
         confirmButton = {
-            Button(
+            PrimaryGradientButton(
+                text = if (busy) "正在重排…" else "确认重排",
                 enabled = !busy && valid,
-                shape = RoundedCornerShape(10.dp),
+                minHeight = 40.dp,
+                cornerRadius = 10.dp,
                 onClick = { if (valid) onConfirm(parsedMinutes, reasonInput.trim().ifBlank { null }) },
-            ) {
-                Text(if (busy) "正在重排…" else "确认重排")
-            }
+            )
         },
         dismissButton = {
             TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") }

@@ -1,6 +1,8 @@
 package com.careerpilot.app
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,8 +25,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -62,53 +65,74 @@ internal fun TrainingHubScreen(
         }
 
         item {
-            HeroBannerCard(
+            SurfaceCard(
                 modifier = Modifier.fillMaxWidth(),
-                backgroundDrawableRes = roleCoverDrawableRes(roleName),
+                cornerRadius = 20.dp,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(144.dp),
+                ) {
+                    Image(
+                        painter = painterResource(roleCoverDrawableRes(roleName)),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Surface(
+                        color = cp.cardSurface.copy(alpha = 0.88f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, cp.cardBorder),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(12.dp),
+                    ) {
+                        Text(
+                            text = "推荐实战 · Case + Rubric",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = scheme.primary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Surface(
-                            color = Color.White.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.size(44.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = CareerPilotIcons.Briefcase,
-                                    contentDescription = null,
-                                    tint = cp.heroOnSurface,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                        }
+                        TactileIconBadge(
+                            drawableRes = R.drawable.cp_icon_case,
+                            size = 48.dp,
+                            cornerRadius = 14.dp,
+                        )
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            StatusBadge("推荐实战 · Case + Rubric", BadgeTone.PRIMARY)
                             Text(
                                 "岗位实战任务",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = cp.heroOnSurface,
+                                color = scheme.onSurface,
+                            )
+                            Text(
+                                "围绕真实业务场景提交方案，依据 20 分制 Rubric 获取分项评分与改进建议。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
                             )
                         }
                     }
-                    Text(
-                        "围绕真实业务场景提交方案，依据 20 分制 Rubric 获取分项评分与改进建议。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = cp.heroMuted,
-                    )
                     Button(
                         onClick = onOpenPracticalCases,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = cp.heroAccent,
-                            contentColor = Color.White,
+                            containerColor = scheme.primary,
+                            contentColor = scheme.onPrimary,
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -122,9 +146,7 @@ internal fun TrainingHubScreen(
 
         item {
             CompactTrainingCard(
-                icon = CareerPilotIcons.ClipboardCheck,
-                iconContainer = scheme.primaryContainer,
-                iconTint = scheme.primary,
+                iconDrawableRes = R.drawable.cp_icon_diagnostic,
                 badge = "摸底诊断",
                 badgeTone = BadgeTone.PRIMARY,
                 title = "能力诊断",
@@ -135,9 +157,7 @@ internal fun TrainingHubScreen(
 
         item {
             CompactTrainingCard(
-                icon = CareerPilotIcons.Layers,
-                iconContainer = cp.successContainer,
-                iconTint = cp.success,
+                iconDrawableRes = R.drawable.cp_icon_quiz,
                 badge = "强化巩固",
                 badgeTone = BadgeTone.SUCCESS,
                 title = "阶段强化测验（Quiz）",
@@ -148,9 +168,7 @@ internal fun TrainingHubScreen(
 
         item {
             CompactTrainingCard(
-                icon = CareerPilotIcons.Activity,
-                iconContainer = cp.warningContainer,
-                iconTint = cp.warning,
+                iconDrawableRes = R.drawable.cp_icon_agents,
                 badge = "多智能体生成",
                 badgeTone = BadgeTone.WARNING,
                 title = "训练运行与资源阅读（SSE）",
@@ -163,9 +181,7 @@ internal fun TrainingHubScreen(
 
 @Composable
 private fun CompactTrainingCard(
-    icon: ImageVector,
-    iconContainer: Color,
-    iconTint: Color,
+    @DrawableRes iconDrawableRes: Int,
     badge: String,
     badgeTone: BadgeTone,
     title: String,
@@ -176,7 +192,7 @@ private fun CompactTrainingCard(
     val scheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = cp.cardSurface,
         border = BorderStroke(1.dp, cp.cardBorder),
         modifier = Modifier.fillMaxWidth(),
@@ -188,20 +204,11 @@ private fun CompactTrainingCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Surface(
-                color = iconContainer,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.size(44.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
+            TactileIconBadge(
+                drawableRes = iconDrawableRes,
+                size = 50.dp,
+                cornerRadius = 14.dp,
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),

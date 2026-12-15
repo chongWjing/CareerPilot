@@ -253,7 +253,8 @@ export function RunsTab({ roles, initialRoleFilter = '' }: RunsTabProps) {
         )}
 
         {listState === 'ready' && runs.length === 0 && (
-          <div className="state-box" role="status">
+          <div className="state-box state-box-illustrated" role="status">
+            <img src="/assets/empty-state.png" alt="" aria-hidden="true" className="empty-state-art" />
             <span>当前筛选条件下暂无训练运行记录。</span>
           </div>
         )}
