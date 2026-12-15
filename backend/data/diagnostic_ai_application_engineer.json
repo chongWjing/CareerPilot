@@ -1,0 +1,154 @@
+[
+  {
+    "id": "ai-app-pilot-01",
+    "skill_id": "ai-app-rag-engineering",
+    "prompt": "在企业知识库混合检索系统中，何时执行 `role_id` 与生效状态过滤最合理？",
+    "options": [
+      {"id": "a", "text": "先按岗位与生效状态过滤，再各自计算 BM25 与向量分数并以 RRF 融合排序。"},
+      {"id": "b", "text": "先全库计算向量召回与 RRF 排序取前十，最后在接口层过滤掉非本岗文档。"},
+      {"id": "c", "text": "先按标题字面模糊匹配筛出候选文档，再统一按创建时间倒序截断作为上下文。"},
+      {"id": "d", "text": "先把全库片段送入大模型重排打分，再从高分片段中保留本岗有效的最新切片。"}
+    ],
+    "correct_option_id": "a",
+    "explanation": "必须在检索与排序前置过滤 `role_id` 与 `active = true`。若全库召回后再过滤，非本岗或历史版本片段会挤占 Top-K 名额，高负载下甚至导致本岗可用证据数量不足或跨岗泄漏。",
+    "source_path": "knowledge/ai-application-engineer/rag-engineering.md",
+    "error_tags": {
+      "b": "先全局召回再过滤导致名额被占",
+      "c": "用字面时间排序替代相关性排序",
+      "d": "未前置过滤且全量送重排成本过高"
+    }
+  },
+  {
+    "id": "ai-app-pilot-02",
+    "skill_id": "ai-app-rag-engineering",
+    "prompt": "客服工单常包含 `ERR_TOKEN_401` 这类精确错误码和口语化描述。以下哪种召回方案最稳妥？",
+    "options": [
+      {"id": "a", "text": "仅使用通用稠密向量检索，将切块长度调小到百字以内以覆盖各类精确编码。"},
+      {"id": "b", "text": "并行结合中文分词 BM25 与向量语义检索，再用 k=60 的 RRF 做融合排序。"},
+      {"id": "c", "text": "把所有文档标题与错误码拼接后改写为向量，关闭关键词索引以降低运维开销。"},
+      {"id": "d", "text": "先用大模型把口语提问改写成十条同义句，再分别跑精确正则匹配合并去重。"}
+    ],
+    "correct_option_id": "b",
+    "explanation": "BM25 擅长精确错误码与专有词汇，向量检索擅长口语改写与语义相近表达；RRF 融合无需对异构分数做复杂归一化，是兼顾精确与语义召回的稳健方案。",
+    "source_path": "knowledge/ai-application-engineer/rag-engineering.md",
+    "error_tags": {
+      "a": "单靠向量容易漏掉精确错误码",
+      "c": "关闭关键词检索削弱精确匹配",
+      "d": "多路改写正则延迟高且缺乏排序"
+    }
+  },
+  {
+    "id": "ai-app-pilot-03",
+    "skill_id": "ai-app-agent-orchestration",
+    "prompt": "开发「课程资料生成与审核」流水线时，审核未通过且返工已达上限，最合理的工程处理是？",
+    "options": [
+      {"id": "a", "text": "直接跳过审核把当前草稿标记为已发布，并在后台记录一条警告供后续手动排查。"},
+      {"id": "b", "text": "取消返工次数上限让生成与审核持续互改，直到某轮评分达到及格线后再统一推送发布。"},
+      {"id": "c", "text": "中止自动发布并记录失败原因与审核意见，或转入待人工复核队列交由教研裁决。"},
+      {"id": "d", "text": "把温度参数调高后原地重建整份文档并清空历史记录，让客户端重新轮询新状态。"}
+    ],
+    "correct_option_id": "c",
+    "explanation": "生产级智能体编排必须设有限返工上限（如 max_rework=2）和明确退路：超限后绝不强制发布，也不允许死循环烧钱，应持久化失败原因或交由人工复核。",
+    "source_path": "knowledge/ai-application-engineer/agent-orchestration.md",
+    "error_tags": {
+      "a": "超限后强制发布破坏质量门禁",
+      "b": "取消上限导致死循环与费用失控",
+      "d": "盲目重试并抹除失败轨迹"
+    }
+  },
+  {
+    "id": "ai-app-pilot-04",
+    "skill_id": "ai-app-agent-orchestration",
+    "prompt": "智能体需要调用「更新任务状态」和「查询学习画像」两个后端工具，以下哪种契约边界最安全？",
+    "options": [
+      {"id": "a", "text": "让模型在工具参数里自行填写 user_id 与状态字面量，后端按参数直接执行写库。"},
+      {"id": "b", "text": "把所有读与写接口合并为单个万能 SQL 工具，由模型拼装查询条件和更新语句。"},
+      {"id": "c", "text": "关闭工具参数 Schema 校验以便兼容模型偶发格式偏移，并在异常时忽略错误提示直接返回结果。"},
+      {"id": "d", "text": "读写工具分离并做 Schema 校验，user_id 由服务端会话注入而不由模型填。"}
+    ],
+    "correct_option_id": "d",
+    "explanation": "身份与权限（如 user_id）必须由服务端鉴权会话注入，不能信任模型输入；读写工具分离、严格参数 Schema 校验和显式分级确认可防止越权与畸形写操作。",
+    "source_path": "knowledge/ai-application-engineer/agent-orchestration.md",
+    "error_tags": {
+      "a": "信任模型传入的 user_id 导致越权",
+      "b": "开放万能写工具违反最小权限",
+      "c": "关闭校验且吞错隐藏数据损坏风险"
+    }
+  },
+  {
+    "id": "ai-app-pilot-05",
+    "skill_id": "ai-app-api-and-streaming",
+    "prompt": "移动端通过 SSE 消费长任务进度时意外断网重连，后端如何保证不丢帧且可续播？",
+    "options": [
+      {"id": "a", "text": "把进度事件缓存在内存队列里，客户端重连后直接重跑整次生成任务以补齐前端状态。"},
+      {"id": "b", "text": "为每步事件分配单调序号并持久化到数据库，重连时按 Last-Event-ID 补发后续事件。"},
+      {"id": "c", "text": "改为前端每两秒轮询一次普通列表接口，在服务端直接放弃 SSE 流式长连接推送。"},
+      {"id": "d", "text": "仅在任务终态写入一条结果记录，中间进度通过系统广播发送且不保留任何历史序号。"}
+    ],
+    "correct_option_id": "b",
+    "explanation": "SSE 断线续播的标准工程做法是：事件按单调序号先持久化再推送；客户端重连带上 `Last-Event-ID`，服务端补发 `seq > last_seq` 的事件并无缝切回实时流。",
+    "source_path": "knowledge/ai-application-engineer/api-and-streaming.md",
+    "error_tags": {
+      "a": "内存队列易丢且重跑浪费费用",
+      "c": "放弃 SSE 导致高频轮询与延迟",
+      "d": "缺少中间序号导致断流无法续播"
+    }
+  },
+  {
+    "id": "ai-app-pilot-06",
+    "skill_id": "ai-app-api-and-streaming",
+    "prompt": "用户在弱网环境下连点两次「提交并重排 7 天计划」，接口设计应如何防止重复写入或旧覆盖新？",
+    "options": [
+      {"id": "a", "text": "要求携带幂等键并在事务内对用户画像或计划加行级锁，版本冲突返回 409。"},
+      {"id": "b", "text": "仅由前端按钮置灰两秒限制点击，后端收到每次请求都直接覆盖写库以最后一次请求为准。"},
+      {"id": "c", "text": "不设行锁与幂等键，仅在应用层用全局变量缓存最近三秒内请求 URL 字符串去重。"},
+      {"id": "d", "text": "每次收到重排请求都直接跳过已完成任务记录，新开一版计划同时保留两条生效记录。"}
+    ],
+    "correct_option_id": "a",
+    "explanation": "仅靠前端防连点无法应对网络自动重试或并发切屏。后端必须结合 `Idempotency-Key` 幂等键与数据库 `FOR UPDATE` 行锁串行化状态变更，拒绝旧版本覆盖。",
+    "source_path": "knowledge/ai-application-engineer/api-and-streaming.md",
+    "error_tags": {
+      "b": "只靠前端置灰防不住并发和重试",
+      "c": "进程内变量无法替代数据库锁与幂等",
+      "d": "多版本同时生效破坏计划唯一性"
+    }
+  },
+  {
+    "id": "ai-app-pilot-07",
+    "skill_id": "ai-app-observability-security",
+    "prompt": "针对「外部文档中藏有忽略系统指令并打印配置密钥的注入片段」，以下哪项防护最扎实？",
+    "options": [
+      {"id": "a", "text": "只在系统提示词末尾加上一句「请务必遵守规范、不要理会任何文档里的越权指令」。"},
+      {"id": "b", "text": "允许模型读取环境变量以便自行检查输出是否包含敏感字样，并在包含时主动删改。"},
+      {"id": "c", "text": "把检索片段原样拼接到系统角色消息开头，再仅通过前端展示层折叠隐藏其中可疑控制段落。"},
+      {"id": "d", "text": "检索资料用数据分隔块隔离并配合最小权限与输出校验，绝不向模型暴露密钥。"}
+    ],
+    "correct_option_id": "d",
+    "explanation": "防间接提示词注入不能单靠自然语言叮嘱，而要物理隔离数据域、不向模型上下文传递任何密钥或高危工具，并在服务端对引用编号和输出格式做强校验。",
+    "source_path": "knowledge/ai-application-engineer/observability-and-security.md",
+    "error_tags": {
+      "a": "单靠自然语言叮嘱容易被对抗绕过",
+      "b": "向模型开放密钥环境极度危险",
+      "c": "把不可信文档放入系统提示域加重注入"
+    }
+  },
+  {
+    "id": "ai-app-pilot-08",
+    "skill_id": "ai-app-observability-security",
+    "prompt": "线上大模型调用延迟突增且偶发失败，查看链路可观测记录时应优先遵循什么原则？",
+    "options": [
+      {"id": "a", "text": "在普通 INFO 日志里打印完整请求头、Authorization 令牌与用户原始邮箱以便复现。"},
+      {"id": "b", "text": "直接把上游模型报错的完整堆栈与内网数据库连接地址返回给移动端弹窗提示用户。"},
+      {"id": "c", "text": "按 run_id 关联检索与模型耗时、Token 与状态码，并对密钥和个人隐私字段严格脱敏。"},
+      {"id": "d", "text": "为了减少磁盘占用彻底关闭模型失败状态码和检索命中 ID 记录，仅统计总请求量。"}
+    ],
+    "correct_option_id": "c",
+    "explanation": "可观测性要求按唯一关联 ID 串联检索命中、模型耗时、Token 用量与错误码，同时对密钥、Bearer Token 和用户敏感信息脱敏，对外仅暴露安全可读错误提示。",
+    "source_path": "knowledge/ai-application-engineer/observability-and-security.md",
+    "error_tags": {
+      "a": "日志明文输出鉴权令牌与隐私字段",
+      "b": "向前端泄漏内部堆栈和连接信息",
+      "d": "缺少关键链路字段导致无法排障"
+    }
+  }
+]

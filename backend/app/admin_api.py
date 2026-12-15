@@ -220,7 +220,7 @@ def admin_me(admin: AdminUser) -> dict:
 
 @router.get("/roles")
 def admin_list_roles(session: DatabaseSession, _admin: AdminUser) -> dict:
-    roles = list(session.scalars(select(Role).order_by(Role.id)))
+    roles = list(session.scalars(select(Role).where(Role.owner_user_id.is_(None)).order_by(Role.id)))
     skill_counts = dict(
         session.execute(
             select(RoleSkill.role_id, func.count(RoleSkill.skill_id)).group_by(RoleSkill.role_id)

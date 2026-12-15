@@ -125,6 +125,13 @@ private val TrainingRouteSaver = listSaver<TrainingRoute, String>(
     },
 )
 
+private enum class ProfileSubRoute {
+    MAIN,
+    CATALOG,
+    CUSTOM_ROLE,
+    JD_MATCH,
+}
+
 @Composable
 internal fun AppScaffold(
     api: CareerPilotApi,
@@ -132,6 +139,7 @@ internal fun AppScaffold(
     roles: List<RoleSummary>,
     profile: LearningProfile,
     onProfileUpdated: (LearningProfile) -> Unit,
+    onRolesUpdated: (List<RoleSummary>) -> Unit,
     onLogout: suspend () -> Unit,
     onUnauthorized: suspend (String) -> Unit,
 ) {
@@ -140,7 +148,9 @@ internal fun AppScaffold(
     var trainingRoute by rememberSaveable(stateSaver = TrainingRouteSaver) { mutableStateOf(TrainingRoute.Hub) }
     var returnTabName by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedPlanDay by rememberSaveable(profile.roleId) { mutableIntStateOf(0) }
-    var showCatalog by rememberSaveable { mutableStateOf(false) }
+    var profileSubRouteName by rememberSaveable { mutableStateOf(ProfileSubRoute.MAIN.name) }
+    val profileSubRoute = ProfileSubRoute.entries.firstOrNull { it.name == profileSubRouteName }
+        ?: ProfileSubRoute.MAIN
     var dataVersion by remember { mutableIntStateOf(0) }
     var requestedCapabilitySection by remember { mutableStateOf<Int?>(null) }
     var requestedTutorPrompt by remember { mutableStateOf<String?>(null) }
@@ -164,7 +174,7 @@ internal fun AppScaffold(
 
     val roleName = roles.firstOrNull { it.id == profile.roleId }?.name ?: profile.roleId
     val isAtTabRoot = !(currentTab == MainTab.TRAINING && trainingRoute != TrainingRoute.Hub) &&
-        !(currentTab == MainTab.PROFILE && showCatalog)
+        !(currentTab == MainTab.PROFILE && profileSubRoute != ProfileSubRoute.MAIN)
     val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val showBottomBar = isAtTabRoot && !imeOpen
 
@@ -191,7 +201,7 @@ internal fun AppScaffold(
                             trainingRoute = TrainingRoute.Hub
                         }
                         if (tab == MainTab.PROFILE) {
-                            showCatalog = false
+                            profileSubRouteName = ProfileSubRoute.MAIN.name
                         }
                     },
                 )
@@ -342,14 +352,41 @@ internal fun AppScaffold(
                     onUnauthorized = onUnauthorized,
                 )
 
-                MainTab.PROFILE -> if (showCatalog) {
-                    RoleCatalogScreen(
+                MainTab.PROFILE -> when (profileSubRoute) {
+                    ProfileSubRoute.CATALOG -> RoleCatalogScreen(
                         api = api,
+                        token = token,
                         initialRoleId = profile.roleId,
-                        onBack = { showCatalog = false },
+                        onBack = { profileSubRouteName = ProfileSubRoute.MAIN.name },
                     )
-                } else {
-                    ProfileTabScreen(
+                    ProfileSubRoute.CUSTOM_ROLE -> CustomRoleCreatorScreen(
+                        api = api,
+                        token = token,
+                        roles = roles,
+                        currentRoleId = profile.roleId,
+                        onRolesUpdated = onRolesUpdated,
+                        onSwitchedRole = { newRoleId ->
+                            onProfileUpdated(profile.copy(roleId = newRoleId))
+                            dataVersion++
+                            profileSubRouteName = ProfileSubRoute.MAIN.name
+                        },
+                        onBack = { profileSubRouteName = ProfileSubRoute.MAIN.name },
+                        onUnauthorized = onUnauthorized,
+                    )
+                    ProfileSubRoute.JD_MATCH -> JdMatchScreen(
+                        api = api,
+                        token = token,
+                        profile = profile,
+                        roleName = roleName,
+                        onPlanReplanned = {
+                            dataVersion++
+                            profileSubRouteName = ProfileSubRoute.MAIN.name
+                            currentTabName = MainTab.TODAY.name
+                        },
+                        onBack = { profileSubRouteName = ProfileSubRoute.MAIN.name },
+                        onUnauthorized = onUnauthorized,
+                    )
+                    ProfileSubRoute.MAIN -> ProfileTabScreen(
                         api = api,
                         token = token,
                         roles = roles,
@@ -358,7 +395,9 @@ internal fun AppScaffold(
                             onProfileUpdated(updated)
                             dataVersion++
                         },
-                        onOpenCatalog = { showCatalog = true },
+                        onOpenCatalog = { profileSubRouteName = ProfileSubRoute.CATALOG.name },
+                        onOpenCustomRole = { profileSubRouteName = ProfileSubRoute.CUSTOM_ROLE.name },
+                        onOpenJdMatch = { profileSubRouteName = ProfileSubRoute.JD_MATCH.name },
                         onLogout = onLogout,
                         onUnauthorized = onUnauthorized,
                     )

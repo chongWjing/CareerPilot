@@ -572,19 +572,95 @@ internal fun decodeTutorErrorEvent(data: String): TutorStreamEvent.Error {
     )
 }
 
+internal fun decodeRoleList(body: String): List<RoleSummary> {
+    val array = JSONArray(body)
+    return List(array.length()) { index ->
+        val role = array.getJSONObject(index)
+        RoleSummary(
+            id = role.getString("id"),
+            name = role.getString("name"),
+            isCustom = role.optBoolean("is_custom", false),
+            sourceType = role.optString("source_type", "official").ifBlank { "official" },
+        )
+    }
+}
+
+internal fun decodeCustomRolePreview(body: String): CustomRolePreviewResult {
+    val root = JSONObject(body)
+    val skills = root.optJSONArray("skills")?.objects { item ->
+        CustomSkillDraft(
+            name = item.getString("name"),
+            weight = item.optDouble("weight", 1.0),
+            targetMastery = item.optDouble("target_mastery", 0.8),
+            rationale = item.optString("rationale", ""),
+        )
+    }.orEmpty()
+    return CustomRolePreviewResult(
+        roleName = root.optString("role_name", ""),
+        summary = root.optString("summary", ""),
+        jdHighlights = root.optJSONArray("jd_highlights")?.strings().orEmpty(),
+        skills = skills,
+    )
+}
+
+internal fun decodeCustomRoleCreate(body: String): CustomRoleCreateResult {
+    val root = JSONObject(body)
+    val roleObj = root.getJSONObject("role")
+    val role = RoleSummary(
+        id = roleObj.getString("id"),
+        name = roleObj.getString("name"),
+        isCustom = roleObj.optBoolean("is_custom", true),
+        sourceType = roleObj.optString("source_type", "custom").ifBlank { "custom" },
+    )
+    val skills = root.optJSONArray("skills")?.objects { skill ->
+        SkillSummary(
+            id = skill.optString("id", ""),
+            name = skill.getString("name"),
+            weight = skill.optDouble("weight", 1.0),
+            targetMastery = skill.optDouble("target_mastery", 0.8),
+        )
+    }.orEmpty()
+    return CustomRoleCreateResult(
+        role = role,
+        skills = skills,
+        questionCount = root.optInt("question_count", 0),
+        documentCount = root.optInt("document_count", 0),
+        switchedProfile = root.optBoolean("switched_profile", false),
+    )
+}
+
+internal fun decodeJdMatchResult(body: String): JdMatchResult {
+    val root = JSONObject(body)
+    val gaps = root.optJSONArray("skill_gaps")?.objects { item ->
+        JdSkillGapItem(
+            skillId = item.optString("skill_id", ""),
+            skillName = item.optString("skill_name", ""),
+            currentScore = item.optDouble("current_score", 0.0),
+            targetMastery = item.optDouble("target_mastery", 0.8),
+            jdPriority = item.optString("jd_priority", "medium").ifBlank { "medium" },
+            matchedPoints = item.optJSONArray("matched_points")?.strings().orEmpty(),
+            gapPoints = item.optJSONArray("gap_points")?.strings().orEmpty(),
+        )
+    }.orEmpty()
+    return JdMatchResult(
+        roleId = root.optString("role_id", ""),
+        roleName = root.optString("role_name", ""),
+        overallMatchScore = root.optInt("overall_match_score", 0),
+        summary = root.optString("summary", ""),
+        recommendedFocus = root.optString("recommended_focus", ""),
+        skillGaps = gaps,
+        plan = root.optJSONObject("plan")?.let(::decodeTrainingPlan),
+    )
+}
+
 internal class CareerPilotApi(private val baseUrl: String) {
     val isConfigured: Boolean get() = baseUrl.isNotBlank()
 
-    suspend fun roles(): List<RoleSummary> = request("/roles") { body ->
-        val array = JSONArray(body)
-        List(array.length()) { index ->
-            val role = array.getJSONObject(index)
-            RoleSummary(role.getString("id"), role.getString("name"))
-        }
-    }
+    suspend fun roles(token: String? = null): List<RoleSummary> =
+        request("/roles", token = token, decode = ::decodeRoleList)
 
-    suspend fun skills(roleId: String): List<SkillSummary> =
-        request("/roles/${encodeSegment(roleId)}/skills") { body ->
+    suspend fun skills(roleId: String, token: String? = null): List<SkillSummary> =
+        request("/roles/${encodeSegment(roleId)}/skills", token = token) { body ->
             val array = JSONArray(body)
             List(array.length()) { index ->
                 val skill = array.getJSONObject(index)
@@ -596,6 +672,79 @@ internal class CareerPilotApi(private val baseUrl: String) {
                 )
             }
         }
+
+    suspend fun previewCustomRole(
+        token: String,
+        roleName: String,
+        jdText: String,
+    ): CustomRolePreviewResult = request(
+        "/me/custom-roles/preview",
+        method = "POST",
+        token = token,
+        payload = JSONObject()
+            .put("role_name", roleName)
+            .put("jd_text", jdText),
+        readTimeoutMs = 45_000,
+        decode = ::decodeCustomRolePreview,
+    )
+
+    suspend fun createCustomRole(
+        token: String,
+        roleName: String,
+        jdText: String,
+        skills: List<CustomSkillDraft>,
+        switchProfile: Boolean = true,
+    ): CustomRoleCreateResult {
+        val skillsJson = JSONArray()
+        skills.forEach { item ->
+            skillsJson.put(
+                JSONObject()
+                    .put("name", item.name)
+                    .put("weight", item.weight)
+                    .put("target_mastery", item.targetMastery)
+                    .put("rationale", item.rationale),
+            )
+        }
+        val payload = JSONObject()
+            .put("role_name", roleName)
+            .put("jd_text", jdText)
+            .put("skills", skillsJson)
+            .put("switch_profile", switchProfile)
+        return request(
+            "/me/custom-roles",
+            method = "POST",
+            token = token,
+            payload = payload,
+            readTimeoutMs = 60_000,
+            decode = ::decodeCustomRoleCreate,
+        )
+    }
+
+    suspend fun deleteCustomRole(token: String, roleId: String) {
+        request("/me/custom-roles/${encodeSegment(roleId)}", method = "DELETE", token = token) { Unit }
+    }
+
+    suspend fun matchJobDescription(
+        token: String,
+        roleId: String?,
+        jdText: String,
+        applyReplan: Boolean,
+        dailyMinutes: Int? = null,
+    ): JdMatchResult {
+        val payload = JSONObject()
+            .put("jd_text", jdText)
+            .put("apply_replan", applyReplan)
+        if (!roleId.isNullOrBlank()) payload.put("role_id", roleId)
+        if (dailyMinutes != null) payload.put("daily_minutes", dailyMinutes)
+        return request(
+            "/me/jd-match",
+            method = "POST",
+            token = token,
+            payload = payload,
+            readTimeoutMs = 45_000,
+            decode = ::decodeJdMatchResult,
+        )
+    }
 
     suspend fun isLive(): Boolean = request("/health/live") { body ->
         JSONObject(body).getString("status") == "ok"
@@ -983,6 +1132,7 @@ internal class CareerPilotApi(private val baseUrl: String) {
         token: String? = null,
         payload: JSONObject? = null,
         idempotencyKey: String? = null,
+        readTimeoutMs: Int = 15_000,
         decode: (String) -> T,
     ): T = withContext(Dispatchers.IO) {
         var connection: HttpURLConnection? = null
@@ -1004,7 +1154,7 @@ internal class CareerPilotApi(private val baseUrl: String) {
             } else {
                 request.instanceFollowRedirects = false
                 request.connectTimeout = 5_000
-                request.readTimeout = 15_000
+                request.readTimeout = readTimeoutMs
                 request.setRequestProperty("Accept", "application/json")
                 if (token != null) request.setRequestProperty("Authorization", "Bearer $token")
                 if (idempotencyKey != null) request.setRequestProperty("Idempotency-Key", idempotencyKey)

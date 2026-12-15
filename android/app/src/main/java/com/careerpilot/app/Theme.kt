@@ -379,10 +379,10 @@ internal fun BrandLogoMark(
 @DrawableRes
 internal fun roleCoverDrawableRes(roleIdOrName: String): Int {
     val normalized = roleIdOrName.lowercase()
-    return if ("eval" in normalized || "评测" in normalized) {
-        R.drawable.cp_role_llmeval
-    } else {
-        R.drawable.cp_role_aipm
+    return when {
+        "eval" in normalized || "评测" in normalized -> R.drawable.cp_role_llmeval
+        "app" in normalized || "开发" in normalized -> R.drawable.cp_tutor_art
+        else -> R.drawable.cp_role_aipm
     }
 }
 

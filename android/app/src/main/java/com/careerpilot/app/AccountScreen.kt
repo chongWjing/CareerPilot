@@ -101,7 +101,7 @@ internal fun AccountScreen() {
         error = null
         try {
             val loadedProfile = api.profile(activeToken)
-            val loadedRoles = api.roles()
+            val loadedRoles = api.roles(activeToken)
             profile = loadedProfile
             roles = loadedRoles
             profileLoaded = true
@@ -120,6 +120,7 @@ internal fun AccountScreen() {
                 roles = availableRoles,
                 profile = activeProfile,
                 onProfileUpdated = { profile = it },
+                onRolesUpdated = { roles = it },
                 onLogout = { discardSession(null) },
                 onUnauthorized = ::discardSession,
             )
@@ -136,6 +137,7 @@ internal fun AccountScreen() {
             ) {
                 RoleCatalogScreen(
                     api = api,
+                    token = activeToken,
                     initialRoleId = availableRoles.firstOrNull { it.id == PRIMARY_ROLE_ID }?.id,
                     onBack = { onboardingCatalog = false },
                 )

@@ -29,6 +29,7 @@ DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 BANKS = {
     "ai-product-manager": "diagnostic_ai_product_manager.json",
     "llm-evaluation-engineer": "diagnostic_llm_evaluation_engineer.json",
+    "ai-application-engineer": "diagnostic_ai_application_engineer.json",
 }
 
 

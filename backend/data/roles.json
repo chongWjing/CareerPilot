@@ -18,5 +18,15 @@
       {"id": "llm-eval-judge-calibration", "name": "人工与模型判分校准", "weight": 1, "target_mastery": 0.8},
       {"id": "llm-eval-regression-analysis", "name": "回归分析", "weight": 1, "target_mastery": 0.8}
     ]
+  },
+  {
+    "id": "ai-application-engineer",
+    "name": "AI 应用开发工程师",
+    "skills": [
+      {"id": "ai-app-rag-engineering", "name": "RAG 检索与切片工程", "weight": 1, "target_mastery": 0.8},
+      {"id": "ai-app-agent-orchestration", "name": "智能体编排与工具调用", "weight": 1, "target_mastery": 0.8},
+      {"id": "ai-app-api-and-streaming", "name": "大模型接口与流式工程", "weight": 1, "target_mastery": 0.8},
+      {"id": "ai-app-observability-security", "name": "AI 应用可观测与安全防护", "weight": 1, "target_mastery": 0.8}
+    ]
   }
 ]

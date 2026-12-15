@@ -11,9 +11,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.admin_api import router as admin_router
+from app.custom_role_api import router as custom_role_router
 from app.database import get_session
 from app.diagnostic_api import router as diagnostic_router
-from app.learner_api import router as learner_router
+from app.learner_api import OptionalSession, router as learner_router
 from app.models import Role, RoleSkill, Skill
 from app.plan_api import router as plan_router
 from app.quiz_api import router as quiz_router
@@ -26,6 +27,7 @@ OPENAPI_TAGS = [
     {"name": "System", "description": "服务存活与数据库就绪状态检查。"},
     {"name": "Catalog & Knowledge", "description": "岗位目录、能力权重与岗位知识库混合检索。"},
     {"name": "Auth & Profile", "description": "学员注册、登录、会话注销与学习画像管理。"},
+    {"name": "Custom Roles & JD", "description": "私有自定义岗位建模、DeepSeek 题库生成与招聘 JD 能力匹配。"},
     {"name": "Assessment", "description": "基线诊断、阶段测验、实战案例列表与提交评分。"},
     {"name": "Training Plan & Progress", "description": "能力掌握度、错题本、学习报告与 7 天训练计划。"},
     {"name": "AI Tutor", "description": "基于岗位知识库引用约束的 AI 助教多轮对话与 SSE 流式问答。"},
@@ -41,6 +43,7 @@ app = FastAPI(
     lifespan=_runs_lifespan,
 )
 app.include_router(learner_router)
+app.include_router(custom_role_router)
 app.include_router(diagnostic_router)
 app.include_router(plan_router)
 app.include_router(quiz_router)
@@ -63,6 +66,8 @@ class HealthStatus(BaseModel):
 class RoleSummary(BaseModel):
     id: str
     name: str
+    is_custom: bool = False
+    source_type: str = "official"
 
 
 class SkillSummary(BaseModel):
@@ -125,9 +130,30 @@ def readiness(session: DatabaseSession) -> HealthStatus | JSONResponse:
 
 
 @app.get("/api/v1/roles", tags=["Catalog & Knowledge"], summary="获取岗位列表")
-def list_roles(session: DatabaseSession) -> list[RoleSummary]:
-    roles = session.scalars(select(Role).order_by(Role.id))
-    return [RoleSummary(id=role.id, name=role.name) for role in roles]
+def list_roles(session: DatabaseSession, login_session: OptionalSession) -> list[RoleSummary]:
+    official_roles = list(
+        session.scalars(
+            select(Role).where(Role.owner_user_id.is_(None)).order_by(Role.id)
+        )
+    )
+    custom_roles: list[Role] = []
+    if login_session is not None:
+        custom_roles = list(
+            session.scalars(
+                select(Role)
+                .where(Role.owner_user_id == login_session.user_id)
+                .order_by(Role.created_at.desc().nulls_last(), Role.id)
+            )
+        )
+    return [
+        RoleSummary(
+            id=role.id,
+            name=role.name,
+            is_custom=role.owner_user_id is not None,
+            source_type=role.source_type or ("custom" if role.owner_user_id else "official"),
+        )
+        for role in [*official_roles, *custom_roles]
+    ]
 
 
 @app.get(
@@ -136,8 +162,16 @@ def list_roles(session: DatabaseSession) -> list[RoleSummary]:
     tags=["Catalog & Knowledge"],
     summary="获取岗位能力项及目标掌握度",
 )
-def list_role_skills(role_id: str, session: DatabaseSession) -> list[SkillSummary] | JSONResponse:
-    if session.get(Role, role_id) is None:
+def list_role_skills(
+    role_id: str,
+    session: DatabaseSession,
+    login_session: OptionalSession,
+) -> list[SkillSummary] | JSONResponse:
+    role = session.get(Role, role_id)
+    if role is None or (
+        role.owner_user_id is not None
+        and (login_session is None or role.owner_user_id != login_session.user_id)
+    ):
         return JSONResponse(
             status_code=404,
             content={"code": "role_not_found", "message": "岗位不存在"},
@@ -169,6 +203,7 @@ def list_role_skills(role_id: str, session: DatabaseSession) -> list[SkillSummar
 async def search_knowledge(
     role_id: str,
     session: DatabaseSession,
+    login_session: OptionalSession,
     q: Annotated[str, Query(min_length=1, max_length=100)],
     limit: Annotated[int, Query(ge=1, le=20)] = 5,
     mode: RetrievalMode = "auto",
@@ -176,7 +211,11 @@ async def search_knowledge(
     phrase = q.strip()
     if not phrase:
         return JSONResponse(status_code=422, content={"code": "empty_query", "message": "请输入关键词"})
-    if session.get(Role, role_id) is None:
+    role = session.get(Role, role_id)
+    if role is None or (
+        role.owner_user_id is not None
+        and (login_session is None or role.owner_user_id != login_session.user_id)
+    ):
         return JSONResponse(status_code=404, content={"code": "role_not_found", "message": "岗位不存在"})
 
     bundle = await search_role_knowledge(session, role_id, phrase, limit=limit, mode=mode)

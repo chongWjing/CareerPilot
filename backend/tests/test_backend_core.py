@@ -32,6 +32,7 @@ from app.models import (
     Document,
     ImportBatch,
     LearningResource,
+    MistakeEntry,
     Question,
     ResourceCitation,
     TrainingPlan,
@@ -1852,6 +1853,349 @@ def test_tutor_three_layer_memory_context_and_role_isolation() -> None:
         real_app.dependency_overrides.pop(get_tutor_llm_client, None)
         real_app.dependency_overrides.pop(get_tutor_rag_search, None)
         with Session(engine) as session:
+            if created_user_ids:
+                session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            session.commit()
+
+
+def test_third_official_role_diagnostic_knowledge_and_question_bank() -> None:
+    from app.main import app as real_app
+    from app.models import Role, RoleSkill, Skill
+
+    created_user_ids: list[UUID] = []
+    with Session(engine) as session:
+        seed_roles_with_session(session)
+        seed_questions(session)
+        session.commit()
+
+    try:
+        with TestClient(real_app) as client:
+            roles_resp = client.get("/api/v1/roles")
+            assert roles_resp.status_code == 200
+            role_ids = [r["id"] for r in roles_resp.json()]
+            assert {"ai-product-manager", "llm-evaluation-engineer", "ai-application-engineer"} <= set(role_ids)
+
+            skills_resp = client.get("/api/v1/roles/ai-application-engineer/skills")
+            assert skills_resp.status_code == 200
+            skills = skills_resp.json()
+            assert [s["id"] for s in skills] == [
+                "ai-app-rag-engineering",
+                "ai-app-agent-orchestration",
+                "ai-app-api-and-streaming",
+                "ai-app-observability-security",
+            ]
+
+            with Session(engine) as session:
+                qb_mcqs = session.scalars(
+                    select(Question).where(
+                        Question.role_id == "ai-application-engineer",
+                        Question.question_type == "mcq",
+                        Question.review_status == "approved",
+                    )
+                ).all()
+                qb_cases = session.scalars(
+                    select(Question).where(
+                        Question.role_id == "ai-application-engineer",
+                        Question.question_type == "practical_case",
+                        Question.review_status == "approved",
+                    )
+                ).all()
+                assert len(qb_mcqs) >= 12
+                assert len(qb_cases) == 4
+
+            search_resp = client.get(
+                "/api/v1/roles/ai-application-engineer/knowledge/search",
+                params={"q": "Last-Event-ID"},
+            )
+            assert search_resp.status_code == 200, search_resp.text
+            hits = search_resp.json()
+            assert len(hits) >= 1
+            assert all(hit["source_path"].startswith("knowledge/ai-application-engineer/") for hit in hits)
+
+            email = f"cp39_app_{uuid4().hex[:8]}@example.com"
+            reg = client.post("/api/v1/auth/register", json={"email": email, "password": "Cp39AppPass123!"})
+            assert reg.status_code == 201
+            headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+            with Session(engine) as session:
+                u = session.scalar(select(User).where(User.email == email))
+                assert u is not None
+                created_user_ids.append(u.id)
+
+            prof = client.put(
+                "/api/v1/me/profile",
+                headers=headers,
+                json={
+                    "role_id": "ai-application-engineer",
+                    "level": "intermediate",
+                    "goal": "掌握混合 RAG、Agent 状态机与 SSE 工程",
+                    "daily_minutes": 45,
+                    "preferences": "偏好工程实战",
+                },
+            )
+            assert prof.status_code == 200
+
+            diag = client.post(
+                "/api/v1/attempts",
+                headers={**headers, "Idempotency-Key": str(uuid4())},
+                json={"kind": "diagnostic"},
+            )
+            assert diag.status_code == 201, diag.text
+            questions = diag.json()["questions"]
+            assert len(questions) == 8
+            ans = {q["id"]: "a" for q in questions}
+            sub = client.post(
+                f"/api/v1/attempts/{diag.json()['id']}/submit",
+                headers={**headers, "Idempotency-Key": str(uuid4())},
+                json={"answers": ans},
+            )
+            assert sub.status_code == 200, sub.text
+            assert sub.json()["result"]["plan"]["role_id"] == "ai-application-engineer"
+    finally:
+        with Session(engine) as session:
+            if created_user_ids:
+                session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            session.commit()
+
+
+def test_custom_role_preview_create_isolation_and_jd_match(monkeypatch) -> None:
+    from app import custom_role_api
+    from app.llm_client import LLMNotConfiguredError
+    from app.main import app as real_app
+    from app.models import Role, RoleSkill, Skill
+
+    created_user_ids: list[UUID] = []
+    created_role_ids: list[str] = []
+
+    class _MockCustomLLM:
+        async def chat_structured(self, messages, **_kwargs):
+            user_prompt = messages[-1]["content"]
+            if "目标岗位名称：" in user_prompt:
+                inferred = "Go 后端开发工程师" if "未填写" in user_prompt else "Java 后端开发工程师"
+                return {
+                    "role_name": inferred,
+                    "summary": "负责高并发微服务、存储调优与线上稳定性保障。",
+                    "jd_highlights": ["高并发网关", "MySQL 索引与事务", "Redis 缓存一致性"],
+                    "skills": [
+                        {"name": "并发编程与运行时", "weight": 1.2, "target_mastery": 0.85, "rationale": "高并发基石"},
+                        {"name": "数据库与缓存架构", "weight": 1.1, "target_mastery": 0.8, "rationale": "持久化与热点控制"},
+                        {"name": "微服务与 API 治理", "weight": 1.0, "target_mastery": 0.8, "rationale": "熔断限流与幂等"},
+                        {"name": "可观测与线上排障", "weight": 0.9, "target_mastery": 0.75, "rationale": "链路追踪与慢查询"},
+                    ],
+                }
+            if "能力项列表：" in user_prompt:
+                return {
+                    "mcqs": [],
+                    "cases": [],
+                    "outline_sections": [
+                        {"heading": "并发编程与运行时", "content": "聚焦线程池隔离、上下文取消与无锁数据结构。"},
+                        {"heading": "数据库与缓存架构", "content": "掌握覆盖索引、行级锁及缓存双删与防击穿策略。"},
+                    ],
+                }
+            return {
+                "overall_match_score": 74,
+                "summary": "后端核心能力匹配良好，需重点强化高并发数据库锁与限流。",
+                "recommended_focus": "并发编程与运行时",
+                "skill_gaps": [
+                    {
+                        "skill_id": "missing-id",
+                        "jd_priority": "medium",
+                        "matched_points": ["掌握基础 CRUD"],
+                        "gap_points": ["补充分布式锁与慢查询治理"],
+                    }
+                ],
+            }
+
+    try:
+        with TestClient(real_app) as client:
+            email_a = f"cp40_a_{uuid4().hex[:8]}@example.com"
+            email_b = f"cp40_b_{uuid4().hex[:8]}@example.com"
+            reg_a = client.post("/api/v1/auth/register", json={"email": email_a, "password": "Cp40UserAPass!"})
+            reg_b = client.post("/api/v1/auth/register", json={"email": email_b, "password": "Cp40UserBPass!"})
+            assert reg_a.status_code == 201 and reg_b.status_code == 201
+            headers_a = {"Authorization": f"Bearer {reg_a.json()['access_token']}"}
+            headers_b = {"Authorization": f"Bearer {reg_b.json()['access_token']}"}
+            with Session(engine) as session:
+                for em in (email_a, email_b):
+                    u = session.scalar(select(User).where(User.email == em))
+                    assert u is not None
+                    created_user_ids.append(u.id)
+
+            # 1. Missing LLM key -> 503 llm_not_configured
+            def _raise_missing():
+                raise LLMNotConfiguredError("missing")
+
+            monkeypatch.setattr(custom_role_api, "_get_llm_client", _raise_missing)
+            missing_resp = client.post(
+                "/api/v1/me/custom-roles/preview",
+                headers=headers_a,
+                json={"role_name": "Java 后端开发工程师", "jd_text": ""},
+            )
+            assert missing_resp.status_code == 503
+            assert missing_resp.json()["detail"]["code"] == "llm_not_configured"
+
+            # 2. Preview with JD only & with role_name only
+            monkeypatch.setattr(custom_role_api, "_get_llm_client", lambda: _MockCustomLLM())
+            jd_only_preview = client.post(
+                "/api/v1/me/custom-roles/preview",
+                headers=headers_a,
+                json={"role_name": "", "jd_text": "负责 Go 微服务、PostgreSQL 与 Redis 高并发接口研发，3 年以上经验。"},
+            )
+            assert jd_only_preview.status_code == 200, jd_only_preview.text
+            assert jd_only_preview.json()["role_name"] == "Go 后端开发工程师"
+            assert len(jd_only_preview.json()["skills"]) == 4
+
+            name_only_preview = client.post(
+                "/api/v1/me/custom-roles/preview",
+                headers=headers_a,
+                json={"role_name": "Java 后端开发工程师", "jd_text": ""},
+            )
+            assert name_only_preview.status_code == 200
+            preview_data = name_only_preview.json()
+
+            # Create initial profile for User A first so switch_profile=True updates it
+            assert client.put(
+                "/api/v1/me/profile",
+                headers=headers_a,
+                json={
+                    "role_id": "ai-application-engineer",
+                    "level": "beginner",
+                    "goal": "目标冲刺后端岗",
+                    "daily_minutes": 40,
+                    "preferences": "",
+                },
+            ).status_code == 200
+
+            # 3. Create custom role with JD text
+            create_resp = client.post(
+                "/api/v1/me/custom-roles",
+                headers=headers_a,
+                json={
+                    "role_name": preview_data["role_name"],
+                    "jd_text": "负责 Java 微服务、MySQL 事务优化与 Redis 缓存高可用建设。",
+                    "skills": preview_data["skills"],
+                    "switch_profile": True,
+                },
+            )
+            assert create_resp.status_code == 201, create_resp.text
+            created = create_resp.json()
+            custom_role_id = created["role"]["id"]
+            created_role_ids.append(custom_role_id)
+            assert created["role"]["is_custom"] is True
+            assert created["role"]["source_type"] == "jd_import"
+            assert created["switched_profile"] is True
+            assert created["question_count"] == 10  # 8 MCQs + 2 practical_cases
+            assert created["document_count"] == 1
+
+            # User A sees custom role + can run diagnostic + search custom JD outline
+            roles_a = client.get("/api/v1/roles", headers=headers_a).json()
+            assert any(r["id"] == custom_role_id and r["is_custom"] is True for r in roles_a)
+
+            diag_a = client.post(
+                "/api/v1/attempts",
+                headers={**headers_a, "Idempotency-Key": str(uuid4())},
+                json={"kind": "diagnostic"},
+            )
+            assert diag_a.status_code == 201, diag_a.text
+            assert len(diag_a.json()["questions"]) == 8
+
+            search_a = client.get(
+                f"/api/v1/roles/{custom_role_id}/knowledge/search",
+                headers=headers_a,
+                params={"q": "线程池"},
+            )
+            assert search_a.status_code == 200
+            assert len(search_a.json()) >= 1
+            assert "非官方核对教材" in search_a.json()[0]["text"]
+
+            # 4. Account isolation for User B & Admin filtering
+            roles_b = client.get("/api/v1/roles", headers=headers_b).json()
+            assert all(r["id"] != custom_role_id for r in roles_b)
+            assert client.get(f"/api/v1/roles/{custom_role_id}/skills", headers=headers_b).status_code == 404
+            assert (
+                client.get(
+                    f"/api/v1/roles/{custom_role_id}/knowledge/search",
+                    headers=headers_b,
+                    params={"q": "线程池"},
+                ).status_code
+                == 404
+            )
+            assert (
+                client.put(
+                    "/api/v1/me/profile",
+                    headers=headers_b,
+                    json={
+                        "role_id": custom_role_id,
+                        "level": "beginner",
+                        "goal": "越权访问测试",
+                        "daily_minutes": 30,
+                        "preferences": "",
+                    },
+                ).status_code
+                == 404
+            )
+            assert (
+                client.post(
+                    "/api/v1/me/jd-match",
+                    headers=headers_b,
+                    json={"role_id": custom_role_id, "jd_text": "负责高并发系统设计与分布式缓存治理，三年以上经验。"},
+                ).status_code
+                == 404
+            )
+
+            admin_login = client.post(
+                "/api/v1/admin/auth/login",
+                json={"email": load_settings().admin_email, "password": load_settings().admin_password},
+            )
+            assert admin_login.status_code == 200
+            admin_roles = client.get("/api/v1/admin/roles").json()["items"]
+            assert all(r["id"] != custom_role_id for r in admin_roles)
+
+            # 5. JD match + apply_replan=true on custom role (and official roles)
+            match_resp = client.post(
+                "/api/v1/me/jd-match",
+                headers=headers_a,
+                json={
+                    "role_id": custom_role_id,
+                    "jd_text": "需要熟练掌握高并发后端架构、MySQL 事务锁排查与分布式限流设计。",
+                    "apply_replan": True,
+                    "daily_minutes": 50,
+                },
+            )
+            assert match_resp.status_code == 200, match_resp.text
+            match_data = match_resp.json()
+            assert match_data["overall_match_score"] == 74
+            assert len(match_data["skill_gaps"]) == 4
+            assert match_data["plan"] is not None
+            assert "JD 匹配定向强化" in match_data["plan"]["replan_reason"]
+
+            # 6. Delete active role -> 409; switch away -> 204
+            assert client.delete(f"/api/v1/me/custom-roles/{custom_role_id}", headers=headers_a).status_code == 409
+            assert client.put(
+                "/api/v1/me/profile",
+                headers=headers_a,
+                json={
+                    "role_id": "ai-application-engineer",
+                    "level": "beginner",
+                    "goal": "切回官方岗位",
+                    "daily_minutes": 40,
+                    "preferences": "",
+                },
+            ).status_code == 200
+            assert client.delete(f"/api/v1/me/custom-roles/{custom_role_id}", headers=headers_a).status_code == 204
+            created_role_ids.remove(custom_role_id)
+            assert all(r["id"] != custom_role_id for r in client.get("/api/v1/roles", headers=headers_a).json())
+    finally:
+        with Session(engine) as session:
+            for rid in created_role_ids:
+                doc_ids = select(Document.id).where(Document.role_id == rid)
+                session.execute(delete(Chunk).where(Chunk.document_id.in_(doc_ids)))
+                session.execute(delete(Document).where(Document.role_id == rid))
+                session.execute(delete(Question).where(Question.role_id == rid))
+                session.execute(delete(RoleSkill).where(RoleSkill.role_id == rid))
+                session.execute(delete(Skill).where(Skill.id.like(f"{rid}-%")))
+                session.execute(delete(Role).where(Role.id == rid))
             if created_user_ids:
                 session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
                 session.execute(delete(User).where(User.id.in_(created_user_ids)))

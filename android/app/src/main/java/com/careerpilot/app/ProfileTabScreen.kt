@@ -57,6 +57,8 @@ internal fun ProfileTabScreen(
     profile: LearningProfile,
     onProfileUpdated: (LearningProfile) -> Unit,
     onOpenCatalog: () -> Unit,
+    onOpenCustomRole: () -> Unit,
+    onOpenJdMatch: () -> Unit,
     onLogout: suspend () -> Unit,
     onUnauthorized: suspend (String) -> Unit,
 ) {
@@ -217,6 +219,31 @@ internal fun ProfileTabScreen(
             }
         }
 
+        PrimaryGradientButton(
+            text = "新建自定义岗位（支持贴 JD）",
+            enabled = !busy,
+            onClick = onOpenCustomRole,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedButton(
+            enabled = !busy,
+            onClick = onOpenJdMatch,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, cp.cardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+        ) {
+            Icon(
+                imageVector = CareerPilotIcons.Target,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("导入 JD 匹配当前岗位并重排", style = MaterialTheme.typography.labelLarge)
+        }
+
         OutlinedButton(
             enabled = !busy,
             onClick = onOpenCatalog,
@@ -274,6 +301,7 @@ internal fun ProfileTabScreen(
 @Composable
 internal fun RoleCatalogScreen(
     api: CareerPilotApi,
+    token: String? = null,
     initialRoleId: String?,
     onBack: () -> Unit,
 ) {
@@ -282,8 +310,8 @@ internal fun RoleCatalogScreen(
     var selectedId by rememberSaveable(initialRoleId) { mutableStateOf(initialRoleId) }
 
     if (api.isConfigured) {
-        LaunchedEffect(roleRequest) {
-            roles = loadSafely { api.roles() }
+        LaunchedEffect(roleRequest, token) {
+            roles = loadSafely { api.roles(token) }
         }
     }
 
@@ -370,7 +398,7 @@ internal fun RoleCatalogScreen(
                             Text("切换到 ${other.name}")
                         }
                     }
-                    RoleSkillsSection(api, role.id)
+                    RoleSkillsSection(api, token, role.id)
                 }
             }
         }
@@ -380,11 +408,11 @@ internal fun RoleCatalogScreen(
 }
 
 @Composable
-private fun RoleSkillsSection(api: CareerPilotApi, roleId: String) {
+private fun RoleSkillsSection(api: CareerPilotApi, token: String?, roleId: String) {
     var request by remember(roleId) { mutableIntStateOf(0) }
     var skills by remember(roleId) { mutableStateOf<LoadState<List<SkillSummary>>>(LoadState.Loading) }
-    LaunchedEffect(roleId, request) {
-        skills = loadSafely { api.skills(roleId) }
+    LaunchedEffect(roleId, token, request) {
+        skills = loadSafely { api.skills(roleId, token) }
     }
 
     val cp = CpTheme.colors

@@ -20,6 +20,7 @@ QUESTION_BANK_PATH = DATA_DIR / "question_bank.json"
 FALLBACK_BANK_PATHS = (
     DATA_DIR / "diagnostic_ai_product_manager.json",
     DATA_DIR / "diagnostic_llm_evaluation_engineer.json",
+    DATA_DIR / "diagnostic_ai_application_engineer.json",
 )
 
 
@@ -40,6 +41,8 @@ def _infer_role_id(skill_id: str, skill_to_role: dict[str, str]) -> str | None:
         return "ai-product-manager"
     if skill_id.startswith("llm-eval-"):
         return "llm-evaluation-engineer"
+    if skill_id.startswith("ai-app-"):
+        return "ai-application-engineer"
     return None
 
 

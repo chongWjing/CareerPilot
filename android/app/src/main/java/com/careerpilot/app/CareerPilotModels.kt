@@ -1,6 +1,53 @@
 package com.careerpilot.app
 
-internal data class RoleSummary(val id: String, val name: String)
+internal data class RoleSummary(
+    val id: String,
+    val name: String,
+    val isCustom: Boolean = false,
+    val sourceType: String = "official",
+)
+
+internal data class CustomSkillDraft(
+    val name: String,
+    val weight: Double = 1.0,
+    val targetMastery: Double = 0.8,
+    val rationale: String = "",
+)
+
+internal data class CustomRolePreviewResult(
+    val roleName: String,
+    val summary: String,
+    val jdHighlights: List<String>,
+    val skills: List<CustomSkillDraft>,
+)
+
+internal data class CustomRoleCreateResult(
+    val role: RoleSummary,
+    val skills: List<SkillSummary>,
+    val questionCount: Int,
+    val documentCount: Int,
+    val switchedProfile: Boolean,
+)
+
+internal data class JdSkillGapItem(
+    val skillId: String,
+    val skillName: String,
+    val currentScore: Double,
+    val targetMastery: Double,
+    val jdPriority: String,
+    val matchedPoints: List<String>,
+    val gapPoints: List<String>,
+)
+
+internal data class JdMatchResult(
+    val roleId: String,
+    val roleName: String,
+    val overallMatchScore: Int,
+    val summary: String,
+    val recommendedFocus: String,
+    val skillGaps: List<JdSkillGapItem>,
+    val plan: TrainingPlan?,
+)
 
 internal data class SkillSummary(
     val id: String,

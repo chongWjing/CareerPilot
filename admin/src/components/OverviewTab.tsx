@@ -16,6 +16,9 @@ function getRoleSubtitle(roleId: string): string {
   if (lower.includes('eval') || lower.includes('llm')) {
     return '评测集设计、模型幻觉与质量门禁';
   }
+  if (lower.includes('app') || lower.includes('开发')) {
+    return 'RAG 检索管道、Agent 工具编排、流式接口与可观测性';
+  }
   return 'AI 需求拆解、功能架构、指标与风控';
 }
 

@@ -90,19 +90,30 @@ def issue_session(session: Session, user: User, response: Response) -> SessionTo
     return SessionToken(access_token=token, expires_at=expires_at)
 
 
-def require_session(
+def resolve_optional_session(
     session: DatabaseSession,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> LoginSession:
+) -> LoginSession | None:
     if credentials and len(credentials.credentials) == 43:
         login = session.get(LoginSession, token_digest(credentials.credentials))
         if login and login.revoked_at is None:
             expires_at = login.expires_at if login.expires_at.tzinfo else login.expires_at.replace(tzinfo=UTC)
             if expires_at > datetime.now(UTC):
                 return login
+    return None
+
+
+def require_session(
+    session: DatabaseSession,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> LoginSession:
+    login = resolve_optional_session(session, credentials)
+    if login is not None:
+        return login
     raise HTTPException(401, "请重新登录", headers={"WWW-Authenticate": "Bearer"})
 
 
+OptionalSession = Annotated[LoginSession | None, Depends(resolve_optional_session)]
 CurrentSession = Annotated[LoginSession, Depends(require_session)]
 
 
@@ -154,7 +165,8 @@ def get_profile(session: DatabaseSession, login_session: CurrentSession) -> Prof
 
 @router.put("/me/profile")
 def save_profile(payload: ProfileFields, session: DatabaseSession, login_session: CurrentSession) -> ProfileResult:
-    if session.get(Role, payload.role_id) is None:
+    role = session.get(Role, payload.role_id)
+    if role is None or (role.owner_user_id is not None and role.owner_user_id != login_session.user_id):
         raise HTTPException(404, "岗位不存在")
     fields = payload.model_dump()
     session.execute(

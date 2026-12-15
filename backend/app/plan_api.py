@@ -229,6 +229,7 @@ def recalculate_plan(
     role_id: str,
     daily_minutes: int,
     reason: str,
+    priority_boosts: dict[str, float] | None = None,
 ) -> TrainingPlan:
     """Deactivate active plan, preserve completed/skipped tasks, and build new 7-day plan."""
     now = datetime.now(UTC)
@@ -282,7 +283,9 @@ def recalculate_plan(
     scored_skills: list[tuple[RoleSkill, Skill, float, float]] = []
     for role_skill, skill in role_skill_rows:
         score = mastery_by_skill.get(skill.id, 0.0)
-        priority = float(role_skill.weight) * max(0.0, float(role_skill.target_mastery) - score)
+        boost = max(0.5, float(priority_boosts.get(skill.id, 1.0))) if priority_boosts else 1.0
+        gap = max(0.0, float(role_skill.target_mastery) - score)
+        priority = float(role_skill.weight) * (gap * boost + max(0.0, boost - 1.0) * 0.35)
         scored_skills.append((role_skill, skill, score, priority))
     scored_skills.sort(key=lambda item: (-item[3], item[2], item[0].position, item[1].id))
 

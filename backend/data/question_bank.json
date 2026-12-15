@@ -872,5 +872,437 @@
     "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
     "error_tags": null,
     "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-rag-01",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-rag-engineering",
+    "question_type": "mcq",
+    "difficulty": "easy",
+    "prompt": "对技术 Markdown 文档做 RAG 切片时，以下哪项切分与元数据策略最利于精准定位与版本治理？",
+    "options": [
+      {"id": "a", "text": "按 ATX 标题与代码块边界切分，保留 start_line、source_path 与内容 SHA-256 哈希。"},
+      {"id": "b", "text": "先清除所有 Markdown 标题与换行符，再固定每 400 字硬切一段以统一向量长度。"},
+      {"id": "c", "text": "仅保存整篇文档标题和纯文本正文，文档更新后直接覆盖原记录而不保留版本状态。"},
+      {"id": "d", "text": "按句号逐句拆成超短片段并随机抽样入库，跳过包含代码块的所有技术说明章节。"}
+    ],
+    "correct_option_id": "a",
+    "rubric": null,
+    "explanation": "沿着标题与代码块自然边界切片可避免语义和代码被截断，保留行号、路径与内容哈希既支持点击引用精准溯源，也能在版本升级时停用旧切片。",
+    "source_path": "knowledge/ai-application-engineer/rag-engineering.md",
+    "error_tags": {
+      "b": "去除标题与硬切破坏结构边界",
+      "c": "缺乏版本字段导致新旧冲突难追溯",
+      "d": "丢弃代码块并碎化语义上下文"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-rag-02",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-rag-engineering",
+    "question_type": "mcq",
+    "difficulty": "medium",
+    "prompt": "在 RRF 融合排序中 `1 / (60 + rank)` 常数 `k = 60` 的主要作用是什么？",
+    "options": [
+      {"id": "a", "text": "把向量余弦相似度强制压缩到 0 到 1 之间，使其与数据库自增主键大小保持一致。"},
+      {"id": "b", "text": "平滑高排名的倒数衰减幅度，避免单路第 1 名彻底压制双路均靠前的稳定证据。"},
+      {"id": "c", "text": "限制每次数据库查询最多只扫描前 60 条记录，从而替代全表索引加快查询速度。"},
+      {"id": "d", "text": "把检索结果中排在第 60 位之后的低分文档自动标记为无效，并从硬盘永久删除。"}
+    ],
+    "correct_option_id": "b",
+    "rubric": null,
+    "explanation": "当不加平滑常数时，第 1 名 `1/1=1.0` 会远高于第 2 名 `1/2=0.5`；引入 `k=60` 后各路排名的递减更平稳，使 BM25 与向量两路同时命中的切片获得稳定加权。",
+    "source_path": "knowledge/ai-application-engineer/rag-engineering.md",
+    "error_tags": {
+      "a": "误解 RRF 为分数归一化公式",
+      "c": "混淆平滑常数与扫描上限",
+      "d": "误以为 k 控制永久删除阈值"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-rag-03",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-rag-engineering",
+    "question_type": "mcq",
+    "difficulty": "hard",
+    "prompt": "系统检索到 5 个片段，但大模型输出中出现了 `[6]` 和 `[9]` 这类越界引用编号。后端应如何处置？",
+    "options": [
+      {"id": "a", "text": "保留 `[6]` 和 `[9]` 原样展示给前端，提示用户点击失效时自行打开文档目录查找。"},
+      {"id": "b", "text": "根据向量库总记录数自动将 `[6]` 取模映射到第 1 条片段上，确保点击不报错。"},
+      {"id": "c", "text": "用正则校验引用编号必须在本次返回范围内，剔除或拦截悬空引用并检查依据支持。"},
+      {"id": "d", "text": "隐藏所有引用编号仅保留纯文本回答正文，以免前端解析角标时触发空指针异常。"}
+    ],
+    "correct_option_id": "c",
+    "rubric": null,
+    "explanation": "悬空引用意味着模型可能编造了出处或错位映射。后端必须做引用编号白名单校验，不允许假引用进入最终展示。",
+    "source_path": "knowledge/ai-application-engineer/rag-engineering.md",
+    "error_tags": {
+      "a": "放任假引用损害用户信任",
+      "b": "取模张冠李戴比报错更危险",
+      "d": "隐藏所有引用丧失可溯源性"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-agent-01",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-agent-orchestration",
+    "question_type": "mcq",
+    "difficulty": "easy",
+    "prompt": "某任务路径固定为「提取关键词 → 检索资料 → 生成总结 → 规则校验」，最适合采用哪种编排形态？",
+    "options": [
+      {"id": "a", "text": "确定性显式工作流（Workflow），按预设状态机顺序推进并仅在关键节点调用 LLM。"},
+      {"id": "b", "text": "无约束自主多智能体自由群聊，让五个角色轮流投票决定下一步是否要重新检索。"},
+      {"id": "c", "text": "只用单个超长提示词把所有规则和自由循环塞进一次生成，由模型自定结束时机。"},
+      {"id": "d", "text": "让客户端在手机端串联四次独立大模型请求，每次返回结果后再由界面触发下步。"}
+    ],
+    "correct_option_id": "a",
+    "rubric": null,
+    "explanation": "步骤清晰、分支确定的任务应优先用显式状态机工作流，比开放自由循环更可控、延迟更低、也更易观测和回归。",
+    "source_path": "knowledge/ai-application-engineer/agent-orchestration.md",
+    "error_tags": {
+      "b": "为多 Agent 而多 Agent 增加不稳定",
+      "c": "缺少明确状态与校验边界",
+      "d": "把多步编排逻辑耦合在客户端"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-agent-02",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-agent-orchestration",
+    "question_type": "mcq",
+    "difficulty": "medium",
+    "prompt": "审核智能体打回生成结果并触发返工（rework）时，传给生成节点的反馈怎样设计最有效？",
+    "options": [
+      {"id": "a", "text": "只告诉生成节点「审核未通过，请重新写一份更严谨、更完整的版本」后重试。"},
+      {"id": "b", "text": "传递具体的结构化缺陷清单（findings，如缺失字段或越界引用）指导定向修订。"},
+      {"id": "c", "text": "清空所有检索上下文并更换随机温度值，期待模型重新采样碰出符合规范的格式。"},
+      {"id": "d", "text": "把整张数据库审计表原样塞入提示词，让模型自己翻查历史所有任务失败原因。"}
+    ],
+    "correct_option_id": "b",
+    "rubric": null,
+    "explanation": "有效返工依赖精确的结构化缺陷清单，指向哪里漏了证据或格式不对，生成节点才能定向修改而不是盲目重写。",
+    "source_path": "knowledge/ai-application-engineer/agent-orchestration.md",
+    "error_tags": {
+      "a": "反馈空泛导致重复犯错",
+      "c": "丢失证据上下文靠随机碰运气",
+      "d": "无关历史日志污染上下文窗口"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-agent-03",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-agent-orchestration",
+    "question_type": "mcq",
+    "difficulty": "hard",
+    "prompt": "答辩或技术评审被问及「为什么该业务用了多阶段智能体编排而不是单次直出」，最有力的证明方式是？",
+    "options": [
+      {"id": "a", "text": "展示代码里拆分了五个不同名称的提示词文件和三层继承类，体现架构复杂性。"},
+      {"id": "b", "text": "列举开源框架星标数和最新论文概念，说明行业目前普遍流行多智能体协同模式。"},
+      {"id": "c", "text": "拿出同批固定测试集下的单 Agent 与多阶段工作流对照数据（如引用率与拒答率）。"},
+      {"id": "d", "text": "挑选三条运行效果惊艳的单个演示截图，展示智能体在控制台里来回对话的过程。"}
+    ],
+    "correct_option_id": "c",
+    "rubric": null,
+    "explanation": "工程复杂度必须由可量化的对照实验收益来证明：在同批测试集上对比单次直出与编排方案的通过率、幻觉率、返工收敛率和耗时成本。",
+    "source_path": "knowledge/ai-application-engineer/agent-orchestration.md",
+    "error_tags": {
+      "a": "把代码复杂度当成技术收益",
+      "b": "用流行度替代实际业务验证",
+      "d": "个例截图无法证明整体稳定性"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-api-01",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-api-and-streaming",
+    "question_type": "mcq",
+    "difficulty": "easy",
+    "prompt": "长耗时 SSE 连接在检索阶段静止 20 秒无内容输出，为防止反向代理切断连接，最合适发送什么？",
+    "options": [
+      {"id": "a", "text": "周期性发送 SSE 注释帧 `: keep-alive\\n\\n`，既保持 TCP 活跃又不污染 event id。"},
+      {"id": "b", "text": "向模型提问内容里混入大量空格字符并以正常 `delta` 事件持续推送给前端渲染。"},
+      {"id": "c", "text": "每十秒主动断开连接并返回 200 空包，依赖浏览器报错后再由客户端重新建连。"},
+      {"id": "d", "text": "在 Nginx 上把全部接口的读取超时永久设为十分钟，关闭所有空闲超时保护。"}
+    ],
+    "correct_option_id": "a",
+    "rubric": null,
+    "explanation": "SSE 规范中的冒号注释行 `: keep-alive` 会被客户端底层自动忽略，不更新 `lastEventId` 也不污染正文字段，但能保活长连接。",
+    "source_path": "knowledge/ai-application-engineer/api-and-streaming.md",
+    "error_tags": {
+      "b": "伪造增量内容污染回答文本",
+      "c": "主动断流造成额外建连与补发开销",
+      "d": "全局放开超时容易拖垮网关连接池"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-api-02",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-api-and-streaming",
+    "question_type": "mcq",
+    "difficulty": "medium",
+    "prompt": "后端封装 DeepSeek 上游客户端时，遇到哪类错误应立即失败而不应自动重试？",
+    "options": [
+      {"id": "a", "text": "上游偶发返回 HTTP 503 服务暂不可用或单次建连遭遇瞬时网络读超时。"},
+      {"id": "b", "text": "上游返回 HTTP 429 限流状态且响应头带有短暂的 Retry-After 等待建议。"},
+      {"id": "c", "text": "上游返回 HTTP 401 密钥无效或 HTTP 400 请求参数结构非法等确定性配置错误。"},
+      {"id": "d", "text": "上游网关在高峰期短暂返回 HTTP 502 Bad Gateway 并在五百毫秒后恢复正常。"}
+    ],
+    "correct_option_id": "c",
+    "rubric": null,
+    "explanation": "401/400/403/422 属于确定性鉴权或参数错误，重试不仅永远不会成功还会浪费配额和延迟报错，应立即失败并透出清晰提示。",
+    "source_path": "knowledge/ai-application-engineer/api-and-streaming.md",
+    "error_tags": {
+      "a": "503 瞬时故障适合退避重试",
+      "b": "429 限流可按退避策略有限重试",
+      "d": "502 瞬时网关波动可有限重试"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-api-03",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-api-and-streaming",
+    "question_type": "mcq",
+    "difficulty": "hard",
+    "prompt": "流式助教问答已推送一半 `delta` 后客户端网络中断，重新连上并恢复界面时最稳妥的对账顺序是？",
+    "options": [
+      {"id": "a", "text": "不查会话历史，直接用同一个问题静默再发起一次新提问覆盖界面已有残缺气泡。"},
+      {"id": "b", "text": "只靠客户端本地缓存的半句文字显示为已完成，提醒用户如果觉得不全就手动重问。"},
+      {"id": "c", "text": "先拉取会话历史核对对应 message_id 是否已在服务端落库完成，再决定展示或提示重发。"},
+      {"id": "d", "text": "每次网络闪断都自动清空整个会话上下文并新建对话，从零开始避免气泡错位。"}
+    ],
+    "correct_option_id": "c",
+    "rubric": null,
+    "explanation": "结合 `client_message_id` / `message_id` 先拉取服务端会话历史对账：若服务端已在后台写完完整答复直接刷新即可，未完成再提供重试入口。",
+    "source_path": "knowledge/ai-application-engineer/api-and-streaming.md",
+    "error_tags": {
+      "a": "未对账直接重发导致重复答案与计费",
+      "b": "把截断文本伪装成已完成答复",
+      "d": "清空会话破坏多轮上下文连续性"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-obs-01",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-observability-security",
+    "question_type": "mcq",
+    "difficulty": "easy",
+    "prompt": "在自定义岗位或 JD 导入接口中，限制用户最多创建 5 个私有岗位且 JD 上限 8000 字，主要防范哪类风险？",
+    "options": [
+      {"id": "a", "text": "防范恶意刷接口导致的资源耗尽（Denial of Wallet）与超长提示词上下文溢出。"},
+      {"id": "b", "text": "防止 PostgreSQL 单张表超过 5 行后发生索引失效和事务锁死异常崩溃。"},
+      {"id": "c", "text": "强制要求用户把公司所有岗位职责浓缩进简历里，提升大模型对中文短句的识别率。"},
+      {"id": "d", "text": "确保所有未登录匿名访客都能同时共享修改这 5 个公共自定义岗位与题库。"}
+    ],
+    "correct_option_id": "a",
+    "rubric": null,
+    "explanation": "输入长度上限与单用户配额属于 OWASP LLM Unbounded Consumption 防护，可防止超长文本打爆 Token 费用或高频创建拖垮存储与模型配额。",
+    "source_path": "knowledge/ai-application-engineer/observability-and-security.md",
+    "error_tags": {
+      "b": "数据库不存在 5 行上限限制",
+      "c": "8000 字限制出于安全与成本而非短句识别",
+      "d": "自定义岗位必须绑定登录用户隔离"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-obs-02",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-observability-security",
+    "question_type": "mcq",
+    "difficulty": "medium",
+    "prompt": "对于「基于用户导入 JD 由模型生成学习资料」的自定义岗位，如何在产品与溯源界面守住可信边界？",
+    "options": [
+      {"id": "a", "text": "在引用来源路径里伪造权威机构官网链接，让学员误以为内容均来自公开标准原文。"},
+      {"id": "b", "text": "明确标注「基于自定义岗位与导入 JD 由模型生成，非官方核对教材」，支持定位到 JD 大纲切片。"},
+      {"id": "c", "text": "把私有自定义岗位切片混入官方全量检索索引中，供所有其他学员做混合检索参考。"},
+      {"id": "d", "text": "全面禁用该岗位的助教引用与原文定位功能，只允许模型自由发挥不再记录来源路径。"}
+    ],
+    "correct_option_id": "b",
+    "rubric": null,
+    "explanation": "诚实标明「模型/JD 衍生资料」并限定在私有 `role_id` 切片内溯源，既保障交互闭环，又避免伪造权威出处或污染官方评测集。",
+    "source_path": "knowledge/ai-application-engineer/observability-and-security.md",
+    "error_tags": {
+      "a": "伪造权威出处属于严重幻觉误导",
+      "c": "私有数据混入公共索引导致越权与污染",
+      "d": "禁用定位削弱训练核查体验"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-obs-03",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-observability-security",
+    "question_type": "mcq",
+    "difficulty": "hard",
+    "prompt": "本地开发机开启系统代理后，部分 Python 后端调用内部容器或直连模型接口意外超时。首要排查点是？",
+    "options": [
+      {"id": "a", "text": "把 Docker 容器内存上限强行扩容至 64GB 以避免异步连接池触发 GC 停顿。"},
+      {"id": "b", "text": "在每个异步路由内改用同步 `requests` 循环轮询，强制接管底层套接字缓冲区。"},
+      {"id": "c", "text": "检查 HTTP 客户端是否继承了系统代理环境变量（`trust_env`），必要时显式隔离或放行本地网段。"},
+      {"id": "d", "text": "直接关闭所有接口的 TLS 证书校验与超时限制，让客户端无限等待直到返回为止。"}
+    ],
+    "correct_option_id": "c",
+    "rubric": null,
+    "explanation": "`httpx` 默认 `trust_env=True` 会读取宿主机的 `HTTP_PROXY`/`HTTPS_PROXY`，容易把本地服务或 API 流量误导到不可达代理；受控配置 `trust_env=False` 可隔离代理干扰。",
+    "source_path": "knowledge/ai-application-engineer/observability-and-security.md",
+    "error_tags": {
+      "a": "网络代理超时与内存扩容无关",
+      "b": "在异步服务用同步 requests 阻塞事件循环",
+      "d": "关闭校验与超时会引入严重安全与雪崩隐患"
+    },
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-case-01",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-rag-engineering",
+    "question_type": "practical_case",
+    "difficulty": "medium",
+    "prompt": "【场景】公司内部运维知识库包含大量 Markdown 故障排查手册（含代码块与错误码如 `ERR_PG_LOCK`）。改用单路向量检索后，员工搜具体错误码经常排不到前 5，且去年下线的旧版手册仍在回答里出现。\n【作答要求】请给出完整的 RAG 改造方案：1）文档切片与版本失效治理规则；2）前置过滤与 BM25 + 向量 RRF 混合召回流水线；3）引用编号校验与无依据拒答兜底；4）含精确错误码与串岗率的可测验收指标。",
+    "options": null,
+    "correct_option_id": null,
+    "rubric": [
+      {
+        "criterion": "结构化切片与版本失效",
+        "max_score": 5,
+        "guidance": "说明按 ATX 标题与代码块边界切片（不打碎代码），记录 start_line 与 content_sha256，更新后把旧版置为 active=false。"
+      },
+      {
+        "criterion": "前置过滤与混合融合排序",
+        "max_score": 5,
+        "guidance": "明确先执行 role_id/权限与 active=true 过滤，再并行运行中文分词 BM25（保错误码精确召回）与向量检索，并用 k=60 的 RRF 融合。"
+      },
+      {
+        "criterion": "引用校验与拒答约束",
+        "max_score": 5,
+        "guidance": "设计证据编号提示、服务端校验输出 `[N]` 编号属于当次召回列表，且检索未命中直接证据时输出明确拒答而非硬编。"
+      },
+      {
+        "criterion": "量化验收标准",
+        "max_score": 5,
+        "guidance": "包含精确错误码样本 Top-K 命中率、无依据拒答率与跨岗/旧版召回率=0 等可复算测试门槛。"
+      }
+    ],
+    "explanation": "参考要点见《RAG 检索与切片工程》：边界切片加哈希版本淘汰、先过滤后混合 RRF（k=60）、服务端引用白名单校验与拒答门禁。",
+    "source_path": "knowledge/ai-application-engineer/rag-engineering.md",
+    "error_tags": null,
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-case-02",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-agent-orchestration",
+    "question_type": "practical_case",
+    "difficulty": "medium",
+    "prompt": "【场景】团队计划开发「训练资源自动生成与审核智能体」，需完成：检索岗位资料 → 生成讲义和练习题 → 自动审核引用与难度 → 打回返工 → 最终发布。早期自由循环原型出现死循环返工和不合格内容仍被发布的问题。\n【作答要求】请提交可落地的编排设计：1）显式状态机节点与状态转移表；2）工具/结构化输出 Schema 与异常回传设计；3）有界返工上限与仲裁/人工接管退出条件；4）单次直出与多阶段编排的对照验证方案。",
+    "options": null,
+    "correct_option_id": null,
+    "rubric": [
+      {
+        "criterion": "显式状态机与职责边界",
+        "max_score": 5,
+        "guidance": "明确 queued/retrieving/generating/reviewing/reworking/published/failed 状态转移与节点职责，不让多节点自由互聊。"
+      },
+      {
+        "criterion": "Schema 校验与鉴权隔离",
+        "max_score": 5,
+        "guidance": "规定工具或生成输出经 Pydantic 严格校验、失败返回可读错误，用户/岗位标识由服务端鉴权注入而非模型自填。"
+      },
+      {
+        "criterion": "有界返工与禁止强制发布",
+        "max_score": 5,
+        "guidance": "设置最大返工轮次（如 2 轮）并将结构化 findings 传回定向修改；超限后明确落入 failed 或待人工复核，禁止强行发布。"
+      },
+      {
+        "criterion": "对照评测验证方案",
+        "max_score": 5,
+        "guidance": "给出同批样本下对比单 Agent 直出与多阶段编排在通过率、引用真实度、返工收敛率和耗时上的对比方法。"
+      }
+    ],
+    "explanation": "参考要点见《智能体编排与工具调用》：用确定性状态机约束流程、有界返工、禁止强制放行，并以同样本对照实验验证编排收益。",
+    "source_path": "knowledge/ai-application-engineer/agent-orchestration.md",
+    "error_tags": null,
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-case-03",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-api-and-streaming",
+    "question_type": "practical_case",
+    "difficulty": "hard",
+    "prompt": "【场景】移动 App 发起「AI 讲义生成」长任务（耗时 25 秒）和「流式助教问答」。用户在地铁里频繁断网重连，且弱网时按钮连点会发出重复提交请求。\n【作答要求】请设计全链路流式与容错协议：1）SSE 帧协议与心跳保活设计；2）基于事件持久化与 Last-Event-ID 的断线续播；3）幂等键与数据库行锁并发控制；4）上游 LLM 429/5xx 与 401/400 的分层重试与客户端对账流程。",
+    "options": null,
+    "correct_option_id": null,
+    "rubric": [
+      {
+        "criterion": "SSE 帧格式与心跳保活",
+        "max_score": 5,
+        "guidance": "规范 id/event/data 帧及注释心跳 `: keep-alive`，助教区隔 meta/delta/done，长任务覆盖 progress/done/error。"
+      },
+      {
+        "criterion": "事件落库与断线续播",
+        "max_score": 5,
+        "guidance": "事件按 `(run_id, seq)` 先落库后推送，重连依据 `Last-Event-ID` 补放历史增量并无缝接续实时推送。"
+      },
+      {
+        "criterion": "幂等键与行级并发锁",
+        "max_score": 5,
+        "guidance": "写操作强制 `Idempotency-Key` 判重，任务/计划更新用 `SELECT ... FOR UPDATE` 行锁防并发覆盖，冲突返回 409。"
+      },
+      {
+        "criterion": "上游错误分类与会话对账",
+        "max_score": 5,
+        "guidance": "区分 429/5xx 指数退避重试与 401/400 快速失败；断流重连先拉取历史比对 `message_id` 状态再决定展示或提示重试。"
+      }
+    ],
+    "explanation": "参考要点见《大模型接口与流式工程》：SSE 先落库再推送、`Last-Event-ID` 续播、幂等键加数据库行锁、上游分类重试与断流对账。",
+    "source_path": "knowledge/ai-application-engineer/api-and-streaming.md",
+    "error_tags": null,
+    "review_status": "approved"
+  },
+  {
+    "id": "qb-ai-app-case-04",
+    "role_id": "ai-application-engineer",
+    "skill_id": "ai-app-observability-security",
+    "question_type": "practical_case",
+    "difficulty": "hard",
+    "prompt": "【场景】平台上线「自定义岗位与 JD 导入调 DeepSeek」及「知识库上传」功能后，需防止两类隐患：一是外部 JD 或文档里藏有提示词注入尝试套取环境密钥；二是海量高频请求耗尽模型配额，且出故障时研发查不到耗时和 Token 去向。\n【作答要求】请提交安全与可观测落地规范：1）输入大小、频次与单用户配额限流；2）数据域隔离与输出/引用强校验防注入；3）日志脱敏与禁用堆栈外泄规范；4）覆盖检索与模型阶段的结构化追踪字段清单。",
+    "options": null,
+    "correct_option_id": null,
+    "rubric": [
+      {
+        "criterion": "配额、体积与限流控制",
+        "max_score": 5,
+        "guidance": "明确文件体积/文本长度上限（如 JD<=8000 字）、单用户私有岗位配额上限与滑动窗口限流策略。"
+      },
+      {
+        "criterion": "防注入域隔离与权限校验",
+        "max_score": 5,
+        "guidance": "使用明确分隔符包裹用户 JD/检索上下文，绝不向模型暴露密钥或系统配置，私有岗位严格绑定会话 user_id 隔离。"
+      },
+      {
+        "criterion": "脱敏与错误对外收敛",
+        "max_score": 5,
+        "guidance": "日志与事件严禁记录完整 API Key、Bearer Token 与用户明文敏感字段；接口报错只返回脱敏错误码与可读中文提示。"
+      },
+      {
+        "criterion": "全链路结构化追踪字段",
+        "max_score": 5,
+        "guidance": "列出关联 ID（run_id/conversation_id）、检索命中切片、模型 provider/model、token 消耗、延迟与错误码等观测字段。"
+      }
+    ],
+    "explanation": "参考要点见《AI 应用可观测与安全防护》：限流与配额防刷爆、数据域隔离与最小权限防注入、全链路脱敏观测与错误收敛。",
+    "source_path": "knowledge/ai-application-engineer/observability-and-security.md",
+    "error_tags": null,
+    "review_status": "approved"
   }
 ]

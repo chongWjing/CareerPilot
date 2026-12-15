@@ -703,6 +703,69 @@ class ApiParsingTest {
         assertEquals(listOf("个性化引导问题 1"), ctx.suggestedPrompts)
     }
 
+    @Test
+    fun decodeCustomRoleAndJdMatchPayloads_parsesCustomFlagsAndGaps() {
+        val roles = decodeRoleList(
+            """
+            [
+              {"id": "ai-application-engineer", "name": "AI 应用开发工程师", "is_custom": false, "source_type": "official"},
+              {"id": "custom-abc123", "name": "Java 后端工程师", "is_custom": true, "source_type": "jd_import"}
+            ]
+            """.trimIndent(),
+        )
+        assertEquals(2, roles.size)
+        assertFalse(roles[0].isCustom)
+        assertEquals("official", roles[0].sourceType)
+        assertTrue(roles[1].isCustom)
+        assertEquals("jd_import", roles[1].sourceType)
+
+        val preview = decodeCustomRolePreview(
+            """
+            {
+              "role_name": "Java 后端开发工程师",
+              "summary": "高并发服务与分布式存储开发",
+              "jd_highlights": ["Spring Boot", "MySQL 索引调优"],
+              "skills": [
+                {"name": "并发编程与 JVM", "weight": 1.2, "target_mastery": 0.85, "rationale": "核心面试考点"}
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals("Java 后端开发工程师", preview.roleName)
+        assertEquals(2, preview.jdHighlights.size)
+        assertEquals(1, preview.skills.size)
+        assertEquals(0.85, preview.skills[0].targetMastery, 0.001)
+
+        val jdMatch = decodeJdMatchResult(
+            """
+            {
+              "role_id": "ai-application-engineer",
+              "role_name": "AI 应用开发工程师",
+              "overall_match_score": 78,
+              "summary": "检索基础较好，需重点补齐安全防护与流式容错",
+              "recommended_focus": "AI 应用可观测与安全防护",
+              "skill_gaps": [
+                {
+                  "skill_id": "ai-app-observability-security",
+                  "skill_name": "AI 应用可观测与安全防护",
+                  "current_score": 0.45,
+                  "target_mastery": 0.8,
+                  "jd_priority": "high",
+                  "matched_points": ["了解基础日志追踪"],
+                  "gap_points": ["补充提示词注入域隔离方案"]
+                }
+              ],
+              "plan": null
+            }
+            """.trimIndent(),
+        )
+        assertEquals(78, jdMatch.overallMatchScore)
+        assertEquals("AI 应用可观测与安全防护", jdMatch.recommendedFocus)
+        assertEquals(1, jdMatch.skillGaps.size)
+        assertEquals("high", jdMatch.skillGaps[0].jdPriority)
+        assertNull(jdMatch.plan)
+    }
+
     private fun readLineAscii(input: InputStream): String? {
         val out = ByteArrayOutputStream()
         while (true) {
