@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from app.config import has_embedding_key, load_settings
 from app.knowledge_search import BM25Engine, SearchSection
 from app.llm_client import embed_query, embed_texts
-from app.models import Chunk, Document
+from app.models import Chunk, Document, Role
 
 logger = logging.getLogger(__name__)
 
@@ -292,13 +292,14 @@ async def search_all_knowledge(
     embedder: Callable[[str], Awaitable[list[float]]] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
-    """Unfiltered active knowledge search used solely by cross-role leakage evaluation."""
+    """Unfiltered active knowledge search across official roles for cross-role leakage evaluation."""
     rows = [
         (chunk, document)
         for chunk, document in session.execute(
             select(Chunk, Document)
             .join(Document, Document.id == Chunk.document_id)
-            .where(Document.active.is_(True))
+            .join(Role, Role.id == Document.role_id)
+            .where(Document.active.is_(True), Role.owner_user_id.is_(None))
             .order_by(Chunk.id)
         ).all()
     ]
@@ -310,37 +311,3 @@ async def search_all_knowledge(
         embedder=embedder,
         transport=transport,
     )
-
-
-async def embed_document_chunks(
-    session: Session,
-    document_id: int,
-    *,
-    batch_size: int = 10,
-    transport: httpx.AsyncBaseTransport | None = None,
-) -> int:
-    """Compute and stage embeddings for chunks of one uploaded document."""
-    chunks = list(
-        session.scalars(
-            select(Chunk).where(Chunk.document_id == document_id).order_by(Chunk.id)
-        )
-    )
-    if not chunks or not has_embedding_key():
-        return sum(1 for chunk in chunks if chunk.embedding is not None)
-
-    cfg = load_settings()
-    pending = [
-        chunk
-        for chunk in chunks
-        if chunk.embedding is None or chunk.embedding_model != cfg.embedding_model
-    ]
-    step = max(1, int(batch_size))
-    for start in range(0, len(pending), step):
-        batch = pending[start : start + step]
-        inputs = [f"{chunk.heading}\n\n{chunk.text}"[:4000] for chunk in batch]
-        vectors = await embed_texts(inputs, batch_size=step, transport=transport)
-        for chunk, vec in zip(batch, vectors):
-            chunk.embedding = vec
-            chunk.embedding_model = cfg.embedding_model
-    session.flush()
-    return sum(1 for chunk in chunks if chunk.embedding is not None)

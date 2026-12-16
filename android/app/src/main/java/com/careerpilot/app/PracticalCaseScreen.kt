@@ -289,8 +289,8 @@ internal fun PracticalCaseScreen(
                     val time = formatShortTimestamp(item.submittedAt)
                     val (statusLabel, statusTone) = when (item.gradingMode) {
                         "rule_pending_review" -> "待人工复核" to BadgeTone.WARNING
+                        "llm", "llm_rubric", "llm_pending_review" -> "AI 初评 · 待人工复核" to BadgeTone.PRIMARY
                         "human_reviewed" -> "已完成人工复核" to BadgeTone.SUCCESS
-                        "llm_rubric" -> "AI Rubric 评分" to BadgeTone.PRIMARY
                         else -> caseGradingLabel(item.gradingMode) to BadgeTone.NEUTRAL
                     }
                     val scoreRatio = if (item.score != null && item.maxScore != null && item.maxScore > 0.0) {
@@ -631,9 +631,15 @@ private fun PracticalCaseResultSection(result: AttemptResult) {
                     )
                     val mode = result.gradingMode
                     if (!mode.isNullOrBlank()) {
+                        val badgeTone = when (mode) {
+                            "human_reviewed" -> BadgeTone.SUCCESS
+                            "llm", "llm_rubric", "llm_pending_review" -> BadgeTone.PRIMARY
+                            "rule_pending_review" -> BadgeTone.WARNING
+                            else -> BadgeTone.NEUTRAL
+                        }
                         StatusBadge(
                             caseGradingLabel(mode),
-                            if (mode == "rule_pending_review") BadgeTone.WARNING else BadgeTone.SUCCESS,
+                            badgeTone,
                             showDot = true,
                         )
                     }
@@ -658,7 +664,7 @@ private fun PracticalCaseResultSection(result: AttemptResult) {
         }
     }
 
-    if (result.gradingMode == "rule_pending_review") {
+    if (result.gradingMode in setOf("rule_pending_review", "llm", "llm_rubric", "llm_pending_review")) {
         SurfaceCard(
             modifier = Modifier.fillMaxWidth(),
             containerColor = cp.warningContainer,
@@ -666,7 +672,11 @@ private fun PracticalCaseResultSection(result: AttemptResult) {
             cornerRadius = 14.dp,
         ) {
             Text(
-                "当前为规则初评，可返回实战记录查看人工复核结果。",
+                if (result.gradingMode == "rule_pending_review") {
+                    "当前为规则初评，可返回实战记录查看人工复核结果。"
+                } else {
+                    "当前为 AI 初评，已同步至管理端复核队列供人工确认。"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = cp.onWarningContainer,
                 modifier = Modifier.padding(14.dp),
@@ -760,8 +770,8 @@ private fun PracticalCaseResultSection(result: AttemptResult) {
 
 private fun caseGradingLabel(mode: String?): String = when (mode) {
     "rule_pending_review" -> "规则初评 · 待人工复核"
+    "llm", "llm_rubric", "llm_pending_review" -> "AI 初评 · 待人工复核"
     "human_reviewed" -> "人工复核已完成"
-    "llm_rubric" -> "AI Rubric 评分"
     else -> "已提交"
 }
 

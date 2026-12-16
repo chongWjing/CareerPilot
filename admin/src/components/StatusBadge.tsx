@@ -15,6 +15,9 @@ const STATUS_META: Record<string, { label: string; tone: string }> = {
   not_run: { label: '尚未运行', tone: 'muted' },
 
   rule_pending_review: { label: '规则初评', tone: 'warning' },
+  llm: { label: 'AI 初评', tone: 'info' },
+  llm_rubric: { label: 'AI 初评', tone: 'info' },
+  llm_pending_review: { label: 'AI 初评', tone: 'info' },
   human_reviewed: { label: '人工复核', tone: 'success' },
   pending: { label: '待复核', tone: 'warning' },
   reviewed: { label: '已复核', tone: 'success' },

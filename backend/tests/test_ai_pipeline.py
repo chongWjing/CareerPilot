@@ -1120,7 +1120,12 @@ def test_tutor_sse_rag_citations_honest_refusal_and_409_idempotency(monkeypatch:
         _cleanup_roles([role_with_docs, role_empty], [skill_id, skill_empty])
 
 
-def test_eval_runner_metrics_leakage_and_review_comparison(tmp_path: Path) -> None:
+def test_eval_runner_metrics_leakage_and_review_comparison(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CAREERPILOT_OFFLINE_MODE", "0")
+    monkeypatch.setenv("EMBEDDING_MODEL", "text-embedding-v3")
     suffix = uuid4().hex[:8]
     role_pm = f"test-eval-pm-{suffix}"
     role_ev = f"test-eval-ev-{suffix}"

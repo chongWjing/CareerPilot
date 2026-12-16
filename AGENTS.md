@@ -1,14 +1,14 @@
 # CareerPilot 协作看板
 
-## 当前进度与接手顺序（2026-12-15 · Antigravity）
+## 当前进度与接手顺序（2026-12-16 · Antigravity）
 
-- **版本**　主目录 `E:\Androiddevw\CareerPilot` 的 `main` 已包含 CP-34 至 CP-40 全部实现与文档更新（`520e994` + 本轮 CP-39/CP-40 提交），并推送至 GitHub `origin/main`（本机工作区仅保留 `evaluation/results/` 两份未跟踪评测结果 JSON）。五个模块分支均落后于主目录，接手前先核对差异。
-- **实现进度**　CP-39（第三官方岗位 `ai-application-engineer`：4 项能力、4 篇知识材料 31 片段、8 道诊断题、16 道题库题及三端映射）与 CP-40（私有自定义岗位预览/生成/隔离/删除与 JD 导入匹配及加权七天重排、Android `CustomRoleJdScreen` 与解析单测）已完成代码实现与容器内全量测试。CP-32 留下的两岗答案键人工复查仍待完成。
+- **版本**　主目录 `E:\Androiddevw\CareerPilot` 的 `main` 最新提交为 `18182a6`（含 CP-34 至 CP-40，已推送 `origin/main`）。本轮审查修复（**CP-41**）与三岗位真实对照评测（**CP-42**）改动当前保留在本机工作区（连同 `evaluation/results/` 下两份历史评测 JSON）。五个模块分支均落后于主目录，接手前先核对差异。
+- **实现进度**　CP-39 至 CP-42 已全部落地：完成第三官方岗位 `ai-application-engineer`（含题库选项/长度拉平与 8 条评测查询）、CP-40 私有自定义岗位/JD 导入与全接口隔离加固、AI/规则实战案例初评与管理端人工复核打通，以及基于双真实 Key（`text-embedding-v4` + `deepseek-chat`）的全量检索与审核对照实验（刷新 [latest.json](evaluation/results/latest.json)）和 [README.md](README.md) 同步更新。
 - **接手顺序（下一步计划）**
-  - **P0（真机与真实 DeepSeek 端到端验收）**：连接 ADB 手机实测 CP-37 选天推荐、CP-38 窄屏/软键盘观感、CP-39 三岗位流程与 CP-40 自定义岗位/JD 导入页面；配置真实 `LLM_API_KEY` 实测 DeepSeek 自定义岗位生成、JD 匹配重排及多智能体/助教 SSE 链路。
-  - **P1（评测实验与 Release 验收）**：完成 CP-32 新答案键复查、将第三岗位加入检索评测集并运行真实 `eval_runner` 对照实验（BM25 vs 向量 vs 混合 RRF、单/多 Agent 对比）；校验正式服务器配置并打 Release APK。
-  - **P2（演示与答辩交付）**：管理端 3 岗位浏览器复检，录制双端完整闭环演示视频并整理答辩图表与材料。
-- **验证边界**　后端在 Docker `careerpilot-api-1` + `careerpilot-postgres-1` 验证：`alembic current` 为 `0008 (head)`，`question_seed` 导入 3 岗 48 题，`import_knowledge ai-application-engineer` 导入 4 篇 31 片段，`pytest` 21 项全过，实时 `http://127.0.0.1:8012/api/v1/roles` 返回 3 个官方岗位；其中 CP-40 测试通过离线模拟 LLM 验证契约与隔离，未执行带真实 `LLM_API_KEY` 的线上调用。Admin 构建与 Android 11 项单测/`lintDebug`/`assembleDebug`/v2 签名均已通过（无 ADB 设备，未真机实测）。
+  - **P0（真机现场验收与提交推送）**：连接 ADB 手机实测 CP-37 选天推荐、CP-38 窄屏/软键盘观感、CP-39 三岗位流程、CP-40 自定义岗位/JD 导入与 CP-41 AI 初评状态显示；确认工作区 CP-41/CP-42 改动后按需提交并推送 `main`。
+  - **P1（Release 验收与复查）**：完成 CP-32 新答案键人工复查；配置正式服务器 HTTPS 地址并补齐 Release 签名配置；如公网部署，补充 LLM 接口每用户频控与管理端 CSRF 防护。
+  - **P2（演示与答辩交付）**：管理端 3 岗位及新评测数据浏览器复检，录制双端完整闭环演示视频并整理答辩图表（可直接引用 `latest.json` 真实对照数据）。
+- **验证边界**　后端在 Docker `careerpilot-api-1` + `careerpilot-postgres-1` 启用真实 `LLM_API_KEY`（`deepseek-chat`）与 `EMBEDDING_API_KEY`（`text-embedding-v4`）完成实测：109 条知识切片全量向量化；`eval_runner`（28 题检索 + 9 题审核）跑通完整对照（混合 RRF Recall@5=0.9286 / nDCG@5=0.8104 / 跨岗泄漏率=0.0 vs 未过滤 0.3214；规则+语义审核准确率=1.0 vs 纯规则 0.4444）；`pytest` 22 项全过。React Admin `typecheck + build` 与 Android 11 项单测 / `lintDebug` / `assembleDebug` / v2 签名通过；当前无 ADB 设备，真机交互仍待补测。
 
 Codex 云端、CodexLocal、Muse、Antigravity、GPT（审查）和其他开发助手都从本页接手。用户本轮的要求优先。项目范围与技术路线见 [开发实施方案](开发实施方案.md)，接口与事件约定见 [架构规划](架构规划.md)，往轮成果与验证记录见 [交接记录](交接记录.md)。
 
@@ -65,6 +65,8 @@ Muse 可先领取 CP-14，CP-15 可另轮交付。其他助手可独立复核 CP
 
 | 编号 | 任务 | 状态 | 负责人 | 最新进度 |
 |---|---|---|---|---|
+| CP-41 | 审查缺陷修复：AI 案例复核闭环、隔离加固与题库拉平 | 完成 | Antigravity | 打通 LLM/规则案例初评与管理端人工复核队列（补齐 `feedback`/`comment` 双字段与状态徽标，LLM 判分移出 `FOR UPDATE` 锁）；封堵 `cases` / `sources` / `search/meta` / `tutor-context` / `conversations` 及管理端 5 处私有岗位越权/污染缺口；删除 `rag_hybrid.py` 重复函数并为自定义大纲自动生成向量；拉平 `ai-application-engineer` 12 道单选题选项（A/B/C/D 各 3 题，最长即答案 9/12→3/12）；新增回归用例并通过 `pytest` 22 项、Admin 构建与 Android 单测/Lint/APK/v2 签名。 |
+| CP-42 | 三岗位真实双 Key 对照评测与 README 同步 | 完成 | Antigravity | [eval_runner.py](backend/app/eval_runner.py) 与 [retrieval_eval_set.json](evaluation/retrieval_eval_set.json) 扩展第三岗位 8 条查询（共 28 条）；基于真实 `text-embedding-v4`（109 切片全量入库）与 `deepseek-chat` 重跑全量对照并刷新 [latest.json](evaluation/results/latest.json)（混合 RRF Recall@5=0.9286 / nDCG@5=0.8104 / 泄漏率=0.0；规则+语义审核准确率=1.0 vs 纯规则 0.4444）；同步刷新 [README.md](README.md)。 |
 | CP-39 | 新增第三官方岗位：AI 应用开发工程师 | 完成 | Antigravity | 新增 `ai-application-engineer` 岗位与 4 项能力、4 篇知识材料（31 片段）、8 道诊断题（选项均分 A/B/C/D）、16 道题库题（12 单选 + 4 实战案例），并更新 `diagnostic_api.py`/`question_seed.py`/Admin/Android 映射。已在容器内完成 `question_seed`（3 岗 48 题）、`import_knowledge`（4 篇）、`pytest` 与实时 `8012` `/api/v1/roles` 验证。 |
 | CP-40 | 私有自定义岗位与 JD 导入适配（DeepSeek） | 完成 | Antigravity | 新增迁移 [0008](backend/migrations/versions/0008_custom_roles_and_jd.py) 与 [custom_role_api.py](backend/app/custom_role_api.py)，支持私有岗位预览（`POST /api/v1/me/custom-roles/preview`）、创建 8 题+2 案例+免责标注大纲（上限 5 岗）、删除保护（409/204）与 JD 匹配加权七天重排（`POST /api/v1/me/jd-match` + `plan_api.py` `priority_boosts`），严控账号与管理端隔离；Android 端新增 [CustomRoleJdScreen.kt](android/app/src/main/java/com/careerpilot/app/CustomRoleJdScreen.kt) 与 `ApiParsingTest`（11 项全过）。后端 21 项 `pytest`（离线模拟 LLM）与三端构建通过；真机与真实 `LLM_API_KEY` 线上调用待补。 |
 | CP-36 | 管理端实战评分修复 | 完成 | Antigravity | 已实现会话级评分草稿暂存（A→B→A/筛选/切页签保留、放弃草稿与退出/401/403 清理）、`parseCriterionScore` 统一校验（越界分值不计入 `liveTotal` 并禁用提交）及动态计算吸顶栏高度的滚动定位（360/390 窄屏待复核/已复核标题与关闭按钮无遮挡）。已通过 Playwright 模拟断言及 18012 实时后端冒烟。 |
@@ -184,3 +186,4 @@ Muse 可先领取 CP-14，CP-15 可另轮交付。其他助手可独立复核 CP
 - 2026-12-14 · CodexLocal → 后续接手者 · CP-36 至 CP-38 · 已将双端审查拆分为管理端修复、Android 行为核对和独立审美专项。当前只完成审查和登记，未修改业务代码。请按 [交接记录](交接记录.md) 的复现步骤验收，并分别记录模拟数据、真实接口和设备测试结果。
 - 2026-12-14 · Antigravity → 后续接手者 · CP-36 至 CP-38 · 已完成管理端复核草稿/越界校验/窄屏定位（CP-36）、Android 选天推荐对齐与单测（CP-37）及双端信息层级/首屏审美优化（CP-38）。全部改动仍保留在 E 盘本机工作区（未 commit、未 push）；管理端已通过 Playwright 模拟全流程断言、1366/390/360 截图对照及 18012 实时冒烟，Android 10 项单测、Lint、APK 与 v2 签名通过（无 ADB 设备，真机交互待补）。详情见 [交接记录](交接记录.md)。
 - 2026-12-15 · Antigravity → 后续接手者 · CP-39 / CP-40 · `520e994` 已把 CP-34..CP-38 合入本地 `main`（未推送）；本轮完成第三官方岗位 `ai-application-engineer`（CP-39）与私有自定义岗位/JD 导入重排（CP-40）全栈实现。Docker 容器重建后已验证 `0008` 迁移、`question_seed`（3 岗 48 题）、`import_knowledge ai-application-engineer`（4 篇 31 片段）、`pytest` 21 项全过与 `8012` `/api/v1/roles` 返回 3 岗；Admin 构建与 Android 11 项单测/Lint/APK/v2 签名均通过（真机点击与真实 `LLM_API_KEY` 线上调用待补）。CP-39/CP-40 暂留工作区待确认提交。
+- 2026-12-16 · Antigravity → 后续接手者 · CP-41 / CP-42 · 已完成全库代码审查出的 P0/P1 修复（CP-41）及启用 Qwen + DeepSeek 双真实 Key 后的 3 岗位全量对照评测（CP-42）：`pytest` 22 项全过、`latest.json` 已刷新（28 题检索混合 RRF Recall@5=0.9286 / nDCG@5=0.8104 / 泄漏=0.0；9 题审核 rule+semantic 准确率=1.0），`README.md` 已对齐最新架构。改动留在工作区待确认提交/推送，详情见 [交接记录](交接记录.md)。

@@ -26,7 +26,7 @@ from app.agent_runtime import (
 )
 from app.config import load_settings
 from app.database import engine
-from app.learner_api import CurrentSession, DatabaseSession
+from app.learner_api import CurrentSession, DatabaseSession, OptionalSession
 from app.models import (
     AgentEvent,
     AgentRun,
@@ -368,16 +368,23 @@ def get_resource(resource_id: UUID, session: DatabaseSession, login: CurrentSess
 def get_source_chunk(
     chunk_id: int,
     session: DatabaseSession,
-    _login: CurrentSession,
+    login: CurrentSession,
 ) -> dict[str, Any]:
     row = session.execute(
-        select(Chunk, Document)
+        select(Chunk, Document, Role)
         .join(Document, Document.id == Chunk.document_id)
+        .join(Role, Role.id == Document.role_id)
         .where(Chunk.id == chunk_id)
     ).first()
     if row is None:
         raise HTTPException(404, "来源片段不存在")
-    chunk, document = row
+    chunk, document, role = row
+    if (
+        role.owner_user_id is not None
+        and role.owner_user_id != login.user_id
+        and not _is_admin(session, login.user_id)
+    ):
+        raise HTTPException(404, "来源片段不存在")
     return {
         "chunk_id": chunk.id,
         "document_id": document.id,
@@ -396,6 +403,7 @@ def get_source_chunk(
 async def search_knowledge_meta(
     role_id: str,
     session: DatabaseSession,
+    login_session: OptionalSession,
     q: Annotated[str, Query(min_length=1, max_length=100)],
     limit: Annotated[int, Query(ge=1, le=20)] = 5,
     mode: Literal["auto", "lexical", "semantic", "hybrid"] = "auto",
@@ -403,6 +411,10 @@ async def search_knowledge_meta(
     phrase = q.strip()
     if not phrase:
         raise HTTPException(422, {"code": "empty_query", "message": "请输入关键词"})
-    if session.get(Role, role_id) is None:
+    role = session.get(Role, role_id)
+    if role is None or (
+        role.owner_user_id is not None
+        and (login_session is None or role.owner_user_id != login_session.user_id)
+    ):
         raise HTTPException(404, {"code": "role_not_found", "message": "岗位不存在"})
     return await search_role_knowledge(session, role_id, phrase, limit=limit, mode=mode)

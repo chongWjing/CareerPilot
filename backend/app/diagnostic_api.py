@@ -305,13 +305,28 @@ def submit_attempt(
     login: CurrentSession,
     idempotency_key: IdempotencyKey,
 ) -> dict:
-    attempt = owned_attempt(session, login.user_id, attempt_id, lock=True)
+    user_id = login.user_id
+    precomputed_grade: dict | None = None
+    pre_attempt = owned_attempt(session, user_id, attempt_id, lock=False)
+    if pre_attempt.submitted_at is None and pre_attempt.kind == "practical_case" and pre_attempt.questions:
+        pre_profile = session.get(LearningProfile, user_id)
+        if pre_profile is not None and pre_profile.role_id == pre_attempt.role_id:
+            question = pre_attempt.questions[0]
+            submission_text = str(payload.answers.get(question["id"]) or "").strip()
+            if set(payload.answers.keys()) == {question["id"]} and submission_text:
+                # Run external LLM grading before acquiring FOR UPDATE row locks.
+                from app.quiz_api import _try_llm_practical_case_grade
+
+                session.rollback()
+                precomputed_grade = _try_llm_practical_case_grade(question, submission_text)
+
+    attempt = owned_attempt(session, user_id, attempt_id, lock=True)
     if attempt.submitted_at:
         if attempt.submit_key != idempotency_key or attempt.answers != payload.answers:
             raise HTTPException(409, "该测验已经提交")
         return attempt_view(attempt)
 
-    profile = session.get(LearningProfile, login.user_id, with_for_update=True)
+    profile = session.get(LearningProfile, user_id, with_for_update=True)
     if profile is None or profile.role_id != attempt.role_id:
         raise HTTPException(409, "目标岗位已变化，请重新开始诊断")
 
@@ -363,6 +378,7 @@ def submit_attempt(
             profile=profile,
             idempotency_key=idempotency_key,
             answers=payload.answers,
+            precomputed_grade=precomputed_grade,
         )
 
     response = attempt_view(attempt)

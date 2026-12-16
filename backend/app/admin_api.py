@@ -256,10 +256,12 @@ def admin_list_roles(session: DatabaseSession, _admin: AdminUser) -> dict:
     pending_case_review_counts = dict(
         session.execute(
             select(DiagnosticAttempt.role_id, func.count(DiagnosticAttempt.id))
+            .join(Role, Role.id == DiagnosticAttempt.role_id)
             .where(
+                Role.owner_user_id.is_(None),
                 DiagnosticAttempt.kind == "practical_case",
                 DiagnosticAttempt.submitted_at.is_not(None),
-                DiagnosticAttempt.result["grading_mode"].as_string() == "rule_pending_review",
+                DiagnosticAttempt.result["grading_mode"].as_string().in_(_PENDING_CASE_REVIEW_MODES),
             )
             .group_by(DiagnosticAttempt.role_id)
         ).all()
@@ -333,7 +335,9 @@ def admin_list_documents(
             func.count(Chunk.id).label("chunk_count"),
             func.count(Chunk.embedding).label("vectorized_count"),
         )
+        .join(Role, Role.id == Document.role_id)
         .outerjoin(Chunk, Chunk.document_id == Document.id)
+        .where(Role.owner_user_id.is_(None))
         .group_by(Document.id)
     )
     if clean_role:
@@ -362,7 +366,7 @@ def admin_list_imports(
     offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> dict:
     clean_role = (role_id or "").strip()
-    query = select(ImportBatch)
+    query = select(ImportBatch).join(Role, Role.id == ImportBatch.role_id).where(Role.owner_user_id.is_(None))
     if clean_role:
         query = query.where(ImportBatch.role_id == clean_role)
 
@@ -640,7 +644,12 @@ def admin_list_questions(
     limit: Annotated[int | None, Query(ge=1, le=500)] = None,
     offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> dict:
-    query = select(Question, Skill.name).join(Skill, Skill.id == Question.skill_id)
+    query = (
+        select(Question, Skill.name)
+        .join(Skill, Skill.id == Question.skill_id)
+        .join(Role, Role.id == Question.role_id)
+        .where(Role.owner_user_id.is_(None))
+    )
     if (clean_role := (role_id or "").strip()):
         query = query.where(Question.role_id == clean_role)
     if (clean_type := (question_type or "").strip()):
@@ -841,9 +850,11 @@ def admin_list_runs(
 ) -> dict:
     query = (
         select(AgentRun, User.email, TrainingTask.title, LearningResource)
+        .join(Role, Role.id == AgentRun.role_id)
         .outerjoin(User, User.id == AgentRun.user_id)
         .outerjoin(TrainingTask, TrainingTask.id == AgentRun.task_id)
         .outerjoin(LearningResource, LearningResource.run_id == AgentRun.id)
+        .where(Role.owner_user_id.is_(None))
     )
     if (clean_role := (role_id or "").strip()):
         query = query.where(AgentRun.role_id == clean_role)
@@ -969,6 +980,9 @@ def _case_review_item(attempt: DiagnosticAttempt) -> dict:
     }
 
 
+_PENDING_CASE_REVIEW_MODES = ("rule_pending_review", "llm", "llm_rubric", "llm_pending_review")
+
+
 @router.get("/case-submissions")
 def admin_case_submissions(
     session: DatabaseSession,
@@ -977,12 +991,21 @@ def admin_case_submissions(
     role_id: str | None = None,
     offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
 ) -> dict:
-    mode = "rule_pending_review" if status == "pending" else "human_reviewed"
     page_size = 20
-    query = select(DiagnosticAttempt).where(
-        DiagnosticAttempt.kind == "practical_case",
-        DiagnosticAttempt.submitted_at.is_not(None),
-        DiagnosticAttempt.result["grading_mode"].as_string() == mode,
+    mode_filter = (
+        DiagnosticAttempt.result["grading_mode"].as_string().in_(_PENDING_CASE_REVIEW_MODES)
+        if status == "pending"
+        else DiagnosticAttempt.result["grading_mode"].as_string() == "human_reviewed"
+    )
+    query = (
+        select(DiagnosticAttempt)
+        .join(Role, Role.id == DiagnosticAttempt.role_id)
+        .where(
+            Role.owner_user_id.is_(None),
+            DiagnosticAttempt.kind == "practical_case",
+            DiagnosticAttempt.submitted_at.is_not(None),
+            mode_filter,
+        )
     )
     if (clean_role := (role_id or "").strip()):
         query = query.where(DiagnosticAttempt.role_id == clean_role)
@@ -1011,8 +1034,11 @@ def admin_review_case(
     ).with_for_update())
     if attempt is None or not attempt.result:
         raise HTTPException(404, "实战提交不存在")
+    role = session.get(Role, attempt.role_id)
+    if role is not None and role.owner_user_id is not None:
+        raise HTTPException(404, "实战提交不存在")
     original = attempt.result
-    if original.get("grading_mode") != "rule_pending_review":
+    if original.get("grading_mode") not in _PENDING_CASE_REVIEW_MODES:
         raise HTTPException(409, "该提交不在待复核状态")
     provisional = original.get("rubric_breakdown") or []
     if len(provisional) != len(payload.scores):

@@ -742,7 +742,7 @@ export interface CaseSubmission {
   };
 }
 
-export function fetchCaseSubmissions(
+export async function fetchCaseSubmissions(
   status: 'pending' | 'reviewed',
   offset: number,
   signal: AbortSignal,
@@ -750,9 +750,23 @@ export function fetchCaseSubmissions(
 ) {
   const query = new URLSearchParams({ status, offset: String(offset) });
   if (roleId?.trim()) query.set('role_id', roleId.trim());
-  return apiRequest<{ items: CaseSubmission[]; has_more: boolean }>(
+  const data = await apiRequest<{ items: CaseSubmission[]; has_more: boolean }>(
     `/api/v1/admin/case-submissions?${query}`, { signal },
   );
+  return {
+    ...data,
+    items: (data.items ?? []).map((item) => ({
+      ...item,
+      result: {
+        ...item.result,
+        rubric_breakdown: (item.result?.rubric_breakdown ?? []).map((row) => {
+          const rec = row as Record<string, unknown>;
+          const feedback = asString(rec.feedback).trim() || asString(rec.comment).trim();
+          return { ...row, feedback };
+        }),
+      },
+    })),
+  };
 }
 
 export function submitCaseReview(id: string, scores: Array<{ score: number; feedback: string }>, note: string) {

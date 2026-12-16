@@ -2200,3 +2200,257 @@ def test_custom_role_preview_create_isolation_and_jd_match(monkeypatch) -> None:
                 session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
                 session.execute(delete(User).where(User.id.in_(created_user_ids)))
             session.commit()
+
+
+def test_cp41_llm_case_admin_review_and_custom_role_isolation(monkeypatch) -> None:
+    from app import agent_runtime, custom_role_api
+    from app.main import app as real_app
+    from app.models import Role, RoleSkill, Skill, SkillMastery
+
+    created_user_ids: list[UUID] = []
+    created_role_ids: list[str] = []
+
+    with Session(engine) as session:
+        seed_roles_with_session(session)
+        seed_questions(session)
+        ensure_bootstrap_admin(session)
+        session.commit()
+
+    class _MockCustomLLM:
+        async def chat_structured(self, messages, **_kwargs):
+            return {
+                "mcqs": [],
+                "cases": [],
+                "outline_sections": [
+                    {"heading": "高并发缓存设计", "content": "聚焦多级缓存、热点 Key 打散与延迟双删策略。"}
+                ],
+            }
+
+    try:
+        with TestClient(real_app) as client:
+            email_a = f"cp41_a_{uuid4().hex[:8]}@example.com"
+            email_b = f"cp41_b_{uuid4().hex[:8]}@example.com"
+            reg_a = client.post("/api/v1/auth/register", json={"email": email_a, "password": "Cp41UserAPass!"})
+            reg_b = client.post("/api/v1/auth/register", json={"email": email_b, "password": "Cp41UserBPass!"})
+            assert reg_a.status_code == 201 and reg_b.status_code == 201
+            headers_a = {"Authorization": f"Bearer {reg_a.json()['access_token']}"}
+            headers_b = {"Authorization": f"Bearer {reg_b.json()['access_token']}"}
+            with Session(engine) as session:
+                for em in (email_a, email_b):
+                    u = session.scalar(select(User).where(User.email == em))
+                    assert u is not None
+                    created_user_ids.append(u.id)
+
+            # 1. LLM practical_case enters Admin review queue with feedback and avoids double mastery
+            assert (
+                client.put(
+                    "/api/v1/me/profile",
+                    headers=headers_a,
+                    json={
+                        "role_id": "ai-product-manager",
+                        "level": "intermediate",
+                        "goal": "联调 LLM 初评与管理端人工复核",
+                        "daily_minutes": 30,
+                        "preferences": "",
+                    },
+                ).status_code
+                == 200
+            )
+            cases_resp = client.get("/api/v1/cases", headers=headers_a)
+            assert cases_resp.status_code == 200
+            case_item = cases_resp.json()["items"][0]
+            att_resp = client.post(
+                "/api/v1/attempts",
+                headers={**headers_a, "Idempotency-Key": str(uuid4())},
+                json={"kind": "practical_case", "question_id": case_item["id"]},
+            )
+            assert att_resp.status_code == 201, att_resp.text
+            attempt_id = att_resp.json()["id"]
+
+            async def _fake_llm_case_grade(*, question, answer_text, rubric):
+                breakdown = [
+                    {
+                        "criterion": row["criterion"],
+                        "score": max(1, int(row["max_score"]) - 1),
+                        "max_score": int(row["max_score"]),
+                        "comment": f"AI 针对「{row['criterion']}」给出初评建议",
+                    }
+                    for row in rubric
+                ]
+                return {
+                    "rubric_breakdown": breakdown,
+                    "total_score": sum(item["score"] for item in breakdown),
+                    "max_score": sum(item["max_score"] for item in breakdown),
+                    "suggestions": ["补充定量灰度门槛"],
+                    "grading_mode": "llm",
+                }
+
+            monkeypatch.setenv("CAREERPILOT_OFFLINE_MODE", "0")
+            monkeypatch.setenv("LLM_API_KEY", "test-llm-key")
+            monkeypatch.setattr(agent_runtime, "grade_practical_case", _fake_llm_case_grade)
+
+            sub_resp = client.post(
+                f"/api/v1/attempts/{attempt_id}/submit",
+                headers={**headers_a, "Idempotency-Key": str(uuid4())},
+                json={"answers": {case_item["id"]: "给出需求拆解、检索验证门槛与人工兜底流程。"}},
+            )
+            assert sub_resp.status_code == 200, sub_resp.text
+            sub_result = sub_resp.json()["result"]
+            assert sub_result["grading_mode"] == "llm"
+            assert sub_result["mastery_pending"] is False
+            assert sub_result["rubric_breakdown"][0]["feedback"].startswith("AI 针对")
+
+            admin_login = client.post(
+                "/api/v1/admin/auth/login",
+                json={"email": load_settings().admin_email, "password": load_settings().admin_password},
+            )
+            assert admin_login.status_code == 200
+            admin_roles = client.get("/api/v1/admin/roles").json()["items"]
+            apm_role = next(r for r in admin_roles if r["id"] == "ai-product-manager")
+            assert apm_role["pending_case_review_count"] >= 1
+
+            pending_list = client.get(
+                "/api/v1/admin/case-submissions",
+                params={"status": "pending", "role_id": "ai-product-manager"},
+            )
+            assert pending_list.status_code == 200
+            pending_item = next(
+                row for row in pending_list.json()["items"] if row["id"] == attempt_id
+            )
+            assert pending_item["result"]["rubric_breakdown"][0]["feedback"].startswith("AI 针对")
+
+            review_scores = [
+                {"score": int(row["max_score"]), "feedback": f"人工复核确认：{row['criterion']}"}
+                for row in pending_item["result"]["rubric_breakdown"]
+            ]
+            reviewed = client.post(
+                f"/api/v1/admin/case-submissions/{attempt_id}/review",
+                json={"scores": review_scores, "note": "AI 初评准确，人工复核确认通过。"},
+            )
+            assert reviewed.status_code == 200, reviewed.text
+            assert reviewed.json()["result"]["grading_mode"] == "human_reviewed"
+            assert reviewed.json()["result"]["mastery_pending"] is False
+
+            with Session(engine) as session:
+                mastery_row = session.scalar(
+                    select(SkillMastery).where(
+                        SkillMastery.user_id == created_user_ids[0],
+                        SkillMastery.role_id == "ai-product-manager",
+                        SkillMastery.skill_id == case_item["skill_id"],
+                    )
+                )
+                assert mastery_row is not None
+                assert mastery_row.sample_count == 1
+
+            # 2. Private custom role auto-embedding + full endpoint & admin isolation
+            embedded_doc_ids: list[int] = []
+
+            async def _fake_embed_doc(db_session, doc_id: int, **_kwargs) -> int:
+                embedded_doc_ids.append(doc_id)
+                return 1
+
+            monkeypatch.setenv("EMBEDDING_API_KEY", "test-emb-key")
+            monkeypatch.setattr(custom_role_api, "_get_llm_client", lambda: _MockCustomLLM())
+            monkeypatch.setattr(custom_role_api, "embed_document_chunks", _fake_embed_doc)
+
+            create_resp = client.post(
+                "/api/v1/me/custom-roles",
+                headers=headers_a,
+                json={
+                    "role_name": "高并发架构师",
+                    "jd_text": "负责多级缓存架构与分布式限流治理。",
+                    "skills": [
+                        {"name": "高并发缓存设计", "weight": 1.1, "target_mastery": 0.85, "rationale": "核心考察"},
+                        {"name": "分布式限流治理", "weight": 1.0, "target_mastery": 0.8, "rationale": "稳定性"},
+                        {"name": "数据库调优", "weight": 1.0, "target_mastery": 0.8, "rationale": "慢查询"},
+                        {"name": "线上排障", "weight": 0.9, "target_mastery": 0.75, "rationale": "可观测"},
+                    ],
+                    "switch_profile": False,
+                },
+            )
+            assert create_resp.status_code == 201, create_resp.text
+            custom_role_id = create_resp.json()["role"]["id"]
+            created_role_ids.append(custom_role_id)
+            assert len(embedded_doc_ids) == 1
+
+            with Session(engine) as session:
+                custom_chunk_id = session.scalar(
+                    select(Chunk.id)
+                    .join(Document, Document.id == Chunk.document_id)
+                    .where(Document.role_id == custom_role_id)
+                    .limit(1)
+                )
+                assert custom_chunk_id is not None
+
+            # User B (without profile) cannot see User A's custom role across any endpoint
+            b_cases = client.get("/api/v1/cases", headers=headers_b)
+            assert b_cases.status_code == 200
+            assert all(item["role_id"] != custom_role_id for item in b_cases.json()["items"])
+            assert client.get(f"/api/v1/cases?role_id={custom_role_id}", headers=headers_b).status_code == 404
+            assert client.get(f"/api/v1/sources/{custom_chunk_id}", headers=headers_b).status_code == 404
+            assert (
+                client.get(
+                    f"/api/v1/roles/{custom_role_id}/knowledge/search/meta",
+                    headers=headers_b,
+                    params={"q": "缓存"},
+                ).status_code
+                == 404
+            )
+            assert (
+                client.get(f"/api/v1/me/tutor-context?role_id={custom_role_id}", headers=headers_b).status_code
+                == 404
+            )
+            assert (
+                client.post(
+                    "/api/v1/conversations",
+                    headers=headers_b,
+                    json={"role_id": custom_role_id, "title": "越权探测"},
+                ).status_code
+                == 404
+            )
+
+            # User A (owner) can query source chunk, meta search, and open conversation
+            assert client.get(f"/api/v1/sources/{custom_chunk_id}", headers=headers_a).status_code == 200
+            assert (
+                client.get(
+                    f"/api/v1/roles/{custom_role_id}/knowledge/search/meta",
+                    headers=headers_a,
+                    params={"q": "缓存"},
+                ).status_code
+                == 200
+            )
+            assert (
+                client.post(
+                    "/api/v1/conversations",
+                    headers=headers_a,
+                    json={"role_id": custom_role_id, "title": "本人学习"},
+                ).status_code
+                == 201
+            )
+
+            # Admin endpoints exclude private custom roles
+            admin_docs = client.get("/api/v1/admin/documents").json()["items"]
+            admin_questions = client.get("/api/v1/admin/questions").json()["items"]
+            assert all(d["role_id"] != custom_role_id for d in admin_docs)
+            assert all(q["role_id"] != custom_role_id for q in admin_questions)
+    finally:
+        with Session(engine) as session:
+            from app.models import Conversation, ConversationMessage
+
+            for rid in created_role_ids:
+                conv_ids = select(Conversation.id).where(Conversation.role_id == rid)
+                session.execute(
+                    delete(ConversationMessage).where(ConversationMessage.conversation_id.in_(conv_ids))
+                )
+                session.execute(delete(Conversation).where(Conversation.role_id == rid))
+                doc_ids = select(Document.id).where(Document.role_id == rid)
+                session.execute(delete(Chunk).where(Chunk.document_id.in_(doc_ids)))
+                session.execute(delete(Document).where(Document.role_id == rid))
+                session.execute(delete(Question).where(Question.role_id == rid))
+                session.execute(delete(RoleSkill).where(RoleSkill.role_id == rid))
+                session.execute(delete(Skill).where(Skill.id.like(f"{rid}-%")))
+                session.execute(delete(Role).where(Role.id == rid))
+            if created_user_ids:
+                session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            session.commit()

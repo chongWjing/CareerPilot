@@ -31,6 +31,7 @@ from app.rag_hybrid import search_all_knowledge, search_role_knowledge
 _ROLE_NAME_MAP = {
     "AI 产品经理": "ai-product-manager",
     "大模型评测工程师": "llm-evaluation-engineer",
+    "AI 应用开发工程师": "ai-application-engineer",
 }
 _DRAFT_SECTION_RE = re.compile(r"^###\s+(R-\d+)\s+(.+?)\s*$")
 _DRAFT_REL_LINE_RE = re.compile(

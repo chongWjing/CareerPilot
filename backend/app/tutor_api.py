@@ -357,7 +357,8 @@ def get_tutor_context(
     target_role = (role_id or "").strip() or (profile.role_id if profile is not None else "")
     if not target_role:
         raise HTTPException(409, "请先选择岗位或保存学习画像")
-    if session.get(Role, target_role) is None:
+    role = session.get(Role, target_role)
+    if role is None or (role.owner_user_id is not None and role.owner_user_id != login.user_id):
         raise HTTPException(404, "岗位不存在")
 
     ctx = _build_learner_memory_context(
@@ -388,7 +389,8 @@ def create_conversation(
         if profile is None:
             raise HTTPException(409, "请先选择岗位或保存学习画像")
         role_id = profile.role_id
-    elif session.get(Role, role_id) is None:
+    role = session.get(Role, role_id)
+    if role is None or (role.owner_user_id is not None and role.owner_user_id != login.user_id):
         raise HTTPException(404, "岗位不存在")
 
     now = datetime.now(UTC)

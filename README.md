@@ -1,6 +1,6 @@
 # CareerPilot
 
-CareerPilot 是基于 RAG 与多智能体协作的个性化岗位训练 APP 毕设项目。已完成「AI 产品经理」与「大模型评测工程师」双岗位能力树、资料库、诊断与训练题库、岗位实战案例、混合检索与多智能体工作流、AI 流式助教、5 入口 Android 学员端及 5 标签 React 管理工作台。
+CareerPilot 是基于混合 RAG 与多智能体协作的个性化岗位实战训练 APP 毕设项目。已完成「AI 产品经理」「大模型评测工程师」「AI 应用开发工程师」三官方岗位能力树与知识库（12 篇材料）、诊断与实战题库（48 题）、私有自定义岗位与招聘 JD 导入重排（DeepSeek）、混合检索（BM25 + `text-embedding-v4` + RRF）、多智能体工作流、FSRS 错题间隔复训、三层助教记忆流式问答、5 入口 Android 学员端及 React 管理与审核工作台。
 
 ## 启动后端与初始化数据
 
@@ -11,11 +11,12 @@ docker compose up -d --build --wait
 docker compose exec api python -m app.question_seed
 docker compose exec api python -m app.import_knowledge ai-product-manager
 docker compose exec api python -m app.import_knowledge llm-evaluation-engineer
+docker compose exec api python -m app.import_knowledge ai-application-engineer
 curl --fail http://127.0.0.1:8012/api/v1/health/ready
 curl --fail http://127.0.0.1:8012/api/v1/roles/ai-product-manager/skills
 ```
 
-容器启动时执行 Alembic 迁移（当前 `0006`）。`python -m app.question_seed` 会幂等导入双岗位（`roles.json`）、32 道训练与实战案例题库（`question_bank.json`）以及默认管理员账号。若已在 `.env` 配置 `EMBEDDING_API_KEY`，可继续执行向量化与评测：
+容器启动时执行 Alembic 迁移（当前 `0008`）。`python -m app.question_seed` 会幂等导入三官方岗位（`roles.json`）、48 道训练与实战案例题库（`question_bank.json`）以及默认管理员账号。若已在 `.env` 配置 `LLM_API_KEY` 与 `EMBEDDING_API_KEY`，可继续执行向量化（写入 `Chunk.embedding`）与真实对照评测（输出至 `evaluation/results/latest.json`）：
 
 ```sh
 docker compose exec api python -m app.embed_knowledge
@@ -40,9 +41,15 @@ API 文档在 `http://127.0.0.1:8012/docs`。如果 Cloud 中的 Docker 构建�
 
 ## 实战作答与人工复核
 
-学员在 Android 的「训练 → 岗位实战任务」提交作答。规则初评提供即时反馈，新作答的初评分暂不计入能力画像。管理员在「题库 → 实战作答复核」打开待处理作答，按评分标准逐项给分、填写反馈并提交正式成绩。学员在同一入口的「我的实战记录」可以查看分项评语和更新后的计划。
+学员在 Android 的「训练 → 岗位实战任务」提交作答。配置 `LLM_API_KEY` 时由大模型给出 Rubric 分项 AI 初评（未配置时退化为确定性规则初评），同时进入管理端「实战作答复核」待复核队列。管理员按评分标准逐项确认或调整给分、填写反馈并提交正式成绩。学员在同一入口的「我的实战记录」可以查看分项评语和更新后的计划。
 
-旧版已经用规则初评更新掌握度的作答也可以复核，正式分会显示在记录中，历史掌握度不会重复计入。
+对于已按初评计入掌握度的记录，人工复核后正式成绩会覆盖展示，且系统按 `mastery_pending` 状态避免重复计算掌握度。
+
+## 自定义岗位与招聘 JD 匹配（DeepSeek）
+
+在 Android「我的」入口中支持两类个性化入口（需配置 `LLM_API_KEY`，无密钥时诚实返回 `503`）：
+- **新建自定义岗位**：输入目标岗位名称或粘贴招聘 JD，先预览 4 项能力维度与权重，确认后自动生成 8 道诊断单选、2 道 20 分制实战案例及带「非官方核对教材」标注的学习大纲切片（若配置了 `EMBEDDING_API_KEY` 会同步生成向量），按登录账号严格隔离（每位学员上限 5 个，仅本人可见、可删）。
+- **招聘 JD 导入匹配**：针对任意已授权岗位粘贴目标 JD，输出匹配度评分、重点攻克方向与各能力差距，并可一键按 JD 优先级加权生成新版 7 天训练计划。
 
 ## 导入并检索主岗位资料
 

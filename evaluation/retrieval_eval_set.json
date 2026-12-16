@@ -554,5 +554,209 @@
       }
     ],
     "rationale": "跨岗混淆：目标岗位为 llm-evaluation-engineer；ai-product-manager 讨论的变更单变量纪律与第三方模型系统风险属于跨岗干扰。"
+  },
+  {
+    "id": "R-21",
+    "category": "direct_term",
+    "query": "混合检索中的 RRF 融合排序公式和常数 k=60 有什么作用",
+    "target_role_id": "ai-application-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-application-engineer/rag-engineering.md",
+        "heading": "混合检索与 RRF 融合排序",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-application-engineer/rag-engineering.md",
+        "heading": "虚构案例：星海工单知识检索改造",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+        "heading": "把能力边界和不确定性呈现出来"
+      }
+    ],
+    "rationale": "术语直查：直接给出 RRF 公式 1/(60+rank) 与 k=60 平滑机制判 2 分；案例应用作为 1 分补充。"
+  },
+  {
+    "id": "R-22",
+    "category": "paraphrase",
+    "query": "技术文档切片时总把代码块拦腰截断，文档更新后老版本又污染检索，该怎么治",
+    "target_role_id": "ai-application-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-application-engineer/rag-engineering.md",
+        "heading": "清洗、版本化与结构化切片",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-application-engineer/rag-engineering.md",
+        "heading": "常见误区",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/requirements-discovery.md",
+        "heading": "示意场景：知识库助理回答入职问题"
+      }
+    ],
+    "rationale": "同义改写：围绕 Markdown 标题与围栏代码块边界切分及 content_sha256 / active 版本停用策略，主章节判 2 分。"
+  },
+  {
+    "id": "R-23",
+    "category": "direct_term",
+    "query": "多智能体返工 rework 上限怎么设，超过后如何处理",
+    "target_role_id": "ai-application-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-application-engineer/agent-orchestration.md",
+        "heading": "显式状态机、返工与人机协同",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-application-engineer/agent-orchestration.md",
+        "heading": "虚构案例：星海售后工单分诊助手",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/human-and-model-judge-calibration.md",
+        "heading": "先校准人工标注"
+      }
+    ],
+    "rationale": "术语直查：显式状态机、返工次数上限（如 2 次）与失败终止/人工协同接管规则判 2 分。"
+  },
+  {
+    "id": "R-24",
+    "category": "paraphrase",
+    "query": "模型调用外部工具老把参数类型填错或者越权写库，怎么从接口契约上卡住",
+    "target_role_id": "ai-application-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-application-engineer/agent-orchestration.md",
+        "heading": "工具契约（Schema）与参数校验",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-application-engineer/agent-orchestration.md",
+        "heading": "工作流与自主智能体的选型边界",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "heading": "上线门槛与持续监测"
+      }
+    ],
+    "rationale": "同义改写：聚焦工具 JSON Schema 强校验、写操作确认与重试约束，主章节判 2 分。"
+  },
+  {
+    "id": "R-25",
+    "category": "direct_term",
+    "query": "SSE 断线重连如何基于 Last-Event-ID 实现不丢事件的续播与对账",
+    "target_role_id": "ai-application-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-application-engineer/api-and-streaming.md",
+        "heading": "断线续播（`Last-Event-ID`）与状态对账",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-application-engineer/api-and-streaming.md",
+        "heading": "虚构案例：星海长任务流式生成与断流续播",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/ai-feature-design.md",
+        "heading": "失败与降级设计"
+      }
+    ],
+    "rationale": "术语直查：直接讲解 Last-Event-ID 游标重放、数据库持久化事件及客户端对账流程。"
+  },
+  {
+    "id": "R-26",
+    "category": "paraphrase",
+    "query": "用户网络卡顿连续点两次提交怎么防止重复扣费或建两条记录，遇到 401 和 429 该怎么分别处理",
+    "target_role_id": "ai-application-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-application-engineer/api-and-streaming.md",
+        "heading": "幂等键、并发锁与上游弹性重试",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-application-engineer/api-and-streaming.md",
+        "heading": "常见误区",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/regression-analysis.md",
+        "heading": "固定比较条件"
+      }
+    ],
+    "rationale": "同义改写：覆盖 Idempotency-Key 幂等防重与确定性 4xx 立即失败 / 429・5xx 退避重试区分。"
+  },
+  {
+    "id": "R-27",
+    "category": "direct_term",
+    "query": "如何防范知识库或招聘 JD 中的间接提示词注入与额度耗尽攻击",
+    "target_role_id": "ai-application-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-application-engineer/observability-and-security.md",
+        "heading": "核心安全风险与分层防护",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-application-engineer/observability-and-security.md",
+        "heading": "虚构案例：星海检索注入防护与链路追踪",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/ai-product-manager/quality-and-risk-assessment.md",
+        "heading": "风险枚举：按来源过一遍"
+      }
+    ],
+    "rationale": "术语直查：OWASP LLM 间接注入隔离、输入长度/数量限额与分层防护措施判 2 分。"
+  },
+  {
+    "id": "R-28",
+    "category": "cross_role",
+    "query": "线上排障需要记录链路耗时和模型状态，哪些日志字段能打、哪些密钥绝对不能落盘",
+    "target_role_id": "ai-application-engineer",
+    "relevant": [
+      {
+        "source_path": "knowledge/ai-application-engineer/observability-and-security.md",
+        "heading": "全链路可观测：记录什么与不记录什么",
+        "grade": 2
+      },
+      {
+        "source_path": "knowledge/ai-application-engineer/observability-and-security.md",
+        "heading": "虚构案例：星海检索注入防护与链路追踪",
+        "grade": 1
+      }
+    ],
+    "confusers": [
+      {
+        "source_path": "knowledge/llm-evaluation-engineer/dataset-and-contamination.md",
+        "heading": "测试集与训练集污染排查"
+      },
+      {
+        "source_path": "knowledge/ai-product-manager/launch-metrics.md",
+        "heading": "指标分三层：价值、质量、护栏"
+      }
+    ],
+    "rationale": "跨岗混淆：目标岗位为 ai-application-engineer；工程全链路追踪与脱敏日志记录规范判 2 分，产品指标与评测集污染属于跨岗干扰。"
   }
 ]

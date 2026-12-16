@@ -439,12 +439,14 @@ async def grade_practical_case(
                 raw_score = 0
             comment = str(matched.get("comment") or "").strip()
         clamped = max(0, min(item_max, raw_score))
+        feedback_text = comment or "已完成评分"
         breakdown.append(
             {
                 "criterion": criterion,
                 "score": clamped,
                 "max_score": item_max,
-                "comment": comment or "已完成评分",
+                "comment": feedback_text,
+                "feedback": feedback_text,
             }
         )
 

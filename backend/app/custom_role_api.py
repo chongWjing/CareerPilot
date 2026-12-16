@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 from hashlib import sha256
@@ -14,8 +15,10 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from app.config import has_embedding_key
 from app.learner_api import CurrentSession, DatabaseSession
 from app.llm_client import LLMClient, LLMNotConfiguredError, LLMUpstreamError, get_llm_client
+from app.rag_hybrid import embed_document_chunks
 from app.models import (
     AgentEvent,
     AgentRun,
@@ -40,6 +43,7 @@ from app.models import (
 )
 from app.plan_api import recalculate_plan, serialize_plan
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["Custom Roles & JD"])
 
 MAX_CUSTOM_ROLES_PER_USER = 5
@@ -544,6 +548,12 @@ async def create_custom_role(
         )
         line_cursor += len(chunk_text.splitlines()) + 2
     session.add_all(chunk_rows)
+    session.flush()
+    if has_embedding_key():
+        try:
+            await embed_document_chunks(session, doc.id)
+        except Exception as exc:
+            logger.warning("Custom role outline embedding failed (%s)", type(exc).__name__)
 
     switched_profile = False
     if payload.switch_profile:

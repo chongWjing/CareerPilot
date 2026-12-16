@@ -217,7 +217,8 @@ export function CaseReviews({
         <ul className="case-submission-list">
           {page.items.map((item) => {
             const isSelected = selected?.id === item.id;
-            const isPendingMode = item.result.grading_mode === 'rule_pending_review';
+            const isPendingMode = item.result.grading_mode !== 'human_reviewed';
+            const isRulePending = item.result.grading_mode === 'rule_pending_review';
             const hasDraft = isPendingMode && hasReviewDraftContent(drafts[item.id]);
             return (
               <li
@@ -232,8 +233,7 @@ export function CaseReviews({
                       </strong>
                       <span className="pill-meta">{roleDisplayName(item.role_id, roleMap)}</span>
                       <StatusBadge
-                        status={isPendingMode ? 'rule_pending_review' : 'human_reviewed'}
-                        labelOverride={isPendingMode ? '规则初评' : '人工复核'}
+                        status={isPendingMode ? item.result.grading_mode : 'human_reviewed'}
                       />
                       {hasDraft && <span className="draft-indicator">有未提交草稿</span>}
                     </div>
@@ -247,7 +247,7 @@ export function CaseReviews({
                   <div className="case-submission-foot">
                     <div className="case-score-summary">
                       <span className="case-score-label">
-                        {status === 'pending' ? '规则初评' : '人工成绩'}
+                        {isPendingMode ? (isRulePending ? '规则初评' : 'AI 初评') : '人工成绩'}
                       </span>
                       <strong className="case-score-value">
                         {item.result.total_score} / {item.result.max_score}
@@ -351,7 +351,7 @@ function ReviewDetail({
   const hasDraft = hasReviewDraftContent(draft);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const pending = item.result.grading_mode === 'rule_pending_review';
+  const pending = item.result.grading_mode !== 'human_reviewed';
   const initialScore = pending ? item.result.total_score : item.result.initial_assessment?.total_score;
 
   useEffect(() => {
@@ -447,7 +447,7 @@ function ReviewDetail({
           <div className="badge-row">
             <span className="pill-meta">{roleName}</span>
             <StatusBadge
-              status={pending ? 'rule_pending_review' : 'human_reviewed'}
+              status={pending ? item.result.grading_mode : 'human_reviewed'}
               labelOverride={pending ? '待人工复核' : '已人工复核'}
             />
           </div>

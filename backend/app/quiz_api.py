@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.config import has_llm_key
@@ -19,6 +19,7 @@ from app.models import (
     LearningProfile,
     MistakeEntry,
     Question,
+    Role,
     RoleSkill,
     Skill,
     SkillMastery,
@@ -216,14 +217,23 @@ def list_cases(
     role_id: str | None = None,
 ) -> dict:
     clean_role = (role_id or "").strip()
-    if not clean_role:
+    if clean_role:
+        role = session.get(Role, clean_role)
+        if role is None or (role.owner_user_id is not None and role.owner_user_id != login.user_id):
+            raise HTTPException(404, "岗位不存在")
+    else:
         profile = session.get(LearningProfile, login.user_id)
         clean_role = profile.role_id if profile else ""
 
     query = (
         select(Question, Skill.name)
         .join(Skill, Skill.id == Question.skill_id)
-        .where(Question.question_type == "practical_case", Question.review_status == "approved")
+        .join(Role, Role.id == Question.role_id)
+        .where(
+            Question.question_type == "practical_case",
+            Question.review_status == "approved",
+            or_(Role.owner_user_id.is_(None), Role.owner_user_id == login.user_id),
+        )
     )
     if clean_role:
         query = query.where(Question.role_id == clean_role)
@@ -551,7 +561,13 @@ def _try_llm_practical_case_grade(question: dict, submission_text: str) -> dict 
     if not isinstance(res, dict) or "total_score" not in res:
         return None
 
-    breakdown = res.get("rubric_breakdown") or []
+    raw_breakdown = res.get("rubric_breakdown") or []
+    breakdown = []
+    for item in raw_breakdown:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("feedback") or item.get("comment") or "").strip() or "已完成评分"
+        breakdown.append({**item, "comment": text, "feedback": text})
     max_score = max(1, int(res.get("max_score") or sum(item["max_score"] for item in rubric) or 20))
     total_score = max(0, min(max_score, int(res["total_score"])))
     return {
@@ -570,6 +586,7 @@ def submit_quiz_or_case_attempt(
     profile: LearningProfile,
     idempotency_key: UUID,
     answers: dict[str, str],
+    precomputed_grade: dict | None = None,
 ) -> dict:
     """Validate, grade, persist mistakes/mastery, and recalculate future training tasks."""
     now = datetime.now(UTC)
@@ -693,7 +710,11 @@ def submit_quiz_or_case_attempt(
         if not submission_text:
             raise HTTPException(422, "请填写非空的实战案例作答内容")
 
-        graded = _try_llm_practical_case_grade(question, submission_text)
+        graded = (
+            precomputed_grade
+            if precomputed_grade is not None
+            else _try_llm_practical_case_grade(question, submission_text)
+        )
         if graded is None:
             graded = _grade_practical_case_by_rules(question, submission_text)
 
@@ -731,7 +752,7 @@ def submit_quiz_or_case_attempt(
             "review_notice": (
                 "当前为确定性规则初评，已标记为待人工复核"
                 if grading_mode == "rule_pending_review"
-                else "已完成基于评分规范的 AI 评分"
+                else "已完成 AI 初评，已同步至人工复核队列供教研复核"
             ),
             "mastery_pending": pending,
             "daily_minutes_at_submission": profile.daily_minutes,
