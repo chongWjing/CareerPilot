@@ -1,0 +1,7 @@
+# GitGuardian 扫描忽略配置
+# 后端测试里写的是假测试账号密码（如 Cp41UserAPass!），非真实凭据，
+# 忽略测试目录避免误报邮件；其余路径照常扫描，真 Key 泄露仍会报警。
+version: 2
+secret:
+  ignored_paths:
+    - "backend/tests/**"
