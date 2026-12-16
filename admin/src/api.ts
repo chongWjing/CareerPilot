@@ -738,7 +738,7 @@ export interface CaseSubmission {
     max_score: number;
     rubric_breakdown: Array<{ criterion: string; score: number; max_score: number; feedback: string }>;
     suggestions: string[];
-    initial_assessment?: { total_score: number } | null;
+    initial_assessment?: { total_score: number; grading_mode?: string | null } | null;
   };
 }
 

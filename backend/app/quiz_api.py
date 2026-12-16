@@ -721,11 +721,29 @@ def submit_quiz_or_case_attempt(
         total_score = int(graded["total_score"])
         max_score = max(1, int(graded["max_score"]))
         score_rate = total_score / max_score
-        grading_mode = graded["grading_mode"]
+        role = session.get(Role, attempt.role_id)
+        is_custom_role = bool(role is not None and role.owner_user_id is not None)
+        if is_custom_role:
+            grading_mode = (
+                "custom_rule" if graded["grading_mode"] == "rule_pending_review" else "custom_llm"
+            )
+            pending = False
+            review_notice = (
+                "私有自定义岗位已按规则完成自评并计入当前岗位掌握度（不进入公共人工复核队列）"
+                if grading_mode == "custom_rule"
+                else "私有自定义岗位已完成 AI 自评并计入当前岗位掌握度（不进入公共人工复核队列）"
+            )
+        else:
+            grading_mode = graded["grading_mode"]
+            pending = grading_mode == "rule_pending_review"
+            review_notice = (
+                "当前为确定性规则初评，已进入人工复核队列，复核完成后计入能力画像"
+                if grading_mode == "rule_pending_review"
+                else "已完成 AI 初评并计入能力画像，已同步至教研人工复核队列"
+            )
 
         _mark_task_completed_if_active(session, user_id=attempt.user_id, task_id=attempt.task_id, now=now)
 
-        pending = grading_mode == "rule_pending_review"
         plan = None
         if not pending:
             plan = sync_mastery_and_plan(
@@ -749,11 +767,7 @@ def submit_quiz_or_case_attempt(
             "rubric_breakdown": graded["rubric_breakdown"],
             "suggestions": graded["suggestions"],
             "grading_mode": grading_mode,
-            "review_notice": (
-                "当前为确定性规则初评，已标记为待人工复核"
-                if grading_mode == "rule_pending_review"
-                else "已完成 AI 初评，已同步至人工复核队列供教研复核"
-            ),
+            "review_notice": review_notice,
             "mastery_pending": pending,
             "daily_minutes_at_submission": profile.daily_minutes,
             "plan": serialize_plan(session, plan) if plan is not None else None,

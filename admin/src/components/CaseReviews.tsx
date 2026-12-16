@@ -352,6 +352,13 @@ function ReviewDetail({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = item.result.grading_mode !== 'human_reviewed';
+  const initialMode = pending ? item.result.grading_mode : item.result.initial_assessment?.grading_mode;
+  const initialLabel =
+    initialMode === 'rule_pending_review'
+      ? '规则初评参考'
+      : initialMode && initialMode !== 'human_reviewed'
+        ? 'AI 初评参考'
+        : '初评参考';
   const initialScore = pending ? item.result.total_score : item.result.initial_assessment?.total_score;
 
   useEffect(() => {
@@ -490,7 +497,7 @@ function ReviewDetail({
           </div>
           <div className="case-banner-meta-row">
             <span className="muted-copy small">
-              规则初评参考：{initialScore == null ? '未保留' : `${initialScore} / ${item.result.max_score} 分`}
+              {initialLabel}：{initialScore == null ? '未保留' : `${initialScore} / ${item.result.max_score} 分`}
             </span>
             {pending && (
               <span className="muted-copy small">
@@ -539,7 +546,7 @@ function ReviewDetail({
               </div>
 
               <p className="case-rule-meta">
-                {pending ? '规则初评参考' : '评分记录'}：{criterion.score} / {criterion.max_score} 分
+                {pending ? initialLabel : '评分记录'}：{criterion.score} / {criterion.max_score} 分
                 {criterion.feedback ? ` · ${criterion.feedback}` : ''}
               </p>
 

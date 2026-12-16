@@ -103,7 +103,7 @@ export function OverviewTab({
             </div>
             <p className="muted-copy small">
               {totalPendingCaseReviews > 0
-                ? '规则初评已完成，进入工作台核对学员作答并提交正式成绩。'
+                ? '初评已完成（含规则/AI 初评），进入工作台核对学员作答并提交正式成绩。'
                 : '当前岗位实战作答均已完成复核，可继续维护题库、知识切片与评测实验。'}
             </p>
           </div>

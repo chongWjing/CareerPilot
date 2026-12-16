@@ -15,6 +15,7 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -43,6 +44,8 @@ from app.plan_api import router as plan_router
 from app.question_seed import ensure_bootstrap_admin, seed_questions
 from app.quiz_api import router as quiz_router
 from app.seed_roles import seed_roles_with_session
+
+pytestmark = pytest.mark.usefixtures("official_corpus")
 
 
 def _build_test_app() -> FastAPI:
@@ -2144,11 +2147,21 @@ def test_custom_role_preview_create_isolation_and_jd_match(monkeypatch) -> None:
                 == 404
             )
 
+            with Session(engine) as session:
+                preexisting_admin_id = session.scalar(
+                    select(User.id).where(User.account_role == "admin").limit(1)
+                )
+
             admin_login = client.post(
                 "/api/v1/admin/auth/login",
                 json={"email": load_settings().admin_email, "password": load_settings().admin_password},
             )
             assert admin_login.status_code == 200
+            if preexisting_admin_id is None:
+                with Session(engine) as session:
+                    boot_admin = session.scalar(select(User).where(User.email == load_settings().admin_email))
+                    if boot_admin is not None:
+                        created_user_ids.append(boot_admin.id)
             admin_roles = client.get("/api/v1/admin/roles").json()["items"]
             assert all(r["id"] != custom_role_id for r in admin_roles)
 
@@ -2188,7 +2201,29 @@ def test_custom_role_preview_create_isolation_and_jd_match(monkeypatch) -> None:
             assert all(r["id"] != custom_role_id for r in client.get("/api/v1/roles", headers=headers_a).json())
     finally:
         with Session(engine) as session:
+            from app.models import (
+                Conversation,
+                ConversationMessage,
+                LearningProfile,
+                MasteryChange,
+                SkillMastery,
+            )
+
+            if created_user_ids:
+                session.execute(delete(LearningProfile).where(LearningProfile.user_id.in_(created_user_ids)))
+                session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
+                plan_ids = select(TrainingPlan.id).where(TrainingPlan.user_id.in_(created_user_ids))
+                session.execute(delete(TrainingTask).where(TrainingTask.plan_id.in_(plan_ids)))
+                session.execute(delete(TrainingPlan).where(TrainingPlan.user_id.in_(created_user_ids)))
+                session.execute(delete(MasteryChange).where(MasteryChange.user_id.in_(created_user_ids)))
+                session.execute(delete(SkillMastery).where(SkillMastery.user_id.in_(created_user_ids)))
+                session.execute(delete(DiagnosticAttempt).where(DiagnosticAttempt.user_id.in_(created_user_ids)))
             for rid in created_role_ids:
+                conv_ids = select(Conversation.id).where(Conversation.role_id == rid)
+                session.execute(
+                    delete(ConversationMessage).where(ConversationMessage.conversation_id.in_(conv_ids))
+                )
+                session.execute(delete(Conversation).where(Conversation.role_id == rid))
                 doc_ids = select(Document.id).where(Document.role_id == rid)
                 session.execute(delete(Chunk).where(Chunk.document_id.in_(doc_ids)))
                 session.execute(delete(Document).where(Document.role_id == rid))
@@ -2197,7 +2232,6 @@ def test_custom_role_preview_create_isolation_and_jd_match(monkeypatch) -> None:
                 session.execute(delete(Skill).where(Skill.id.like(f"{rid}-%")))
                 session.execute(delete(Role).where(Role.id == rid))
             if created_user_ids:
-                session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
                 session.execute(delete(User).where(User.id.in_(created_user_ids)))
             session.commit()
 
@@ -2213,7 +2247,10 @@ def test_cp41_llm_case_admin_review_and_custom_role_isolation(monkeypatch) -> No
     with Session(engine) as session:
         seed_roles_with_session(session)
         seed_questions(session)
-        ensure_bootstrap_admin(session)
+        preexisting_admin_id = session.scalar(select(User.id).where(User.account_role == "admin").limit(1))
+        admin_row = ensure_bootstrap_admin(session)
+        if preexisting_admin_id is None:
+            created_user_ids.append(admin_row.id)
         session.commit()
 
     class _MockCustomLLM:
@@ -2236,12 +2273,14 @@ def test_cp41_llm_case_admin_review_and_custom_role_isolation(monkeypatch) -> No
             headers_a = {"Authorization": f"Bearer {reg_a.json()['access_token']}"}
             headers_b = {"Authorization": f"Bearer {reg_b.json()['access_token']}"}
             with Session(engine) as session:
+                user_a_id: UUID | None = None
                 for em in (email_a, email_b):
                     u = session.scalar(select(User).where(User.email == em))
                     assert u is not None
+                    if em == email_a:
+                        user_a_id = u.id
                     created_user_ids.append(u.id)
-
-            # 1. LLM practical_case enters Admin review queue with feedback and avoids double mastery
+                assert user_a_id is not None
             assert (
                 client.put(
                     "/api/v1/me/profile",
@@ -2300,11 +2339,21 @@ def test_cp41_llm_case_admin_review_and_custom_role_isolation(monkeypatch) -> No
             assert sub_result["mastery_pending"] is False
             assert sub_result["rubric_breakdown"][0]["feedback"].startswith("AI 针对")
 
+            with Session(engine) as session:
+                preexisting_admin_id = session.scalar(
+                    select(User.id).where(User.account_role == "admin").limit(1)
+                )
+
             admin_login = client.post(
                 "/api/v1/admin/auth/login",
                 json={"email": load_settings().admin_email, "password": load_settings().admin_password},
             )
             assert admin_login.status_code == 200
+            if preexisting_admin_id is None:
+                with Session(engine) as session:
+                    boot_admin = session.scalar(select(User).where(User.email == load_settings().admin_email))
+                    if boot_admin is not None:
+                        created_user_ids.append(boot_admin.id)
             admin_roles = client.get("/api/v1/admin/roles").json()["items"]
             apm_role = next(r for r in admin_roles if r["id"] == "ai-product-manager")
             assert apm_role["pending_case_review_count"] >= 1
@@ -2334,7 +2383,7 @@ def test_cp41_llm_case_admin_review_and_custom_role_isolation(monkeypatch) -> No
             with Session(engine) as session:
                 mastery_row = session.scalar(
                     select(SkillMastery).where(
-                        SkillMastery.user_id == created_user_ids[0],
+                        SkillMastery.user_id == user_a_id,
                         SkillMastery.role_id == "ai-product-manager",
                         SkillMastery.skill_id == case_item["skill_id"],
                     )
@@ -2435,8 +2484,22 @@ def test_cp41_llm_case_admin_review_and_custom_role_isolation(monkeypatch) -> No
             assert all(q["role_id"] != custom_role_id for q in admin_questions)
     finally:
         with Session(engine) as session:
-            from app.models import Conversation, ConversationMessage
+            from app.models import (
+                Conversation,
+                ConversationMessage,
+                LearningProfile,
+                MasteryChange,
+            )
 
+            if created_user_ids:
+                session.execute(delete(LearningProfile).where(LearningProfile.user_id.in_(created_user_ids)))
+                session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
+                plan_ids = select(TrainingPlan.id).where(TrainingPlan.user_id.in_(created_user_ids))
+                session.execute(delete(TrainingTask).where(TrainingTask.plan_id.in_(plan_ids)))
+                session.execute(delete(TrainingPlan).where(TrainingPlan.user_id.in_(created_user_ids)))
+                session.execute(delete(MasteryChange).where(MasteryChange.user_id.in_(created_user_ids)))
+                session.execute(delete(SkillMastery).where(SkillMastery.user_id.in_(created_user_ids)))
+                session.execute(delete(DiagnosticAttempt).where(DiagnosticAttempt.user_id.in_(created_user_ids)))
             for rid in created_role_ids:
                 conv_ids = select(Conversation.id).where(Conversation.role_id == rid)
                 session.execute(
@@ -2451,6 +2514,287 @@ def test_cp41_llm_case_admin_review_and_custom_role_isolation(monkeypatch) -> No
                 session.execute(delete(Skill).where(Skill.id.like(f"{rid}-%")))
                 session.execute(delete(Role).where(Role.id == rid))
             if created_user_ids:
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            session.commit()
+
+
+def test_cp44_cp45_custom_role_self_grading_and_jd_analysis_reuse(monkeypatch) -> None:
+    from app import agent_runtime, custom_role_api
+    from app.main import app as real_app
+    from app.models import (
+        Conversation,
+        ConversationMessage,
+        LearningProfile,
+        MasteryChange,
+        Role,
+        RoleSkill,
+        Skill,
+        SkillMastery,
+    )
+
+    created_user_ids: list[UUID] = []
+    created_role_ids: list[str] = []
+
+    with Session(engine) as session:
+        seed_roles_with_session(session)
+        seed_questions(session)
+        preexisting_admin_id = session.scalar(select(User.id).where(User.account_role == "admin").limit(1))
+        admin_row = ensure_bootstrap_admin(session)
+        if preexisting_admin_id is None:
+            created_user_ids.append(admin_row.id)
+        session.commit()
+
+    llm_calls = {"jd_match": 0}
+
+    class _MockCp4445LLM:
+        async def chat_structured(self, messages, **_kwargs):
+            user_prompt = messages[-1]["content"]
+            if "能力项列表：" in user_prompt:
+                return {
+                    "mcqs": [],
+                    "cases": [],
+                    "outline_sections": [
+                        {"heading": "分布式事务", "content": "掌握 TCC 与可靠消息最终一致性方案。"}
+                    ],
+                }
+            llm_calls["jd_match"] += 1
+            return {
+                "overall_match_score": 81,
+                "summary": "核心能力契合，建议优先强化高并发治理。",
+                "recommended_focus": "分布式事务与限流",
+                "skill_gaps": [
+                    {
+                        "skill_id": "missing",
+                        "jd_priority": "high",
+                        "matched_points": ["掌握基础建模"],
+                        "gap_points": ["补充降级与幂等边界"],
+                    }
+                ],
+            }
+
+    try:
+        with TestClient(real_app) as client:
+            email_a = f"cp44_a_{uuid4().hex[:8]}@example.com"
+            email_b = f"cp44_b_{uuid4().hex[:8]}@example.com"
+            reg_a = client.post("/api/v1/auth/register", json={"email": email_a, "password": "Cp44UserAPass!"})
+            reg_b = client.post("/api/v1/auth/register", json={"email": email_b, "password": "Cp44UserBPass!"})
+            assert reg_a.status_code == 201 and reg_b.status_code == 201
+            headers_a = {"Authorization": f"Bearer {reg_a.json()['access_token']}"}
+            headers_b = {"Authorization": f"Bearer {reg_b.json()['access_token']}"}
+            with Session(engine) as session:
+                user_a_id: UUID | None = None
+                for em in (email_a, email_b):
+                    u = session.scalar(select(User).where(User.email == em))
+                    assert u is not None
+                    if em == email_a:
+                        user_a_id = u.id
+                    created_user_ids.append(u.id)
+                assert user_a_id is not None
+
+            assert (
+                client.put(
+                    "/api/v1/me/profile",
+                    headers=headers_a,
+                    json={
+                        "role_id": "ai-product-manager",
+                        "level": "intermediate",
+                        "goal": "验证私有岗位自评与 JD 缓存重排",
+                        "daily_minutes": 40,
+                        "preferences": "",
+                    },
+                ).status_code
+                == 200
+            )
+
+            monkeypatch.setenv("CAREERPILOT_OFFLINE_MODE", "0")
+            monkeypatch.delenv("EMBEDDING_API_KEY", raising=False)
+            monkeypatch.setattr(custom_role_api, "_get_llm_client", lambda: _MockCp4445LLM())
+
+            create_resp = client.post(
+                "/api/v1/me/custom-roles",
+                headers=headers_a,
+                json={
+                    "role_name": "私有架构师测试岗",
+                    "jd_text": "负责分布式事务、限流熔断与可观测链路设计。",
+                    "skills": [
+                        {"name": "分布式事务", "weight": 1.2, "target_mastery": 0.85, "rationale": "核心"},
+                        {"name": "限流熔断", "weight": 1.0, "target_mastery": 0.8, "rationale": "稳定性"},
+                        {"name": "存储调优", "weight": 1.0, "target_mastery": 0.8, "rationale": "索引"},
+                        {"name": "可观测性", "weight": 0.9, "target_mastery": 0.75, "rationale": "告警"},
+                    ],
+                    "switch_profile": True,
+                },
+            )
+            assert create_resp.status_code == 201, create_resp.text
+            custom_role_id = create_resp.json()["role"]["id"]
+            created_role_ids.append(custom_role_id)
+
+            cases_resp = client.get("/api/v1/cases", headers=headers_a)
+            assert cases_resp.status_code == 200
+            custom_case = cases_resp.json()["items"][0]
+
+            # 1. Custom role case with AI grading -> custom_llm, mastery updated immediately, excluded from admin
+            async def _fake_custom_llm_grade(*, question, answer_text, rubric):
+                breakdown = [
+                    {
+                        "criterion": row["criterion"],
+                        "score": int(row["max_score"]),
+                        "max_score": int(row["max_score"]),
+                        "comment": "AI 评分通过",
+                    }
+                    for row in rubric
+                ]
+                return {
+                    "rubric_breakdown": breakdown,
+                    "total_score": sum(i["score"] for i in breakdown),
+                    "max_score": sum(i["max_score"] for i in breakdown),
+                    "suggestions": ["保持边界校验习惯"],
+                    "grading_mode": "llm",
+                }
+
+            monkeypatch.setenv("LLM_API_KEY", "test-llm-key")
+            monkeypatch.setattr(agent_runtime, "grade_practical_case", _fake_custom_llm_grade)
+            att_llm = client.post(
+                "/api/v1/attempts",
+                headers={**headers_a, "Idempotency-Key": str(uuid4())},
+                json={"kind": "practical_case", "question_id": custom_case["id"]},
+            )
+            assert att_llm.status_code == 201
+            att_llm_id = att_llm.json()["id"]
+            sub_llm = client.post(
+                f"/api/v1/attempts/{att_llm_id}/submit",
+                headers={**headers_a, "Idempotency-Key": str(uuid4())},
+                json={"answers": {custom_case["id"]: "采用 TCC + 幂等表 + 死信告警兜底。"}},
+            )
+            assert sub_llm.status_code == 200, sub_llm.text
+            assert sub_llm.json()["result"]["grading_mode"] == "custom_llm"
+            assert sub_llm.json()["result"]["mastery_pending"] is False
+            assert sub_llm.json()["result"]["plan"] is not None
+
+            # 2. Custom role case when LLM key is absent (rule fallback) -> custom_rule, mastery updated immediately
+            monkeypatch.delenv("LLM_API_KEY", raising=False)
+            monkeypatch.setenv("CAREERPILOT_OFFLINE_MODE", "1")
+            att_rule = client.post(
+                "/api/v1/attempts",
+                headers={**headers_a, "Idempotency-Key": str(uuid4())},
+                json={"kind": "practical_case", "question_id": custom_case["id"]},
+            )
+            assert att_rule.status_code == 201
+            att_rule_id = att_rule.json()["id"]
+            sub_rule = client.post(
+                f"/api/v1/attempts/{att_rule_id}/submit",
+                headers={**headers_a, "Idempotency-Key": str(uuid4())},
+                json={"answers": {custom_case["id"]: "补充场景拆解、触发条件与验证阈值指标。"}},
+            )
+            assert sub_rule.status_code == 200, sub_rule.text
+            assert sub_rule.json()["result"]["grading_mode"] == "custom_rule"
+            assert sub_rule.json()["result"]["mastery_pending"] is False
+            assert sub_rule.json()["result"]["plan"] is not None
+
+            with Session(engine) as session:
+                mastery_row = session.scalar(
+                    select(SkillMastery).where(
+                        SkillMastery.user_id == user_a_id,
+                        SkillMastery.role_id == custom_role_id,
+                        SkillMastery.skill_id == custom_case["skill_id"],
+                    )
+                )
+                assert mastery_row is not None and mastery_row.sample_count == 2
+
+            admin_login = client.post(
+                "/api/v1/admin/auth/login",
+                json={"email": load_settings().admin_email, "password": load_settings().admin_password},
+            )
+            assert admin_login.status_code == 200
+            pending_admin = client.get("/api/v1/admin/case-submissions", params={"status": "pending"}).json()["items"]
+            assert all(row["id"] not in {att_llm_id, att_rule_id} for row in pending_admin)
+            assert (
+                client.post(
+                    f"/api/v1/admin/case-submissions/{att_rule_id}/review",
+                    json={"scores": [{"score": 4, "feedback": "x"}], "note": "x"},
+                ).status_code
+                == 404
+            )
+
+            # 3. CP-45: JD analyze once, replan reuses analysis_id with 0 extra LLM calls; stale JD -> 409
+            jd_a = "需要熟练掌握分布式事务、TCC 模式、高并发限流降级与全链路可观测设计，三年以上经验。"
+            jd_b = "需要熟练掌握 前端 React 状态管理、Vite 构建优化与 CSS 响应式布局设计，三年以上经验。"
+            ana_resp = client.post(
+                "/api/v1/me/jd-match",
+                headers=headers_a,
+                json={"role_id": custom_role_id, "jd_text": jd_a, "apply_replan": False},
+            )
+            assert ana_resp.status_code == 200, ana_resp.text
+            analysis_id = ana_resp.json()["analysis_id"]
+            assert analysis_id
+            assert llm_calls["jd_match"] == 1
+
+            replan_resp = client.post(
+                "/api/v1/me/jd-match",
+                headers=headers_a,
+                json={
+                    "role_id": custom_role_id,
+                    "jd_text": jd_a,
+                    "apply_replan": True,
+                    "daily_minutes": 45,
+                    "analysis_id": analysis_id,
+                },
+            )
+            assert replan_resp.status_code == 200, replan_resp.text
+            assert replan_resp.json()["analysis_id"] == analysis_id
+            assert replan_resp.json()["plan"] is not None
+            assert llm_calls["jd_match"] == 1  # No duplicate LLM call
+
+            assert (
+                client.post(
+                    "/api/v1/me/jd-match",
+                    headers=headers_a,
+                    json={
+                        "role_id": custom_role_id,
+                        "jd_text": jd_b,
+                        "apply_replan": True,
+                        "analysis_id": analysis_id,
+                    },
+                ).status_code
+                == 409
+            )
+            assert (
+                client.post(
+                    "/api/v1/me/jd-match",
+                    headers=headers_b,
+                    json={
+                        "role_id": "ai-product-manager",
+                        "jd_text": jd_a,
+                        "apply_replan": True,
+                        "analysis_id": analysis_id,
+                    },
+                ).status_code
+                == 409
+            )
+    finally:
+        with Session(engine) as session:
+            if created_user_ids:
+                session.execute(delete(LearningProfile).where(LearningProfile.user_id.in_(created_user_ids)))
                 session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
+                plan_ids = select(TrainingPlan.id).where(TrainingPlan.user_id.in_(created_user_ids))
+                session.execute(delete(TrainingTask).where(TrainingTask.plan_id.in_(plan_ids)))
+                session.execute(delete(TrainingPlan).where(TrainingPlan.user_id.in_(created_user_ids)))
+                session.execute(delete(MasteryChange).where(MasteryChange.user_id.in_(created_user_ids)))
+                session.execute(delete(SkillMastery).where(SkillMastery.user_id.in_(created_user_ids)))
+                session.execute(delete(DiagnosticAttempt).where(DiagnosticAttempt.user_id.in_(created_user_ids)))
+            for rid in created_role_ids:
+                conv_ids = select(Conversation.id).where(Conversation.role_id == rid)
+                session.execute(
+                    delete(ConversationMessage).where(ConversationMessage.conversation_id.in_(conv_ids))
+                )
+                session.execute(delete(Conversation).where(Conversation.role_id == rid))
+                doc_ids = select(Document.id).where(Document.role_id == rid)
+                session.execute(delete(Chunk).where(Chunk.document_id.in_(doc_ids)))
+                session.execute(delete(Document).where(Document.role_id == rid))
+                session.execute(delete(Question).where(Question.role_id == rid))
+                session.execute(delete(RoleSkill).where(RoleSkill.role_id == rid))
+                session.execute(delete(Skill).where(Skill.id.like(f"{rid}-%")))
+                session.execute(delete(Role).where(Role.id == rid))
+            if created_user_ids:
                 session.execute(delete(User).where(User.id.in_(created_user_ids)))
             session.commit()

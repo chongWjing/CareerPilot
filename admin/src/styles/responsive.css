@@ -1,0 +1,195 @@
+/* Responsive */
+@media (max-width: 960px) {
+  .workbench-layout {
+    flex-direction: column;
+  }
+
+  .sidebar {
+    width: 100%;
+    height: auto;
+    position: sticky;
+    top: 0;
+    padding: 8px 14px;
+    border-right: none;
+    border-bottom: 1px solid var(--border-hairline);
+    gap: 8px;
+  }
+
+  .sidebar-brand {
+    padding: 0;
+    border-bottom: none;
+  }
+
+  .mobile-account-menu {
+    display: block;
+  }
+
+  .mobile-only-title {
+    display: block;
+    margin-bottom: 4px;
+  }
+
+  .sidebar-section-label,
+  .sidebar-footer,
+  .context-bar {
+    display: none;
+  }
+
+  .sidebar-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 6px;
+  }
+
+  .tab-btn {
+    width: auto;
+    padding: 7px 11px;
+  }
+
+  .content {
+    width: calc(100% - 28px);
+    margin-top: 16px;
+  }
+
+  .login-wrap {
+    align-items: start;
+    padding: 18px 16px 28px;
+  }
+
+  .login-split {
+    grid-template-columns: 1fr;
+  }
+
+  .login-card {
+    order: -1;
+    padding: 22px 20px;
+    gap: 14px;
+  }
+
+  .login-showcase {
+    padding: 20px;
+  }
+
+  .showcase-hero-img {
+    height: 168px;
+  }
+
+  .role-compact-row {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .upload-form,
+  .knowledge-form,
+  .form-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .option-row,
+  .rubric-row,
+  .case-criterion-inputs {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .login-showcase {
+    display: none;
+  }
+
+  .topbar {
+    min-height: 52px;
+    padding: 8px 14px;
+  }
+
+  .login-wrap {
+    padding: 14px 14px 24px;
+  }
+
+  .content {
+    width: calc(100% - 20px);
+    margin-top: 14px;
+  }
+
+  .panel {
+    padding: 16px;
+  }
+
+  .kpi-grid,
+  .overview-stats-strip,
+  .upload-form,
+  .knowledge-form,
+  .form-grid-3,
+  .meta-dl,
+  .empty-eval-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .overview-stat-cell {
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 10px 14px;
+  }
+
+  .overview-stat-cell:last-child {
+    border-bottom: none;
+  }
+
+  .role-compact-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stage-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .btn {
+    min-height: 40px;
+  }
+
+  .case-toolbar {
+    width: 100%;
+  }
+
+  .case-toolbar .segmented-control {
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .case-toolbar .segmented-btn {
+    flex: 1;
+    text-align: center;
+  }
+
+  .case-toolbar .field-inline {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .case-toolbar .field-inline select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .case-submission-foot .btn,
+  .overview-focus-actions .btn,
+  .role-compact-actions .btn {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+
+  .tab-btn,
+  .btn,
+  .kpi-card {
+    transition: none;
+  }
+}

@@ -739,6 +739,7 @@ class ApiParsingTest {
         val jdMatch = decodeJdMatchResult(
             """
             {
+              "analysis_id": "jd-ana-001",
               "role_id": "ai-application-engineer",
               "role_name": "AI 应用开发工程师",
               "overall_match_score": 78,
@@ -759,6 +760,7 @@ class ApiParsingTest {
             }
             """.trimIndent(),
         )
+        assertEquals("jd-ana-001", jdMatch.analysisId)
         assertEquals(78, jdMatch.overallMatchScore)
         assertEquals("AI 应用可观测与安全防护", jdMatch.recommendedFocus)
         assertEquals(1, jdMatch.skillGaps.size)

@@ -290,6 +290,8 @@ internal fun PracticalCaseScreen(
                     val (statusLabel, statusTone) = when (item.gradingMode) {
                         "rule_pending_review" -> "待人工复核" to BadgeTone.WARNING
                         "llm", "llm_rubric", "llm_pending_review" -> "AI 初评 · 待人工复核" to BadgeTone.PRIMARY
+                        "custom_llm" -> "私有岗位 · AI 自评" to BadgeTone.SUCCESS
+                        "custom_rule" -> "私有岗位 · 规则自评" to BadgeTone.PRIMARY
                         "human_reviewed" -> "已完成人工复核" to BadgeTone.SUCCESS
                         else -> caseGradingLabel(item.gradingMode) to BadgeTone.NEUTRAL
                     }
@@ -632,8 +634,8 @@ private fun PracticalCaseResultSection(result: AttemptResult) {
                     val mode = result.gradingMode
                     if (!mode.isNullOrBlank()) {
                         val badgeTone = when (mode) {
-                            "human_reviewed" -> BadgeTone.SUCCESS
-                            "llm", "llm_rubric", "llm_pending_review" -> BadgeTone.PRIMARY
+                            "human_reviewed", "custom_llm" -> BadgeTone.SUCCESS
+                            "llm", "llm_rubric", "llm_pending_review", "custom_rule" -> BadgeTone.PRIMARY
                             "rule_pending_review" -> BadgeTone.WARNING
                             else -> BadgeTone.NEUTRAL
                         }
@@ -684,7 +686,7 @@ private fun PracticalCaseResultSection(result: AttemptResult) {
         }
     }
 
-    if (result.gradingMode == "human_reviewed" && result.reviewNotice != null) {
+    if (result.gradingMode in setOf("human_reviewed", "custom_llm", "custom_rule") && result.reviewNotice != null) {
         SurfaceCard(
             modifier = Modifier.fillMaxWidth().animateContentSize(),
             containerColor = cp.successContainer,
@@ -771,6 +773,8 @@ private fun PracticalCaseResultSection(result: AttemptResult) {
 private fun caseGradingLabel(mode: String?): String = when (mode) {
     "rule_pending_review" -> "规则初评 · 待人工复核"
     "llm", "llm_rubric", "llm_pending_review" -> "AI 初评 · 待人工复核"
+    "custom_llm" -> "私有岗位 · AI 自评"
+    "custom_rule" -> "私有岗位 · 规则自评"
     "human_reviewed" -> "人工复核已完成"
     else -> "已提交"
 }

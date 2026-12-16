@@ -47,6 +47,7 @@ internal data class JdMatchResult(
     val recommendedFocus: String,
     val skillGaps: List<JdSkillGapItem>,
     val plan: TrainingPlan?,
+    val analysisId: String? = null,
 )
 
 internal data class SkillSummary(

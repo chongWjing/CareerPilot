@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -57,6 +58,7 @@ internal fun CustomRoleCreatorScreen(
     var preview by remember { mutableStateOf<CustomRolePreviewResult?>(null) }
     var editableRoleName by remember { mutableStateOf("") }
     var editableSkills by remember { mutableStateOf<List<CustomSkillDraft>>(emptyList()) }
+    var pendingDeleteRole by remember { mutableStateOf<RoleSummary?>(null) }
 
     BackHandler(enabled = !busy, onBack = onBack)
 
@@ -323,22 +325,7 @@ internal fun CustomRoleCreatorScreen(
                             } else {
                                 TextButton(
                                     enabled = !busy,
-                                    onClick = {
-                                        busy = true
-                                        error = null
-                                        scope.launch {
-                                            try {
-                                                api.deleteCustomRole(token, role.id)
-                                                val updated = api.roles(token)
-                                                onRolesUpdated(updated)
-                                                statusNotice = "已删除私有岗位「${role.name}」。"
-                                            } catch (failure: CareerPilotApiException) {
-                                                if (failure.status == 401) onUnauthorized(failure.message) else error = failure.message
-                                            } finally {
-                                                busy = false
-                                            }
-                                        }
-                                    },
+                                    onClick = { pendingDeleteRole = role },
                                 ) {
                                     Text("删除", color = scheme.error)
                                 }
@@ -348,6 +335,51 @@ internal fun CustomRoleCreatorScreen(
                 }
             }
         }
+    }
+
+    pendingDeleteRole?.let { target ->
+        AlertDialog(
+            onDismissRequest = { if (!busy) pendingDeleteRole = null },
+            title = { Text("确认删除私有岗位？") },
+            text = {
+                Text(
+                    "确定要删除「${target.name}」吗？\n\n" +
+                        "删除后将永久清除该岗位下的训练计划、诊断与实战作答、错题本、能力画像变化及助教对话记录，且不可恢复。",
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = { pendingDeleteRole = null },
+                ) {
+                    Text("取消")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy,
+                    onClick = {
+                        pendingDeleteRole = null
+                        busy = true
+                        error = null
+                        scope.launch {
+                            try {
+                                api.deleteCustomRole(token, target.id)
+                                val updated = api.roles(token)
+                                onRolesUpdated(updated)
+                                statusNotice = "已删除私有岗位「${target.name}」。"
+                            } catch (failure: CareerPilotApiException) {
+                                if (failure.status == 401) onUnauthorized(failure.message) else error = failure.message
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                ) {
+                    Text("确认删除", color = scheme.error, fontWeight = FontWeight.SemiBold)
+                }
+            },
+        )
     }
 }
 
@@ -364,6 +396,7 @@ internal fun JdMatchScreen(
 ) {
     val scope = rememberCoroutineScope()
     var jdInput by rememberSaveable { mutableStateOf("") }
+    var analyzedJdText by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<JdMatchResult?>(null) }
@@ -397,7 +430,13 @@ internal fun JdMatchScreen(
             ) {
                 OutlinedTextField(
                     value = jdInput,
-                    onValueChange = { jdInput = it.take(8000) },
+                    onValueChange = { raw ->
+                        val next = raw.take(8000)
+                        jdInput = next
+                        if (result != null && next.trim() != analyzedJdText) {
+                            result = null
+                        }
+                    },
                     label = { Text("粘贴招聘 JD（至少 20 字）") },
                     placeholder = { Text("将心仪公司岗位的岗位职责与任职要求粘贴到这里…") },
                     minLines = 5,
@@ -412,16 +451,19 @@ internal fun JdMatchScreen(
                     text = if (busy && result == null) "正在调用 DeepSeek 分析差距…" else "AI 分析能力差距",
                     enabled = !busy && jdInput.trim().length >= 20,
                     onClick = {
+                        val trimmedJd = jdInput.trim()
                         busy = true
                         error = null
                         scope.launch {
                             try {
-                                result = api.matchJobDescription(
+                                val parsed = api.matchJobDescription(
                                     token = token,
                                     roleId = profile.roleId,
-                                    jdText = jdInput.trim(),
+                                    jdText = trimmedJd,
                                     applyReplan = false,
                                 )
+                                analyzedJdText = trimmedJd
+                                result = parsed
                             } catch (failure: CareerPilotApiException) {
                                 if (failure.status == 401) onUnauthorized(failure.message) else error = failure.message
                             } finally {
@@ -520,7 +562,7 @@ internal fun JdMatchScreen(
 
                     PrimaryGradientButton(
                         text = if (busy) "正在重排 7 天计划…" else "按 JD 差距重排 7 天计划",
-                        enabled = !busy && jdInput.trim().length >= 20,
+                        enabled = !busy && jdInput.trim().length >= 20 && jdInput.trim() == analyzedJdText,
                         onClick = {
                             busy = true
                             error = null
@@ -529,9 +571,10 @@ internal fun JdMatchScreen(
                                     api.matchJobDescription(
                                         token = token,
                                         roleId = profile.roleId,
-                                        jdText = jdInput.trim(),
+                                        jdText = analyzedJdText ?: jdInput.trim(),
                                         applyReplan = true,
                                         dailyMinutes = profile.dailyMinutes,
+                                        analysisId = match.analysisId,
                                     )
                                     onPlanReplanned()
                                 } catch (failure: CareerPilotApiException) {

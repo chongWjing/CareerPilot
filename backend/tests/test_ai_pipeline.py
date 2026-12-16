@@ -26,7 +26,7 @@ from app.agent_runtime import recover_interrupted_runs
 from app.database import engine
 from app.embed_knowledge import embed_role_chunks
 from app.embed_knowledge import main as embed_cli_main
-from app.eval_runner import load_retrieval_eval_set, parse_retrieval_draft, run_evaluation
+from app.eval_runner import default_eval_dir, load_retrieval_eval_set, parse_retrieval_draft, run_evaluation
 from app.eval_runner import main as eval_cli_main
 from app.learner_api import router as learner_router
 from app.llm_client import (
@@ -1123,6 +1123,7 @@ def test_tutor_sse_rag_citations_honest_refusal_and_409_idempotency(monkeypatch:
 def test_eval_runner_metrics_leakage_and_review_comparison(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    official_corpus: dict[str, Any],  # noqa: ARG001
 ) -> None:
     monkeypatch.setenv("CAREERPILOT_OFFLINE_MODE", "0")
     monkeypatch.setenv("EMBEDDING_MODEL", "text-embedding-v3")
@@ -1178,8 +1179,8 @@ def test_eval_runner_metrics_leakage_and_review_comparison(
             ],
         )
 
-        # Verify both JSON dataset loading and Markdown draft parser against /evaluation
-        repo_eval_dir = Path("/evaluation")
+        # Verify both JSON dataset loading and Markdown draft parser against repo evaluation dir
+        repo_eval_dir = default_eval_dir()
         if repo_eval_dir.is_dir():
             source, eval_cases = load_retrieval_eval_set(repo_eval_dir)
             assert source.endswith(("retrieval_eval_set.json", "retrieval-draft.md"))
@@ -1341,11 +1342,21 @@ def test_eval_runner_metrics_leakage_and_review_comparison(
         assert report["review"]["rule_only"]["accuracy"] == 0.5
         assert report["review"]["rule_plus_semantic"]["accuracy"] == 1.0
 
-        # Also test CLI entrypoint against repository retrieval-draft.md writing to tmp_path
+        # Also test CLI entrypoint against repository retrieval eval set writing to tmp_path offline
         cli_out = tmp_path / "cli_latest.json"
         if repo_eval_dir.is_dir():
+            monkeypatch.setenv("CAREERPILOT_OFFLINE_MODE", "1")
+            monkeypatch.delenv("LLM_API_KEY", raising=False)
+            monkeypatch.delenv("EMBEDDING_API_KEY", raising=False)
             assert eval_cli_main(["--eval-dir", str(repo_eval_dir), "--output", str(cli_out)]) == 0
             cli_report = json.loads(cli_out.read_text(encoding="utf-8"))
             assert cli_report["retrieval"]["modes"]["lexical"]["status"] == "completed"
+            assert cli_report["retrieval"]["evaluated_queries"] >= 20
+            for expected_role in (
+                "ai-product-manager",
+                "llm-evaluation-engineer",
+                "ai-application-engineer",
+            ):
+                assert cli_report["retrieval"]["corpus_chunks_by_role"].get(expected_role, 0) > 0
     finally:
         _cleanup_roles([role_pm, role_ev], [skill_pm, skill_ev])
