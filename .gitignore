@@ -57,3 +57,7 @@ credentials/
 application-local.yml
 application-local.yaml
 settings.local.json
+
+# Local evaluation snapshots (keep evaluation/results/latest.json tracked)
+/evaluation/results/deepseek-review-????????T??????Z.json
+/evaluation/results/local-baseline-????-??-??.json

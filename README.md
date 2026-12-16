@@ -1,6 +1,8 @@
 # CareerPilot
 
-CareerPilot 是基于混合 RAG 与多智能体协作的个性化岗位实战训练 APP 毕设项目。已完成「AI 产品经理」「大模型评测工程师」「AI 应用开发工程师」三官方岗位能力树与知识库（12 篇材料）、诊断与实战题库（48 题）、私有自定义岗位与招聘 JD 导入重排（DeepSeek）、混合检索（BM25 + `text-embedding-v4` + RRF）、多智能体工作流、FSRS 错题间隔复训、三层助教记忆流式问答、5 入口 Android 学员端及 React 管理与审核工作台。
+CareerPilot 是面向求职者的岗位实战训练应用。学员在 Android 端完成诊断、按七天计划训练并查看反馈，管理员通过 React 工作台维护资料、题库和实战复核。后端使用 FastAPI 和 PostgreSQL，支持混合检索、流式助教、错题间隔复训与招聘 JD 匹配。
+
+官方岗位包括 AI 产品经理、大模型评测工程师、AI 应用开发工程师。仓库包含 12 篇知识材料、24 道诊断题，以及 48 道训练题（36 道单选、12 道实战案例）。
 
 ## 启动后端与初始化数据
 
@@ -23,7 +25,7 @@ docker compose exec api python -m app.embed_knowledge
 docker compose exec api python -m app.eval_runner
 ```
 
-全套后端与 AI 流水线自动化测试：
+运行全套测试前，请在独立测试库执行前面的题库初始化和三条资料导入命令。仅执行数据库迁移会导致部分检索测试失败。
 
 ```sh
 docker compose exec -T api pytest -v -o cache_dir=/tmp/pytest_cache
@@ -41,7 +43,9 @@ API 文档在 `http://127.0.0.1:8012/docs`。如果 Cloud 中的 Docker 构建�
 
 ## 实战作答与人工复核
 
-学员在 Android 的「训练 → 岗位实战任务」提交作答。配置 `LLM_API_KEY` 时由大模型给出 Rubric 分项 AI 初评（未配置时退化为确定性规则初评），同时进入管理端「实战作答复核」待复核队列。管理员按评分标准逐项确认或调整给分、填写反馈并提交正式成绩。学员在同一入口的「我的实战记录」可以查看分项评语和更新后的计划。
+官方岗位的实战作答会进入管理端「实战作答复核」队列。配置 `LLM_API_KEY` 后优先使用 AI 分项初评，无法评分时回退到规则初评。管理员提交正式成绩后，学员可在「训练 → 岗位实战任务 → 我的实战记录」查看反馈。
+
+私有岗位的作答不会进入管理员队列。当前客户端仍可能显示待复核提示，规则初评也可能一直等待入账，详见 [CP-44](AGENTS.md#任务状态)。
 
 对于已按初评计入掌握度的记录，人工复核后正式成绩会覆盖展示，且系统按 `mastery_pending` 状态避免重复计算掌握度。
 
@@ -97,4 +101,12 @@ Vite 默认将 `/api` 代理到 `http://127.0.0.1:8012`。API 端口有变化时
 
 调试包默认通过 `http://10.0.2.2:8012/api/v1` 从 Android 模拟器访问本机后端。真机用 USB 调试时，运行 `adb reverse tcp:8012 tcp:8012`，构建时附加 `-PcareerpilotDebugApiBaseUrl=http://127.0.0.1:8012/api/v1`。构建 Release 包须显式指定 HTTPS 地址：`-PcareerpilotReleaseApiBaseUrl=https://your-domain/api/v1`。启动并导入岗位后，打开应用即可进入登录/画像及「今日 / 训练 / 助教 / 能力 / 我的」5 入口训练闭环；单元测试与 Lint 可通过 `gradlew.bat testDebugUnitTest lintDebug assembleDebug` 执行。
 
-[开发实施方案](开发实施方案.md) · [架构规划](架构规划.md) · [接口契约补充](接口契约补充.md) · [Android 交互验收](Android交互验收.md) · [岗位知识材料](knowledge/README.md) · [开发交接](交接记录.md) · [多助手协作看板](AGENTS.md)
+## 文档导航
+
+| 要做的事 | 从这里开始 |
+|---|---|
+| 接手任务、查看最新问题 | [协作看板](AGENTS.md) · [开发交接](交接记录.md) |
+| 了解产品和岗位 | [开发实施方案](docs/开发实施方案.md) · [岗位知识材料](knowledge/README.md) |
+| 查接口和数据结构 | [架构规划](docs/架构规划.md) · [接口契约补充](docs/架构规划.md#接口契约补充) |
+| 做验收 | [里程碑与验收](docs/验收指南.md) · [Android 交互验收](docs/验收指南.md#android-交互验收) |
+| 查原始要求与历史依据 | [原始开发提示词](docs/开发提示词（最终方向版）.md) · [参考项目与立项审查](docs/参考借鉴项目.md) · [历史记录](docs/历史记录.md) |
