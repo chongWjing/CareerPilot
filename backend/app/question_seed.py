@@ -46,7 +46,12 @@ def _infer_role_id(skill_id: str, skill_to_role: dict[str, str]) -> str | None:
     return None
 
 
-def seed_questions(session: Session, seed_path: Path | None = None) -> int:
+def seed_questions(
+    session: Session,
+    seed_path: Path | None = None,
+    *,
+    only_missing: bool = False,
+) -> int:
     """Idempotently upsert questions from question_bank.json or diagnostic fallback banks."""
     if seed_path is not None:
         sources = [seed_path] if seed_path.exists() else []
@@ -103,25 +108,28 @@ def seed_questions(session: Session, seed_path: Path | None = None) -> int:
                 review_status=review_status,
                 created_at=now,
             )
-            session.execute(
-                stmt.on_conflict_do_update(
-                    index_elements=[Question.id],
-                    set_={
-                        "role_id": stmt.excluded.role_id,
-                        "skill_id": stmt.excluded.skill_id,
-                        "question_type": stmt.excluded.question_type,
-                        "difficulty": stmt.excluded.difficulty,
-                        "prompt": stmt.excluded.prompt,
-                        "options": stmt.excluded.options,
-                        "correct_option_id": stmt.excluded.correct_option_id,
-                        "rubric": stmt.excluded.rubric,
-                        "explanation": stmt.excluded.explanation,
-                        "source_path": stmt.excluded.source_path,
-                        "error_tags": stmt.excluded.error_tags,
-                        "review_status": stmt.excluded.review_status,
-                    },
+            if only_missing:
+                session.execute(stmt.on_conflict_do_nothing(index_elements=[Question.id]))
+            else:
+                session.execute(
+                    stmt.on_conflict_do_update(
+                        index_elements=[Question.id],
+                        set_={
+                            "role_id": stmt.excluded.role_id,
+                            "skill_id": stmt.excluded.skill_id,
+                            "question_type": stmt.excluded.question_type,
+                            "difficulty": stmt.excluded.difficulty,
+                            "prompt": stmt.excluded.prompt,
+                            "options": stmt.excluded.options,
+                            "correct_option_id": stmt.excluded.correct_option_id,
+                            "rubric": stmt.excluded.rubric,
+                            "explanation": stmt.excluded.explanation,
+                            "source_path": stmt.excluded.source_path,
+                            "error_tags": stmt.excluded.error_tags,
+                            "review_status": stmt.excluded.review_status,
+                        },
+                    )
                 )
-            )
             upserted += 1
 
     session.flush()
@@ -161,11 +169,14 @@ def ensure_bootstrap_admin(session: Session) -> User:
 
 
 if __name__ == "__main__":
+    import sys
+
+    only_missing = "--only-missing" in sys.argv[1:]
     with Session(engine) as db, db.begin():
-        role_count = seed_roles_with_session(db)
-        question_count = seed_questions(db)
+        role_count = seed_roles_with_session(db, only_missing=only_missing)
+        question_count = seed_questions(db, only_missing=only_missing)
         admin_email = ensure_bootstrap_admin(db).email
     print(
-        f"Seeded {role_count} role(s), upserted {question_count} question(s), "
-        f"bootstrap admin={admin_email}."
+        f"Seeded {role_count} role(s), processed {question_count} question(s) "
+        f"(only_missing={only_missing}), bootstrap admin={admin_email}."
     )

@@ -365,10 +365,9 @@ internal fun AppScaffold(
                         roles = roles,
                         currentRoleId = profile.roleId,
                         onRolesUpdated = onRolesUpdated,
-                        onSwitchedRole = { newRoleId ->
+                        onApplySwitchedRole = { newRoleId ->
                             onProfileUpdated(profile.copy(roleId = newRoleId))
                             dataVersion++
-                            profileSubRouteName = ProfileSubRoute.MAIN.name
                         },
                         onBack = { profileSubRouteName = ProfileSubRoute.MAIN.name },
                         onUnauthorized = onUnauthorized,

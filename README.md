@@ -18,17 +18,17 @@ curl --fail http://127.0.0.1:8012/api/v1/health/ready
 curl --fail http://127.0.0.1:8012/api/v1/roles/ai-product-manager/skills
 ```
 
-容器启动时执行 Alembic 迁移（当前 `0008`）。`python -m app.question_seed` 会幂等导入三官方岗位（`roles.json`）、48 道训练与实战案例题库（`question_bank.json`）以及默认管理员账号。若已在 `.env` 配置 `LLM_API_KEY` 与 `EMBEDDING_API_KEY`，可继续执行向量化（写入 `Chunk.embedding`）与真实对照评测（输出至 `evaluation/results/latest.json`）：
+容器启动时执行 Alembic 迁移（当前 `0009`）。`python -m app.question_seed` 会幂等导入三官方岗位（`roles.json`）、48 道训练与实战案例题库（`question_bank.json`）以及默认管理员账号。若已在 `.env` 配置 `LLM_API_KEY` 与 `EMBEDDING_API_KEY`，可继续执行向量化（写入 `Chunk.embedding`）与真实对照评测（输出至 `evaluation/results/latest.json`）：
 
 ```sh
 docker compose exec api python -m app.embed_knowledge
 docker compose exec api python -m app.eval_runner
 ```
 
-自 CP-46 起，测试套件通过 [conftest.py](backend/tests/conftest.py) 在离线模式下自动幂等准备三岗目录、48 题与 12 篇知识库并在结束后零残留清理，可直接针对仅完成迁移的空库执行；日常启动运行仍可执行前面的题库初始化与三条资料导入命令。
+**后端测试默认拒绝连接非测试库（CP-46 / CP-53 已修复）。** 请通过 `TEST_POSTGRES_DB=careerpilot_test`（或库名包含独立 `test` 名称段如 `careerpilot_test_*` 的 `TEST_DATABASE_URL`，拒绝 `latest`/`contest` 等误匹配）运行集成测试；测试夹具会自动建库/迁移、仅补齐缺失种子且绝不覆盖已有题目的审核状态或题干。直接对着日常 `careerpilot` 库执行会被连接前拦截，仅无 Postgres 的 `tests/test_eval_coverage.py` 可直接运行。
 
 ```sh
-docker compose exec -T api pytest -v -o cache_dir=/tmp/pytest_cache
+docker compose exec -T -e TEST_POSTGRES_DB=careerpilot_test api pytest -v -o cache_dir=/tmp/pytest_cache
 ```
 
 API 文档在 `http://127.0.0.1:8012/docs`。如果 Cloud 中的 Docker 构建需要信任代理 CA，可用 Compose 覆盖给 API 构建传入 `pip_ca` secret，其文件指向受信任的 CA bundle。Dockerfile 仅在安装依赖时读取它。
@@ -52,7 +52,7 @@ API 文档在 `http://127.0.0.1:8012/docs`。如果 Cloud 中的 Docker 构建�
 ## 自定义岗位与招聘 JD 匹配（DeepSeek）
 
 在 Android「我的」入口中支持两类个性化入口（需配置 `LLM_API_KEY`，无密钥时诚实返回 `503`）：
-- **新建自定义岗位**：输入目标岗位名称或粘贴招聘 JD，先预览 4 项能力维度与权重，确认后自动生成 8 道诊断单选、2 道 20 分制实战案例及带「非官方核对教材」标注的学习大纲切片（若配置了 `EMBEDDING_API_KEY` 会同步生成向量），按登录账号严格隔离（每位学员上限 5 个，仅本人可见、可删；删除前会弹出二次确认并列明清除范围）。
+- **新建自定义岗位**：输入目标岗位名称或粘贴招聘 JD，先预览 4 项能力维度与权重（修改原始岗位名/JD 或重解析失败会使旧预览立即失效，需重新解析后再创建），确认后携带 `Idempotency-Key` 创建并自动生成 8 道诊断单选、2 道 20 分制实战案例及带「非官方核对教材」标注的学习大纲切片（若配置了 `EMBEDDING_API_KEY` 会同步生成向量；创建成功后立即应用回执，若列表刷新失败仅重试同步、超时重试复用幂等键不重复建岗），按登录账号严格隔离（每位学员上限 5 个，仅本人可见、可删；删除前会弹出二次确认并列明清除范围）。
 - **招聘 JD 导入匹配**：针对任意已授权岗位粘贴目标 JD，输出匹配度评分、重点攻克方向与各能力差距，并可一键按 JD 优先级加权生成新版 7 天训练计划（重排复用 `analysis_id` 已确认分析快照不重复计费；编辑 JD 会立即清除旧分析结果，跨账号或变更文本触发重排返回 `409`）。
 
 ## 导入并检索主岗位资料

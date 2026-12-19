@@ -768,6 +768,286 @@ class ApiParsingTest {
         assertNull(jdMatch.plan)
     }
 
+    @Test
+    fun customRoleCreatorState_cp49InvalidatesPreviewOnInputChangeAndFailedReparse() {
+        val parsed = CustomRolePreviewResult(
+            roleName = "后端架构师",
+            summary = "高并发系统设计",
+            jdHighlights = listOf("缓存"),
+            skills = listOf(
+                CustomSkillDraft("并发控制", 1.1, 0.85, "锁与无锁"),
+                CustomSkillDraft("缓存架构", 1.0, 0.8, "多级缓存"),
+                CustomSkillDraft("数据库调优", 1.0, 0.8, "索引与慢查"),
+            ),
+        )
+
+        var state = CustomRoleCreatorState(
+            roleNameInput = "后端架构师",
+            jdInput = "熟悉高并发缓存与分布式锁",
+        )
+        state = state.onPreviewSucceeded(parsed, submittedRoleName = "后端架构师", submittedJd = "熟悉高并发缓存与分布式锁")
+        assertTrue(state.canSubmitCreate())
+
+        // Editing editable fields inside preview keeps preview valid
+        state = state.onEditableRoleNameChanged("Java 后端架构师")
+        state = state.onEditableSkillsChanged(
+            state.editableSkills.mapIndexed { idx, s -> if (idx == 0) s.copy(name = "高并发编程") else s },
+        )
+        assertTrue(state.canSubmitCreate())
+
+        // Modifying original role name invalidates preview
+        val afterNameEdit = state.onOriginalRoleNameChanged("Go 后端工程师")
+        assertNull(afterNameEdit.preview)
+        assertFalse(afterNameEdit.canSubmitCreate())
+        assertNotNull(afterNameEdit.invalidationNotice)
+
+        // Modifying original JD invalidates preview
+        val afterJdEdit = state.onOriginalJdChanged("熟悉 Kubernetes 与微服务治理")
+        assertNull(afterJdEdit.preview)
+        assertFalse(afterJdEdit.canSubmitCreate())
+        assertNotNull(afterJdEdit.invalidationNotice)
+
+        // Failed re-parse keeps preview null and prevents submitting stale preview
+        var reparsing = state.onPreviewStarted()
+        assertNull(reparsing.preview)
+        assertFalse(reparsing.canSubmitCreate())
+        reparsing = reparsing.onPreviewFailed()
+        assertNull(reparsing.preview)
+        assertFalse(reparsing.canSubmitCreate())
+
+        // Successful subsequent parse re-enables creation
+        reparsing = reparsing.onPreviewSucceeded(
+            parsed.copy(roleName = "平台工程师"),
+            submittedRoleName = "后端架构师",
+            submittedJd = "熟悉高并发缓存与分布式锁",
+        )
+        assertTrue(reparsing.canSubmitCreate())
+    }
+
+    @Test
+    fun customRoleCreatorState_cp50IdempotencyKeyAndSyncRetryRecovery() {
+        val parsed = CustomRolePreviewResult(
+            roleName = "测试架构师",
+            summary = "稳定性工程",
+            jdHighlights = emptyList(),
+            skills = listOf(
+                CustomSkillDraft("幂等设计", 1.2, 0.85, "核心"),
+                CustomSkillDraft("容错降级", 1.0, 0.8, "稳定性"),
+                CustomSkillDraft("链路追踪", 0.9, 0.75, "观测"),
+            ),
+        )
+        var counter = 0
+        val nextKey = { "idem-${++counter}" }
+
+        var state = CustomRoleCreatorState(roleNameInput = "测试架构师", jdInput = "JD 内容")
+            .onPreviewSucceeded(parsed, "测试架构师", "JD 内容")
+        val userScope = customRoleUserScope("tok-user-a")
+        val sig1 = customRoleCreatePayloadSignature(
+            userScope = userScope,
+            roleName = state.editableRoleName,
+            jdText = state.previewedJdInput.orEmpty(),
+            skills = state.editableSkills,
+            switchProfile = true,
+        )
+
+        val (withKey1, key1) = state.ensureCreateIdempotencyKey(sig1, nextKey)
+        assertEquals("idem-1", key1)
+        // Timeout (status == null) and 5xx preserve the same key
+        state = withKey1.onCreateFailed(status = null)
+        assertEquals("idem-1", state.ensureCreateIdempotencyKey(sig1, nextKey).second)
+        state = state.onCreateFailed(status = 502)
+        assertEquals("idem-1", state.ensureCreateIdempotencyKey(sig1, nextKey).second)
+
+        // Editing payload produces a new signature and rotates the key automatically
+        state = state.onEditableRoleNameChanged("新名字")
+        val sig2 = customRoleCreatePayloadSignature(
+            userScope = userScope,
+            roleName = state.editableRoleName,
+            jdText = state.previewedJdInput.orEmpty(),
+            skills = state.editableSkills,
+            switchProfile = true,
+        )
+        val (withKey2, key2) = state.ensureCreateIdempotencyKey(sig2, nextKey)
+        assertEquals("idem-2", key2)
+        state = withKey2.onCreateFailed(status = 409)
+        assertNull(state.pendingCreateIdempotencyKey)
+        assertNull(state.pendingCreatePayloadSignature)
+
+        // Creation success clears preview & stores receipt; list sync failure preserves receipt
+        val createdRole = RoleSummary(id = "custom-xyz", name = "新名字", isCustom = true, sourceType = "jd_import")
+        val createResult = CustomRoleCreateResult(
+            role = createdRole,
+            skills = listOf(SkillSummary("custom-xyz-s1", "幂等设计", 1.2, 0.85)),
+            questionCount = 10,
+            documentCount = 1,
+            switchedProfile = true,
+        )
+        state = state.onCreateSucceeded(createResult)
+        assertNull(state.preview)
+        assertNull(state.pendingCreateIdempotencyKey)
+        assertNull(state.pendingCreatePayloadSignature)
+        assertEquals(createResult, state.pendingSyncResult)
+
+        val mergedOnce = mergeCreatedRole(
+            listOf(RoleSummary("ai-product-manager", "AI 产品经理")),
+            createdRole,
+        )
+        assertEquals(2, mergedOnce.size)
+        val mergedTwice = mergeCreatedRole(mergedOnce, createdRole.copy(name = "新名字-更新"))
+        assertEquals(2, mergedTwice.size)
+        assertEquals("新名字-更新", mergedTwice[1].name)
+
+        state = state.onRoleListSyncFailed("网络超时")
+        assertEquals(createResult, state.pendingSyncResult)
+        assertEquals("网络超时", state.syncError)
+
+        state = state.onRoleListSyncSucceeded()
+        assertNull(state.pendingSyncResult)
+        assertNull(state.syncError)
+    }
+
+    @Test
+    fun customRoleCreatorState_cp52RestoresIdempotencyKeyAndPendingSyncAcrossRecreation() {
+        val parsed = CustomRolePreviewResult(
+            roleName = "恢复测试岗",
+            summary = "模拟页面重建后防重复建岗",
+            jdHighlights = listOf("幂等"),
+            skills = listOf(
+                CustomSkillDraft("幂等设计", 1.2, 0.85, "核心"),
+                CustomSkillDraft("容错降级", 1.0, 0.8, "稳定性"),
+                CustomSkillDraft("观测告警", 0.9, 0.75, "监控"),
+            ),
+        )
+        var counter = 0
+        val nextKey = { "idem-rec-${++counter}" }
+        val userA = customRoleUserScope("tok-user-a")
+        val userB = customRoleUserScope("tok-user-b")
+
+        var initial = CustomRoleCreatorState(roleNameInput = "恢复测试岗", jdInput = "JD-A")
+            .onPreviewSucceeded(parsed, "恢复测试岗", "JD-A")
+        val sig1 = customRoleCreatePayloadSignature(
+            userScope = userA,
+            roleName = initial.editableRoleName,
+            jdText = initial.previewedJdInput.orEmpty(),
+            skills = initial.editableSkills,
+            switchProfile = true,
+        )
+        val (inFlight, key1) = initial.ensureCreateIdempotencyKey(sig1, nextKey)
+        assertEquals("idem-rec-1", key1)
+
+        // 1. Simulate lost response + Activity recreation -> immediate retry reuses key1
+        val savedInFlight = encodeCustomRoleCreatorState(inFlight, userA)
+        val restoredForA = decodeCustomRoleCreatorState(savedInFlight, userA)
+        assertEquals(key1, restoredForA.ensureCreateIdempotencyKey(sig1, nextKey).second)
+
+        // 2. Re-parsing the same inputs after recreation still reuses key1
+        val reparsed = restoredForA
+            .onPreviewStarted()
+            .onPreviewSucceeded(parsed, "恢复测试岗", "JD-A")
+        assertEquals(key1, reparsed.ensureCreateIdempotencyKey(sig1, nextKey).second)
+
+        // 3. Modified payload gets a brand-new key
+        val modified = reparsed.onEditableRoleNameChanged("修改后岗位名")
+        val sig2 = customRoleCreatePayloadSignature(
+            userScope = userA,
+            roleName = modified.editableRoleName,
+            jdText = modified.previewedJdInput.orEmpty(),
+            skills = modified.editableSkills,
+            switchProfile = true,
+        )
+        assertEquals("idem-rec-2", modified.ensureCreateIdempotencyKey(sig2, nextKey).second)
+
+        // 4. Different user cannot inherit userA's persisted key or receipt
+        val restoredForB = decodeCustomRoleCreatorState(savedInFlight, userB)
+        assertNull(restoredForB.pendingCreateIdempotencyKey)
+        assertNull(restoredForB.pendingSyncResult)
+        assertNull(restoredForB.preview)
+
+        // 5. Creation succeeded + list sync failed -> recreate preserves receipt only
+        val created = CustomRoleCreateResult(
+            role = RoleSummary("custom-rec1", "恢复测试岗", isCustom = true, sourceType = "jd_import"),
+            skills = listOf(SkillSummary("custom-rec1-s1", "幂等设计", 1.2, 0.85)),
+            questionCount = 10,
+            documentCount = 1,
+            switchedProfile = true,
+        )
+        val syncFailed = inFlight
+            .onCreateSucceeded(created)
+            .onRoleListSyncFailed("列表刷新超时")
+        val savedSync = encodeCustomRoleCreatorState(syncFailed, userA)
+        val restoredSync = decodeCustomRoleCreatorState(savedSync, userA)
+        assertNull(restoredSync.preview)
+        assertFalse(restoredSync.canSubmitCreate())
+        assertEquals(created, restoredSync.pendingSyncResult)
+        assertEquals("列表刷新超时", restoredSync.syncError)
+        assertNull(decodeCustomRoleCreatorState(savedSync, userB).pendingSyncResult)
+    }
+
+    @Test
+    fun api_createCustomRoleSendsIdempotencyKeyHeader() = runBlocking {
+        var seenIdempotencyKey: String? = null
+        val serverSocket = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
+        val serverThread = thread(isDaemon = true) {
+            serverSocket.accept().use { sock ->
+                val input = BufferedInputStream(sock.getInputStream())
+                readLineAscii(input)
+                val headers = mutableMapOf<String, String>()
+                while (true) {
+                    val line = readLineAscii(input) ?: break
+                    if (line.isEmpty()) break
+                    val colon = line.indexOf(':')
+                    if (colon > 0) {
+                        headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
+                    }
+                }
+                val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
+                if (contentLength > 0) readExact(input, contentLength)
+                seenIdempotencyKey = headers["idempotency-key"]
+
+                val body = """
+                    {
+                      "role": {"id": "custom-idem1", "name": "幂等岗", "is_custom": true, "source_type": "custom"},
+                      "question_count": 10,
+                      "document_count": 1,
+                      "switched_profile": true
+                    }
+                """.trimIndent().toByteArray(Charsets.UTF_8)
+                val head = (
+                    "HTTP/1.1 201 Created\r\n" +
+                        "Content-Type: application/json; charset=utf-8\r\n" +
+                        "Content-Length: ${body.size}\r\n" +
+                        "Connection: close\r\n\r\n"
+                    ).toByteArray(Charsets.US_ASCII)
+                sock.getOutputStream().apply {
+                    write(head)
+                    write(body)
+                    flush()
+                }
+            }
+        }
+        try {
+            val api = CareerPilotApi("http://127.0.0.1:${serverSocket.localPort}/api/v1")
+            val result = api.createCustomRole(
+                token = "tok",
+                roleName = "幂等岗",
+                jdText = "",
+                skills = listOf(
+                    CustomSkillDraft("能力一", 1.0, 0.8, ""),
+                    CustomSkillDraft("能力二", 1.0, 0.8, ""),
+                    CustomSkillDraft("能力三", 1.0, 0.8, ""),
+                ),
+                switchProfile = true,
+                idempotencyKey = "11111111-2222-3333-4444-555555555555",
+            )
+            assertEquals("11111111-2222-3333-4444-555555555555", seenIdempotencyKey)
+            assertEquals("custom-idem1", result.role.id)
+            assertTrue(result.switchedProfile)
+        } finally {
+            serverSocket.close()
+            serverThread.join(1_000)
+        }
+    }
+
     private fun readLineAscii(input: InputStream): String? {
         val out = ByteArrayOutputStream()
         while (true) {

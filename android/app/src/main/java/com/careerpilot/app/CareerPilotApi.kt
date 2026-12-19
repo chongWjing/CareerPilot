@@ -77,6 +77,7 @@ internal class CareerPilotApi(private val baseUrl: String) {
         jdText: String,
         skills: List<CustomSkillDraft>,
         switchProfile: Boolean = true,
+        idempotencyKey: String? = null,
     ): CustomRoleCreateResult {
         val skillsJson = JSONArray()
         skills.forEach { item ->
@@ -98,6 +99,7 @@ internal class CareerPilotApi(private val baseUrl: String) {
             method = "POST",
             token = token,
             payload = payload,
+            idempotencyKey = idempotencyKey,
             readTimeoutMs = 60_000,
             decode = ::decodeCustomRoleCreate,
         )

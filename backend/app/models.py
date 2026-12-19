@@ -33,6 +33,7 @@ class Role(Base):
         String(24), nullable=False, server_default="official", default="official"
     )
     jd_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    create_request_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 

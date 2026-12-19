@@ -1,5 +1,6 @@
 package com.careerpilot.app
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
@@ -17,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -29,13 +31,414 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.UUID
+
+internal fun customRoleUserScope(token: String): String =
+    sha256Hex(token.trim())
+
+internal fun customRoleCreatePayloadSignature(
+    userScope: String,
+    roleName: String,
+    jdText: String,
+    skills: List<CustomSkillDraft>,
+    switchProfile: Boolean,
+): String {
+    val skillsArray = JSONArray()
+    skills.forEach { s ->
+        skillsArray.put(
+            JSONObject()
+                .put("name", s.name.trim())
+                .put("weight", String.format(Locale.US, "%.2f", s.weight))
+                .put("target_mastery", String.format(Locale.US, "%.2f", s.targetMastery))
+                .put("rationale", s.rationale.trim()),
+        )
+    }
+    val canonical = JSONObject()
+        .put("user_scope", userScope)
+        .put("role_name", roleName.trim())
+        .put("jd_text", jdText.trim())
+        .put("switch_profile", switchProfile)
+        .put("skills", skillsArray)
+        .toString()
+    return sha256Hex(canonical)
+}
+
+private fun sha256Hex(value: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+    return buildString(digest.size * 2) {
+        digest.forEach { b -> append(String.format(Locale.US, "%02x", b)) }
+    }
+}
+
+internal data class CustomRoleCreatorState(
+    val roleNameInput: String = "",
+    val jdInput: String = "",
+    val preview: CustomRolePreviewResult? = null,
+    val previewedRoleNameInput: String? = null,
+    val previewedJdInput: String? = null,
+    val editableRoleName: String = "",
+    val editableSkills: List<CustomSkillDraft> = emptyList(),
+    val invalidationNotice: String? = null,
+    val pendingCreateIdempotencyKey: String? = null,
+    val pendingCreatePayloadSignature: String? = null,
+    val pendingSyncResult: CustomRoleCreateResult? = null,
+    val syncError: String? = null,
+) {
+    fun canSubmitCreate(): Boolean {
+        return preview != null &&
+            roleNameInput.trim() == previewedRoleNameInput &&
+            jdInput.trim() == previewedJdInput &&
+            editableRoleName.isNotBlank() &&
+            editableSkills.size in 3..6 &&
+            editableSkills.all { it.name.isNotBlank() }
+    }
+
+    fun onOriginalRoleNameChanged(raw: String): CustomRoleCreatorState {
+        val next = raw.take(80)
+        val trimmed = next.trim()
+        val invalidated = preview != null && trimmed != previewedRoleNameInput
+        return if (invalidated) {
+            copy(
+                roleNameInput = next,
+                preview = null,
+                previewedRoleNameInput = null,
+                previewedJdInput = null,
+                editableRoleName = "",
+                editableSkills = emptyList(),
+                invalidationNotice = "原始岗位名称已变更，旧能力预览已失效，请重新 AI 解析后再创建。",
+            )
+        } else {
+            copy(roleNameInput = next)
+        }
+    }
+
+    fun onOriginalJdChanged(raw: String): CustomRoleCreatorState {
+        val next = raw.take(8000)
+        val trimmed = next.trim()
+        val invalidated = preview != null && trimmed != previewedJdInput
+        return if (invalidated) {
+            copy(
+                jdInput = next,
+                preview = null,
+                previewedRoleNameInput = null,
+                previewedJdInput = null,
+                editableRoleName = "",
+                editableSkills = emptyList(),
+                invalidationNotice = "招聘 JD 已变更，旧能力预览已失效，请重新 AI 解析后再创建。",
+            )
+        } else {
+            copy(jdInput = next)
+        }
+    }
+
+    fun onPreviewStarted(): CustomRoleCreatorState = copy(
+        preview = null,
+        previewedRoleNameInput = null,
+        previewedJdInput = null,
+        editableRoleName = "",
+        editableSkills = emptyList(),
+        invalidationNotice = null,
+    )
+
+    fun onPreviewSucceeded(
+        parsed: CustomRolePreviewResult,
+        submittedRoleName: String,
+        submittedJd: String,
+    ): CustomRoleCreatorState = copy(
+        preview = parsed,
+        previewedRoleNameInput = submittedRoleName.trim(),
+        previewedJdInput = submittedJd.trim(),
+        editableRoleName = parsed.roleName,
+        editableSkills = parsed.skills,
+        invalidationNotice = null,
+        pendingSyncResult = null,
+        syncError = null,
+    )
+
+    fun onPreviewFailed(): CustomRoleCreatorState = copy(
+        preview = null,
+        previewedRoleNameInput = null,
+        previewedJdInput = null,
+        editableRoleName = "",
+        editableSkills = emptyList(),
+    )
+
+    fun onEditableRoleNameChanged(raw: String): CustomRoleCreatorState =
+        copy(editableRoleName = raw.take(80))
+
+    fun onEditableSkillsChanged(nextSkills: List<CustomSkillDraft>): CustomRoleCreatorState =
+        copy(editableSkills = nextSkills)
+
+    fun ensureCreateIdempotencyKey(
+        payloadSignature: String,
+        generator: () -> String = { UUID.randomUUID().toString() },
+    ): Pair<CustomRoleCreatorState, String> {
+        val existing = pendingCreateIdempotencyKey
+        if (!existing.isNullOrBlank() && pendingCreatePayloadSignature == payloadSignature) {
+            return this to existing
+        }
+        val created = generator()
+        return copy(
+            pendingCreateIdempotencyKey = created,
+            pendingCreatePayloadSignature = payloadSignature,
+        ) to created
+    }
+
+    fun onCreateFailed(status: Int?): CustomRoleCreatorState {
+        val keepKey = status == null || status >= 500
+        return if (keepKey) {
+            this
+        } else {
+            copy(
+                pendingCreateIdempotencyKey = null,
+                pendingCreatePayloadSignature = null,
+            )
+        }
+    }
+
+    fun onCreateSucceeded(created: CustomRoleCreateResult): CustomRoleCreatorState = copy(
+        preview = null,
+        previewedRoleNameInput = null,
+        previewedJdInput = null,
+        editableRoleName = "",
+        editableSkills = emptyList(),
+        invalidationNotice = null,
+        pendingCreateIdempotencyKey = null,
+        pendingCreatePayloadSignature = null,
+        pendingSyncResult = created,
+        syncError = null,
+    )
+
+    fun onRoleListSyncFailed(message: String): CustomRoleCreatorState = copy(syncError = message)
+
+    fun onRoleListSyncSucceeded(): CustomRoleCreatorState = copy(
+        pendingSyncResult = null,
+        syncError = null,
+    )
+}
+
+internal fun encodeCustomRoleCreatorState(
+    state: CustomRoleCreatorState,
+    userScope: String,
+): String {
+    val root = JSONObject()
+        .put("user_scope", userScope)
+        .put("role_name_input", state.roleNameInput)
+        .put("jd_input", state.jdInput)
+        .put("previewed_role_name_input", state.previewedRoleNameInput ?: JSONObject.NULL)
+        .put("previewed_jd_input", state.previewedJdInput ?: JSONObject.NULL)
+        .put("editable_role_name", state.editableRoleName)
+        .put("invalidation_notice", state.invalidationNotice ?: JSONObject.NULL)
+        .put("pending_create_idempotency_key", state.pendingCreateIdempotencyKey ?: JSONObject.NULL)
+        .put("pending_create_payload_signature", state.pendingCreatePayloadSignature ?: JSONObject.NULL)
+        .put("sync_error", state.syncError ?: JSONObject.NULL)
+
+    val editableSkillsJson = JSONArray()
+    state.editableSkills.forEach { s ->
+        editableSkillsJson.put(
+            JSONObject()
+                .put("name", s.name)
+                .put("weight", s.weight)
+                .put("target_mastery", s.targetMastery)
+                .put("rationale", s.rationale),
+        )
+    }
+    root.put("editable_skills", editableSkillsJson)
+
+    state.preview?.let { preview ->
+        val highlights = JSONArray()
+        preview.jdHighlights.forEach { highlights.put(it) }
+        val previewSkills = JSONArray()
+        preview.skills.forEach { s ->
+            previewSkills.put(
+                JSONObject()
+                    .put("name", s.name)
+                    .put("weight", s.weight)
+                    .put("target_mastery", s.targetMastery)
+                    .put("rationale", s.rationale),
+            )
+        }
+        root.put(
+            "preview",
+            JSONObject()
+                .put("role_name", preview.roleName)
+                .put("summary", preview.summary)
+                .put("jd_highlights", highlights)
+                .put("skills", previewSkills),
+        )
+    }
+
+    state.pendingSyncResult?.let { created ->
+        val skillsJson = JSONArray()
+        created.skills.forEach { s ->
+            skillsJson.put(
+                JSONObject()
+                    .put("id", s.id)
+                    .put("name", s.name)
+                    .put("weight", s.weight)
+                    .put("target_mastery", s.targetMastery),
+            )
+        }
+        root.put(
+            "pending_sync_result",
+            JSONObject()
+                .put(
+                    "role",
+                    JSONObject()
+                        .put("id", created.role.id)
+                        .put("name", created.role.name)
+                        .put("is_custom", created.role.isCustom)
+                        .put("source_type", created.role.sourceType),
+                )
+                .put("skills", skillsJson)
+                .put("question_count", created.questionCount)
+                .put("document_count", created.documentCount)
+                .put("switched_profile", created.switchedProfile),
+        )
+    }
+
+    return root.toString()
+}
+
+internal fun decodeCustomRoleCreatorState(
+    rawJson: String?,
+    expectedUserScope: String,
+): CustomRoleCreatorState {
+    if (rawJson.isNullOrBlank()) return CustomRoleCreatorState()
+    return try {
+        val root = JSONObject(rawJson)
+        if (root.optString("user_scope", "") != expectedUserScope) {
+            return CustomRoleCreatorState()
+        }
+        val preview = root.optJSONObject("preview")?.let { p ->
+            val highlightsArr = p.optJSONArray("jd_highlights") ?: JSONArray()
+            val highlights = List(highlightsArr.length()) { idx -> highlightsArr.optString(idx, "") }
+                .filter { it.isNotBlank() }
+            val skillsArr = p.optJSONArray("skills") ?: JSONArray()
+            val skills = List(skillsArr.length()) { idx ->
+                val s = skillsArr.getJSONObject(idx)
+                CustomSkillDraft(
+                    name = s.optString("name", ""),
+                    weight = s.optDouble("weight", 1.0),
+                    targetMastery = s.optDouble("target_mastery", 0.8),
+                    rationale = s.optString("rationale", ""),
+                )
+            }
+            CustomRolePreviewResult(
+                roleName = p.optString("role_name", ""),
+                summary = p.optString("summary", ""),
+                jdHighlights = highlights,
+                skills = skills,
+            )
+        }
+
+        val editableSkillsArr = root.optJSONArray("editable_skills") ?: JSONArray()
+        val editableSkills = List(editableSkillsArr.length()) { idx ->
+            val s = editableSkillsArr.getJSONObject(idx)
+            CustomSkillDraft(
+                name = s.optString("name", ""),
+                weight = s.optDouble("weight", 1.0),
+                targetMastery = s.optDouble("target_mastery", 0.8),
+                rationale = s.optString("rationale", ""),
+            )
+        }
+
+        val pendingSyncResult = root.optJSONObject("pending_sync_result")?.let { r ->
+            val roleObj = r.getJSONObject("role")
+            val skillsArr = r.optJSONArray("skills") ?: JSONArray()
+            val skills = List(skillsArr.length()) { idx ->
+                val s = skillsArr.getJSONObject(idx)
+                SkillSummary(
+                    id = s.optString("id", ""),
+                    name = s.optString("name", ""),
+                    weight = s.optDouble("weight", 1.0),
+                    targetMastery = s.optDouble("target_mastery", 0.8),
+                )
+            }
+            CustomRoleCreateResult(
+                role = RoleSummary(
+                    id = roleObj.getString("id"),
+                    name = roleObj.getString("name"),
+                    isCustom = roleObj.optBoolean("is_custom", true),
+                    sourceType = roleObj.optString("source_type", "custom"),
+                ),
+                skills = skills,
+                questionCount = r.optInt("question_count", 0),
+                documentCount = r.optInt("document_count", 0),
+                switchedProfile = r.optBoolean("switched_profile", false),
+            )
+        }
+
+        CustomRoleCreatorState(
+            roleNameInput = root.optString("role_name_input", ""),
+            jdInput = root.optString("jd_input", ""),
+            preview = preview,
+            previewedRoleNameInput = root.optString("previewed_role_name_input", "").takeIf { it.isNotEmpty() && !root.isNull("previewed_role_name_input") },
+            previewedJdInput = root.optString("previewed_jd_input", "").takeIf { it.isNotEmpty() && !root.isNull("previewed_jd_input") },
+            editableRoleName = root.optString("editable_role_name", ""),
+            editableSkills = editableSkills,
+            invalidationNotice = root.optString("invalidation_notice", "").takeIf { it.isNotBlank() && !root.isNull("invalidation_notice") },
+            pendingCreateIdempotencyKey = root.optString("pending_create_idempotency_key", "").takeIf { it.isNotBlank() && !root.isNull("pending_create_idempotency_key") },
+            pendingCreatePayloadSignature = root.optString("pending_create_payload_signature", "").takeIf { it.isNotBlank() && !root.isNull("pending_create_payload_signature") },
+            pendingSyncResult = pendingSyncResult,
+            syncError = root.optString("sync_error", "").takeIf { it.isNotBlank() && !root.isNull("sync_error") },
+        )
+    } catch (_: JSONException) {
+        CustomRoleCreatorState()
+    }
+}
+
+private class CustomRolePendingStore(context: Context) {
+    private val prefs = context.getSharedPreferences("careerpilot_custom_role_pending", Context.MODE_PRIVATE)
+
+    fun read(expectedUserScope: String): CustomRoleCreatorState =
+        decodeCustomRoleCreatorState(prefs.getString(KEY_SNAPSHOT, null), expectedUserScope)
+
+    fun write(userScope: String, state: CustomRoleCreatorState) {
+        val hasRecoveryState = !state.pendingCreateIdempotencyKey.isNullOrBlank() || state.pendingSyncResult != null
+        if (!hasRecoveryState) {
+            clear()
+            return
+        }
+        prefs.edit().putString(KEY_SNAPSHOT, encodeCustomRoleCreatorState(state, userScope)).commit()
+    }
+
+    fun clear() {
+        prefs.edit().remove(KEY_SNAPSHOT).commit()
+    }
+
+    private companion object {
+        const val KEY_SNAPSHOT = "snapshot"
+    }
+}
+
+private fun customRoleCreatorStateSaver(userScope: String): Saver<CustomRoleCreatorState, String> =
+    Saver(
+        save = { state -> encodeCustomRoleCreatorState(state, userScope) },
+        restore = { raw -> decodeCustomRoleCreatorState(raw, userScope) },
+    )
+
+internal fun mergeCreatedRole(existing: List<RoleSummary>, created: RoleSummary): List<RoleSummary> {
+    return if (existing.any { it.id == created.id }) {
+        existing.map { if (it.id == created.id) created else it }
+    } else {
+        existing + created
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -45,19 +448,20 @@ internal fun CustomRoleCreatorScreen(
     roles: List<RoleSummary>,
     currentRoleId: String,
     onRolesUpdated: (List<RoleSummary>) -> Unit,
-    onSwitchedRole: (String) -> Unit,
+    onApplySwitchedRole: (String) -> Unit,
     onBack: () -> Unit,
     onUnauthorized: suspend (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val pendingStore = remember(context) { CustomRolePendingStore(context.applicationContext) }
+    val userScope = remember(token) { customRoleUserScope(token) }
     val scope = rememberCoroutineScope()
-    var roleNameInput by rememberSaveable { mutableStateOf("") }
-    var jdInput by rememberSaveable { mutableStateOf("") }
+    var state by rememberSaveable(userScope, stateSaver = customRoleCreatorStateSaver(userScope)) {
+        mutableStateOf(pendingStore.read(userScope))
+    }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
-    var preview by remember { mutableStateOf<CustomRolePreviewResult?>(null) }
-    var editableRoleName by remember { mutableStateOf("") }
-    var editableSkills by remember { mutableStateOf<List<CustomSkillDraft>>(emptyList()) }
     var pendingDeleteRole by remember { mutableStateOf<RoleSummary?>(null) }
 
     BackHandler(enabled = !busy, onBack = onBack)
@@ -66,6 +470,29 @@ internal fun CustomRoleCreatorScreen(
     val scheme = MaterialTheme.colorScheme
     val fieldShape = RoundedCornerShape(14.dp)
     val textColors = cpTextFieldColors()
+
+    suspend fun syncRoleListAfterCreate(created: CustomRoleCreateResult) {
+        try {
+            val updatedRoles = api.roles(token)
+            onRolesUpdated(updatedRoles)
+            val synced = state.onRoleListSyncSucceeded()
+            state = synced
+            pendingStore.write(userScope, synced)
+            if (created.switchedProfile) {
+                onBack()
+            } else {
+                statusNotice = "已创建「${created.role.name}」，生成 ${created.questionCount} 道初始题与学习大纲。"
+            }
+        } catch (failure: CareerPilotApiException) {
+            if (failure.status == 401) {
+                onUnauthorized(failure.message)
+            } else {
+                val failedSync = state.onRoleListSyncFailed(failure.message)
+                state = failedSync
+                pendingStore.write(userScope, failedSync)
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -83,6 +510,20 @@ internal fun CustomRoleCreatorScreen(
         )
 
         error?.let { ErrorBanner(it, onDismiss = { error = null }) }
+        state.invalidationNotice?.let { notice ->
+            SurfaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = cp.warningContainer,
+                borderColor = cp.warning.copy(alpha = 0.35f),
+            ) {
+                Text(
+                    text = notice,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cp.onWarningContainer,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
+        }
         statusNotice?.let { msg ->
             SurfaceCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -98,14 +539,83 @@ internal fun CustomRoleCreatorScreen(
             }
         }
 
+        state.pendingSyncResult?.let { created ->
+            SurfaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = cp.successContainer,
+                borderColor = cp.success.copy(alpha = 0.35f),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = if (created.switchedProfile) {
+                            "已创建并切换到「${created.role.name}」"
+                        } else {
+                            "已创建私有岗位「${created.role.name}」"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = cp.onSuccessContainer,
+                    )
+                    Text(
+                        text = "已生成 ${created.questionCount} 道初始题与学习大纲，无需重复创建。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cp.onSuccessContainer,
+                    )
+                    state.syncError?.let { syncMsg ->
+                        Text(
+                            text = "岗位列表同步暂未成功：$syncMsg",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.error,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            enabled = !busy,
+                            onClick = {
+                                busy = true
+                                error = null
+                                scope.launch {
+                                    try {
+                                        syncRoleListAfterCreate(created)
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (busy) "正在同步…" else "重试同步岗位列表")
+                        }
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = {
+                                val cleared = state.onRoleListSyncSucceeded()
+                                state = cleared
+                                pendingStore.write(userScope, cleared)
+                                onBack()
+                            },
+                        ) {
+                            Text("直接返回")
+                        }
+                    }
+                }
+            }
+        }
+
         SurfaceCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 OutlinedTextField(
-                    value = roleNameInput,
-                    onValueChange = { roleNameInput = it.take(80) },
+                    value = state.roleNameInput,
+                    onValueChange = { raw -> state = state.onOriginalRoleNameChanged(raw) },
                     label = { Text("目标岗位名称（若仅贴 JD 可留空）") },
                     placeholder = { Text("例如：Java 后端开发工程师") },
                     singleLine = true,
@@ -116,8 +626,8 @@ internal fun CustomRoleCreatorScreen(
                 )
 
                 OutlinedTextField(
-                    value = jdInput,
-                    onValueChange = { jdInput = it.take(8000) },
+                    value = state.jdInput,
+                    onValueChange = { raw -> state = state.onOriginalJdChanged(raw) },
                     label = { Text("招聘 JD 文本（选填，贴入后更贴合真实考点）") },
                     placeholder = { Text("粘贴岗位职责、任职要求、必备技术栈…") },
                     minLines = 4,
@@ -129,23 +639,33 @@ internal fun CustomRoleCreatorScreen(
                 )
 
                 PrimaryGradientButton(
-                    text = if (busy && preview == null) "正在调用 DeepSeek 解析…" else "AI 解析能力模型",
-                    enabled = !busy && (roleNameInput.isNotBlank() || jdInput.isNotBlank()),
+                    text = if (busy && state.preview == null && state.pendingSyncResult == null) {
+                        "正在调用 DeepSeek 解析…"
+                    } else {
+                        "AI 解析能力模型"
+                    },
+                    enabled = !busy && (state.roleNameInput.isNotBlank() || state.jdInput.isNotBlank()),
                     onClick = {
+                        val submittedRoleName = state.roleNameInput.trim()
+                        val submittedJd = state.jdInput.trim()
                         busy = true
                         error = null
                         statusNotice = null
+                        state = state.onPreviewStarted()
                         scope.launch {
                             try {
                                 val parsed = api.previewCustomRole(
                                     token = token,
-                                    roleName = roleNameInput.trim(),
-                                    jdText = jdInput.trim(),
+                                    roleName = submittedRoleName,
+                                    jdText = submittedJd,
                                 )
-                                preview = parsed
-                                editableRoleName = parsed.roleName
-                                editableSkills = parsed.skills
+                                state = state.onPreviewSucceeded(
+                                    parsed = parsed,
+                                    submittedRoleName = submittedRoleName,
+                                    submittedJd = submittedJd,
+                                )
                             } catch (failure: CareerPilotApiException) {
+                                state = state.onPreviewFailed()
                                 if (failure.status == 401) onUnauthorized(failure.message) else error = failure.message
                             } finally {
                                 busy = false
@@ -161,7 +681,7 @@ internal fun CustomRoleCreatorScreen(
             }
         }
 
-        preview?.let { parsed ->
+        state.preview?.let { parsed ->
             SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -187,8 +707,8 @@ internal fun CustomRoleCreatorScreen(
                     }
 
                     OutlinedTextField(
-                        value = editableRoleName,
-                        onValueChange = { editableRoleName = it.take(80) },
+                        value = state.editableRoleName,
+                        onValueChange = { raw -> state = state.onEditableRoleNameChanged(raw) },
                         label = { Text("最终岗位名称") },
                         singleLine = true,
                         enabled = !busy,
@@ -197,7 +717,7 @@ internal fun CustomRoleCreatorScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
-                    editableSkills.forEachIndexed { idx, skill ->
+                    state.editableSkills.forEachIndexed { idx, skill ->
                         Surface(
                             color = cp.subtleSurface,
                             shape = RoundedCornerShape(12.dp),
@@ -211,9 +731,10 @@ internal fun CustomRoleCreatorScreen(
                                 OutlinedTextField(
                                     value = skill.name,
                                     onValueChange = { nextName ->
-                                        editableSkills = editableSkills.mapIndexed { i, item ->
+                                        val nextSkills = state.editableSkills.mapIndexed { i, item ->
                                             if (i == idx) item.copy(name = nextName.take(60)) else item
                                         }
+                                        state = state.onEditableSkillsChanged(nextSkills)
                                     },
                                     label = { Text("能力项 ${idx + 1}") },
                                     singleLine = true,
@@ -239,9 +760,10 @@ internal fun CustomRoleCreatorScreen(
                                         Surface(
                                             onClick = {
                                                 if (!busy) {
-                                                    editableSkills = editableSkills.mapIndexed { i, item ->
+                                                    val nextSkills = state.editableSkills.mapIndexed { i, item ->
                                                         if (i == idx) item.copy(targetMastery = target) else item
                                                     }
+                                                    state = state.onEditableSkillsChanged(nextSkills)
                                                 }
                                             },
                                             shape = RoundedCornerShape(8.dp),
@@ -261,31 +783,48 @@ internal fun CustomRoleCreatorScreen(
                         }
                     }
 
-                    val validSkills = editableSkills.all { it.name.isNotBlank() } && editableSkills.size in 3..6
                     PrimaryGradientButton(
                         text = if (busy) "正在创建题库与大纲…" else "确认创建并切换",
-                        enabled = !busy && editableRoleName.isNotBlank() && validSkills,
+                        enabled = !busy && state.canSubmitCreate(),
                         onClick = {
+                            val submittedRoleName = state.editableRoleName.trim()
+                            val submittedJd = state.previewedJdInput.orEmpty()
+                            val submittedSkills = state.editableSkills.map { it.copy(name = it.name.trim()) }
+                            val payloadSignature = customRoleCreatePayloadSignature(
+                                userScope = userScope,
+                                roleName = submittedRoleName,
+                                jdText = submittedJd,
+                                skills = submittedSkills,
+                                switchProfile = true,
+                            )
+                            val (nextState, idemKey) = state.ensureCreateIdempotencyKey(payloadSignature)
+                            state = nextState
+                            pendingStore.write(userScope, nextState)
                             busy = true
                             error = null
+                            statusNotice = null
                             scope.launch {
                                 try {
                                     val created = api.createCustomRole(
                                         token = token,
-                                        roleName = editableRoleName.trim(),
-                                        jdText = jdInput.trim(),
-                                        skills = editableSkills.map { it.copy(name = it.name.trim()) },
+                                        roleName = submittedRoleName,
+                                        jdText = submittedJd,
+                                        skills = submittedSkills,
                                         switchProfile = true,
+                                        idempotencyKey = idemKey,
                                     )
-                                    val updatedRoles = api.roles(token)
-                                    onRolesUpdated(updatedRoles)
+                                    onRolesUpdated(mergeCreatedRole(roles, created.role))
                                     if (created.switchedProfile) {
-                                        onSwitchedRole(created.role.id)
-                                    } else {
-                                        statusNotice = "已创建「${created.role.name}」，生成 ${created.questionCount} 道初始题与学习大纲。"
-                                        preview = null
+                                        onApplySwitchedRole(created.role.id)
                                     }
+                                    val succeeded = state.onCreateSucceeded(created)
+                                    state = succeeded
+                                    pendingStore.write(userScope, succeeded)
+                                    syncRoleListAfterCreate(created)
                                 } catch (failure: CareerPilotApiException) {
+                                    val failed = state.onCreateFailed(failure.status)
+                                    state = failed
+                                    pendingStore.write(userScope, failed)
                                     if (failure.status == 401) onUnauthorized(failure.message) else error = failure.message
                                 } finally {
                                     busy = false

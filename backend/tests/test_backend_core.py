@@ -104,12 +104,12 @@ def test_question_seed_and_bootstrap_admin_idempotent(tmp_path: Path, monkeypatc
         preexisting_qids = set(session.scalars(select(Question.id)))
 
         try:
-            role_count = seed_roles_with_session(session)
+            role_count = seed_roles_with_session(session, only_missing=True)
             assert role_count >= 1
 
             # 1) Fallback / default seeding is idempotent
-            count1 = seed_questions(session)
-            count2 = seed_questions(session)
+            count1 = seed_questions(session, only_missing=True)
+            count2 = seed_questions(session, only_missing=True)
             assert count1 >= 8
             assert count2 == count1
 
@@ -179,9 +179,9 @@ def test_full_learner_and_admin_lifecycle(tmp_path: Path, monkeypatch) -> None:
     preexisting_admin_id: UUID | None = None
 
     with Session(engine) as session:
-        seed_roles_with_session(session)
+        seed_roles_with_session(session, only_missing=True)
         preexisting_qids = set(session.scalars(select(Question.id)))
-        seed_questions(session)
+        seed_questions(session, only_missing=True)
         newly_seeded_qids = set(session.scalars(select(Question.id))) - preexisting_qids
         created_question_ids.extend(newly_seeded_qids)
         preexisting_admin_id = session.scalar(select(User.id).where(User.account_role == "admin").limit(1))
@@ -853,9 +853,9 @@ def test_legacy_plan_fallback_cli_and_optional_ai_hooks(monkeypatch) -> None:
         preexisting_admin_id = session.scalar(select(User.id).where(User.account_role == "admin").limit(1))
 
     try:
-        # 1. Verify CLI execution `python -m app.question_seed`
+        # 1. Verify CLI execution `python -m app.question_seed --only-missing`
         cli_proc = subprocess.run(
-            [sys.executable, "-m", "app.question_seed"],
+            [sys.executable, "-m", "app.question_seed", "--only-missing"],
             cwd=str(BACKEND_ROOT),
             capture_output=True,
             text=True,
@@ -1119,7 +1119,7 @@ def test_pagination_bounds_and_edge_guards() -> None:
     created_batch_ids: list[UUID] = []
 
     with Session(engine) as session:
-        seed_roles_with_session(session)
+        seed_roles_with_session(session, only_missing=True)
         preexisting_admin_id = session.scalar(select(User.id).where(User.account_role == "admin").limit(1))
         cfg = load_settings()
         if preexisting_admin_id is None:
@@ -1359,7 +1359,7 @@ def test_admin_role_counts_and_case_submission_role_filter() -> None:
     created_attempt_ids: list[UUID] = []
 
     with Session(engine) as session:
-        seed_roles_with_session(session)
+        seed_roles_with_session(session, only_missing=True)
         preexisting_admin_id = session.scalar(select(User.id).where(User.account_role == "admin").limit(1))
         cfg = load_settings()
         if preexisting_admin_id is None:
@@ -1616,8 +1616,8 @@ def test_fsrs_mistake_scheduling_and_due_quiz_priority() -> None:
     created_user_ids: list[UUID] = []
 
     with Session(engine) as session:
-        seed_roles_with_session(session)
-        seed_questions(session)
+        seed_roles_with_session(session, only_missing=True)
+        seed_questions(session, only_missing=True)
         session.commit()
 
     try:
@@ -1759,8 +1759,8 @@ def test_tutor_three_layer_memory_context_and_role_isolation() -> None:
         }
 
     with Session(engine) as session:
-        seed_roles_with_session(session)
-        seed_questions(session)
+        seed_roles_with_session(session, only_missing=True)
+        seed_questions(session, only_missing=True)
         session.commit()
 
     real_app.dependency_overrides[get_tutor_llm_client] = lambda: _RecordingLLM()
@@ -1868,8 +1868,8 @@ def test_third_official_role_diagnostic_knowledge_and_question_bank() -> None:
 
     created_user_ids: list[UUID] = []
     with Session(engine) as session:
-        seed_roles_with_session(session)
-        seed_questions(session)
+        seed_roles_with_session(session, only_missing=True)
+        seed_questions(session, only_missing=True)
         session.commit()
 
     try:
@@ -2245,8 +2245,8 @@ def test_cp41_llm_case_admin_review_and_custom_role_isolation(monkeypatch) -> No
     created_role_ids: list[str] = []
 
     with Session(engine) as session:
-        seed_roles_with_session(session)
-        seed_questions(session)
+        seed_roles_with_session(session, only_missing=True)
+        seed_questions(session, only_missing=True)
         preexisting_admin_id = session.scalar(select(User.id).where(User.account_role == "admin").limit(1))
         admin_row = ensure_bootstrap_admin(session)
         if preexisting_admin_id is None:
@@ -2536,8 +2536,8 @@ def test_cp44_cp45_custom_role_self_grading_and_jd_analysis_reuse(monkeypatch) -
     created_role_ids: list[str] = []
 
     with Session(engine) as session:
-        seed_roles_with_session(session)
-        seed_questions(session)
+        seed_roles_with_session(session, only_missing=True)
+        seed_questions(session, only_missing=True)
         preexisting_admin_id = session.scalar(select(User.id).where(User.account_role == "admin").limit(1))
         admin_row = ensure_bootstrap_admin(session)
         if preexisting_admin_id is None:
@@ -2771,6 +2771,647 @@ def test_cp44_cp45_custom_role_self_grading_and_jd_analysis_reuse(monkeypatch) -
                 ).status_code
                 == 409
             )
+    finally:
+        with Session(engine) as session:
+            if created_user_ids:
+                session.execute(delete(LearningProfile).where(LearningProfile.user_id.in_(created_user_ids)))
+                session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
+                plan_ids = select(TrainingPlan.id).where(TrainingPlan.user_id.in_(created_user_ids))
+                session.execute(delete(TrainingTask).where(TrainingTask.plan_id.in_(plan_ids)))
+                session.execute(delete(TrainingPlan).where(TrainingPlan.user_id.in_(created_user_ids)))
+                session.execute(delete(MasteryChange).where(MasteryChange.user_id.in_(created_user_ids)))
+                session.execute(delete(SkillMastery).where(SkillMastery.user_id.in_(created_user_ids)))
+                session.execute(delete(DiagnosticAttempt).where(DiagnosticAttempt.user_id.in_(created_user_ids)))
+            for rid in created_role_ids:
+                conv_ids = select(Conversation.id).where(Conversation.role_id == rid)
+                session.execute(
+                    delete(ConversationMessage).where(ConversationMessage.conversation_id.in_(conv_ids))
+                )
+                session.execute(delete(Conversation).where(Conversation.role_id == rid))
+                doc_ids = select(Document.id).where(Document.role_id == rid)
+                session.execute(delete(Chunk).where(Chunk.document_id.in_(doc_ids)))
+                session.execute(delete(Document).where(Document.role_id == rid))
+                session.execute(delete(Question).where(Question.role_id == rid))
+                session.execute(delete(RoleSkill).where(RoleSkill.role_id == rid))
+                session.execute(delete(Skill).where(Skill.id.like(f"{rid}-%")))
+                session.execute(delete(Role).where(Role.id == rid))
+            if created_user_ids:
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            session.commit()
+
+
+def test_cp46_db_guard_and_non_destructive_seed() -> None:
+    from sqlalchemy import create_engine
+
+    from conftest import attach_test_db_guard, is_safe_test_database_name
+
+    for unsafe in (
+        "",
+        "careerpilot",
+        "postgres",
+        "template0",
+        "template1",
+        "prod",
+        "production",
+        "my_db",
+        "latest",
+        "contest",
+        "careerpilot_latest",
+        "careerpilot_contest",
+        "attest",
+        "testing",
+    ):
+        assert is_safe_test_database_name(unsafe) is False, f"expected unsafe: {unsafe!r}"
+    for safe in ("careerpilot_test", "careerpilot_test_cp47", "careerpilot_test_cp46", "test_db", "test-local"):
+        assert is_safe_test_database_name(safe) is True, f"expected safe: {safe!r}"
+
+    # Verify pre-connection interception rejects unsafe DB names before any TCP dial.
+    for bad_db in ("latest", "contest"):
+        bad_engine = create_engine(
+            f"postgresql+psycopg://careerpilot:x@127.0.0.1:1/{bad_db}",
+            connect_args={"connect_timeout": 1},
+        )
+        try:
+            attach_test_db_guard(bad_engine)
+            with pytest.raises(RuntimeError, match="Refusing to connect pytest to non-test database"):
+                with bad_engine.connect():
+                    pass
+        finally:
+            bad_engine.dispose()
+
+    target_id = "qb-ai-pm-req-01"
+    with Session(engine) as session:
+        original = session.get(Question, target_id)
+        assert original is not None
+        orig_status = original.review_status
+        orig_prompt = original.prompt
+        try:
+            original.review_status = "rejected"
+            original.prompt = "HAND_EDITED_PROMPT_CP46"
+            session.commit()
+
+            seed_roles_with_session(session, only_missing=True)
+            seed_questions(session, only_missing=True)
+            session.commit()
+
+            session.expire_all()
+            after = session.get(Question, target_id)
+            assert after is not None
+            assert after.review_status == "rejected"
+            assert after.prompt == "HAND_EDITED_PROMPT_CP46"
+        finally:
+            row = session.get(Question, target_id)
+            if row is not None:
+                row.review_status = orig_status
+                row.prompt = orig_prompt
+                session.commit()
+
+
+def test_cp50_custom_role_create_idempotency_and_quota_retry(monkeypatch) -> None:
+    import asyncio
+
+    import httpx
+
+    from app import custom_role_api
+    from app.main import app as real_app
+    from app.models import (
+        Conversation,
+        ConversationMessage,
+        LearningProfile,
+        MasteryChange,
+        Role,
+        RoleSkill,
+        Skill,
+        SkillMastery,
+    )
+
+    created_user_ids: list[UUID] = []
+    created_role_ids: list[str] = []
+    llm_calls = {"create": 0}
+    first_call_entered: asyncio.Event | None = None
+    release_first_call: asyncio.Event | None = None
+
+    class _CountingSlowCustomLLM:
+        async def chat_structured(self, messages, **_kwargs):
+            llm_calls["create"] += 1
+            if llm_calls["create"] == 1 and first_call_entered is not None and release_first_call is not None:
+                first_call_entered.set()
+                await asyncio.wait_for(release_first_call.wait(), timeout=5.0)
+            return {
+                "mcqs": [],
+                "cases": [],
+                "outline_sections": [
+                    {"heading": "幂等建岗", "content": "超时重试复用同一个 Idempotency-Key。"}
+                ],
+            }
+
+    try:
+        with TestClient(real_app) as client:
+            email = f"cp50_{uuid4().hex[:8]}@example.com"
+            reg = client.post("/api/v1/auth/register", json={"email": email, "password": "Cp50UserPass!"})
+            assert reg.status_code == 201, reg.text
+            headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+            with Session(engine) as session:
+                u = session.scalar(select(User).where(User.email == email))
+                assert u is not None
+                created_user_ids.append(u.id)
+
+            assert (
+                client.put(
+                    "/api/v1/me/profile",
+                    headers=headers,
+                    json={
+                        "role_id": "ai-product-manager",
+                        "level": "intermediate",
+                        "goal": "验证自定义岗位创建幂等性",
+                        "daily_minutes": 30,
+                        "preferences": "",
+                    },
+                ).status_code
+                == 200
+            )
+
+            monkeypatch.setenv("CAREERPILOT_OFFLINE_MODE", "0")
+            monkeypatch.setenv("LLM_API_KEY", "test-llm-key")
+            monkeypatch.delenv("EMBEDDING_API_KEY", raising=False)
+            monkeypatch.setattr(custom_role_api, "_get_llm_client", lambda: _CountingSlowCustomLLM())
+
+            idem_key = str(uuid4())
+            base_payload = {
+                "role_name": "幂等测试架构师",
+                "jd_text": "负责高并发订单系统与幂等性设计。",
+                "skills": [
+                    {"name": "幂等设计", "weight": 1.2, "target_mastery": 0.85, "rationale": "核心"},
+                    {"name": "分布式锁", "weight": 1.0, "target_mastery": 0.8, "rationale": "并发"},
+                    {"name": "链路追踪", "weight": 0.9, "target_mastery": 0.75, "rationale": "观测"},
+                ],
+                "switch_profile": True,
+            }
+
+            # 1. Concurrent in-flight retry with the same Idempotency-Key coalesces to 1 LLM call
+            async def _run_concurrent_create() -> tuple[httpx.Response, httpx.Response]:
+                nonlocal first_call_entered, release_first_call
+                first_call_entered = asyncio.Event()
+                release_first_call = asyncio.Event()
+                transport = httpx.ASGITransport(app=real_app)
+                async with httpx.AsyncClient(transport=transport, base_url="http://test") as aclient:
+                    t1 = asyncio.create_task(
+                        aclient.post(
+                            "/api/v1/me/custom-roles",
+                            headers={**headers, "Idempotency-Key": idem_key},
+                            json=base_payload,
+                        )
+                    )
+                    await asyncio.wait_for(first_call_entered.wait(), timeout=5.0)
+                    t2 = asyncio.create_task(
+                        aclient.post(
+                            "/api/v1/me/custom-roles",
+                            headers={**headers, "Idempotency-Key": idem_key},
+                            json=base_payload,
+                        )
+                    )
+                    await asyncio.sleep(0.05)
+                    release_first_call.set()
+                    return await asyncio.gather(t1, t2)
+
+            r1, r2 = asyncio.run(_run_concurrent_create())
+            assert r1.status_code == 201, r1.text
+            assert r2.status_code == 201, r2.text
+            role_id = r1.json()["role"]["id"]
+            assert r2.json()["role"]["id"] == role_id
+            assert llm_calls["create"] == 1
+            created_role_ids.append(role_id)
+
+            # 2. Repeated retry after commit returns same role without extra LLM call
+            r3 = client.post(
+                "/api/v1/me/custom-roles",
+                headers={**headers, "Idempotency-Key": idem_key},
+                json=base_payload,
+            )
+            assert r3.status_code == 201, r3.text
+            assert r3.json()["role"]["id"] == role_id
+            assert llm_calls["create"] == 1
+
+            # 3. Same Idempotency-Key with modified payload returns 409
+            modified_payload = {**base_payload, "role_name": "改名后的岗位"}
+            r_conflict = client.post(
+                "/api/v1/me/custom-roles",
+                headers={**headers, "Idempotency-Key": idem_key},
+                json=modified_payload,
+            )
+            assert r_conflict.status_code == 409, r_conflict.text
+
+            # 4. Retry with same Idempotency-Key still succeeds when user is at 5/5 custom role quota
+            for idx in range(4):
+                extra = client.post(
+                    "/api/v1/me/custom-roles",
+                    headers={**headers, "Idempotency-Key": str(uuid4())},
+                    json={
+                        **base_payload,
+                        "role_name": f"占位岗位-{idx}",
+                        "switch_profile": False,
+                    },
+                )
+                assert extra.status_code == 201, extra.text
+                created_role_ids.append(extra.json()["role"]["id"])
+
+            r_over_quota_new = client.post(
+                "/api/v1/me/custom-roles",
+                headers={**headers, "Idempotency-Key": str(uuid4())},
+                json={**base_payload, "role_name": "超额岗位", "switch_profile": False},
+            )
+            assert r_over_quota_new.status_code == 409
+
+            r_quota_retry = client.post(
+                "/api/v1/me/custom-roles",
+                headers={**headers, "Idempotency-Key": idem_key},
+                json=base_payload,
+            )
+            assert r_quota_retry.status_code == 201, r_quota_retry.text
+            assert r_quota_retry.json()["role"]["id"] == role_id
+            assert llm_calls["create"] == 5
+
+            with Session(engine) as session:
+                all_owned = list(
+                    session.scalars(select(Role.id).where(Role.owner_user_id == created_user_ids[0]))
+                )
+                assert len(all_owned) == 5
+    finally:
+        with Session(engine) as session:
+            if created_user_ids:
+                session.execute(delete(LearningProfile).where(LearningProfile.user_id.in_(created_user_ids)))
+                session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
+                plan_ids = select(TrainingPlan.id).where(TrainingPlan.user_id.in_(created_user_ids))
+                session.execute(delete(TrainingTask).where(TrainingTask.plan_id.in_(plan_ids)))
+                session.execute(delete(TrainingPlan).where(TrainingPlan.user_id.in_(created_user_ids)))
+                session.execute(delete(MasteryChange).where(MasteryChange.user_id.in_(created_user_ids)))
+                session.execute(delete(SkillMastery).where(SkillMastery.user_id.in_(created_user_ids)))
+                session.execute(delete(DiagnosticAttempt).where(DiagnosticAttempt.user_id.in_(created_user_ids)))
+            for rid in created_role_ids:
+                conv_ids = select(Conversation.id).where(Conversation.role_id == rid)
+                session.execute(
+                    delete(ConversationMessage).where(ConversationMessage.conversation_id.in_(conv_ids))
+                )
+                session.execute(delete(Conversation).where(Conversation.role_id == rid))
+                doc_ids = select(Document.id).where(Document.role_id == rid)
+                session.execute(delete(Chunk).where(Chunk.document_id.in_(doc_ids)))
+                session.execute(delete(Document).where(Document.role_id == rid))
+                session.execute(delete(Question).where(Question.role_id == rid))
+                session.execute(delete(RoleSkill).where(RoleSkill.role_id == rid))
+                session.execute(delete(Skill).where(Skill.id.like(f"{rid}-%")))
+                session.execute(delete(Role).where(Role.id == rid))
+            if created_user_ids:
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            session.commit()
+
+
+def test_cp51_concurrent_distinct_custom_role_creates_respect_quota(monkeypatch) -> None:
+    import asyncio
+
+    import httpx
+
+    from app import custom_role_api
+    from app.main import app as real_app
+    from app.models import (
+        Conversation,
+        ConversationMessage,
+        LearningProfile,
+        MasteryChange,
+        Role,
+        RoleSkill,
+        Skill,
+        SkillMastery,
+    )
+
+    created_user_ids: list[UUID] = []
+    created_role_ids: list[str] = []
+    llm_calls = {"count": 0}
+    barrier_event: asyncio.Event | None = None
+    barrier_entered = 0
+
+    class _BarrierCustomLLM:
+        async def chat_structured(self, messages, **_kwargs):
+            nonlocal barrier_entered
+            llm_calls["count"] += 1
+            if barrier_event is not None:
+                barrier_entered += 1
+                if barrier_entered >= 2:
+                    barrier_event.set()
+                await asyncio.wait_for(barrier_event.wait(), timeout=5.0)
+            return {
+                "mcqs": [],
+                "cases": [],
+                "outline_sections": [
+                    {"heading": "并发配额控制", "content": "写入事务内锁定用户行后再核对 5 岗上限。"}
+                ],
+            }
+
+    try:
+        with TestClient(real_app) as client:
+            email = f"cp51_{uuid4().hex[:8]}@example.com"
+            reg = client.post("/api/v1/auth/register", json={"email": email, "password": "Cp51UserPass!"})
+            assert reg.status_code == 201, reg.text
+            headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+            with Session(engine) as session:
+                user_row = session.scalar(select(User).where(User.email == email))
+                assert user_row is not None
+                user_id = user_row.id
+                created_user_ids.append(user_id)
+
+            assert (
+                client.put(
+                    "/api/v1/me/profile",
+                    headers=headers,
+                    json={
+                        "role_id": "ai-product-manager",
+                        "level": "intermediate",
+                        "goal": "验证并发创建不同岗位不会突破配额上限",
+                        "daily_minutes": 30,
+                        "preferences": "",
+                    },
+                ).status_code
+                == 200
+            )
+
+            monkeypatch.setenv("CAREERPILOT_OFFLINE_MODE", "0")
+            monkeypatch.setenv("LLM_API_KEY", "test-llm-key")
+            monkeypatch.delenv("EMBEDDING_API_KEY", raising=False)
+            monkeypatch.setattr(custom_role_api, "_get_llm_client", lambda: _BarrierCustomLLM())
+
+            base_skills = [
+                {"name": "并发控制", "weight": 1.2, "target_mastery": 0.85, "rationale": "核心"},
+                {"name": "事务隔离", "weight": 1.0, "target_mastery": 0.8, "rationale": "一致性"},
+                {"name": "容错治理", "weight": 0.9, "target_mastery": 0.75, "rationale": "稳定"},
+            ]
+
+            # Prepare 4 existing custom roles sequentially (barrier_event is None).
+            for idx in range(4):
+                resp = client.post(
+                    "/api/v1/me/custom-roles",
+                    headers={**headers, "Idempotency-Key": str(uuid4())},
+                    json={
+                        "role_name": f"预设岗位-{idx}",
+                        "jd_text": f"预设岗位职责-{idx}",
+                        "skills": base_skills,
+                        "switch_profile": False,
+                    },
+                )
+                assert resp.status_code == 201, resp.text
+                created_role_ids.append(resp.json()["role"]["id"])
+
+            key_a = str(uuid4())
+            key_b = str(uuid4())
+            payload_a = {
+                "role_name": "并发岗位-A",
+                "jd_text": "并发请求 A 的 JD 描述",
+                "skills": base_skills,
+                "switch_profile": False,
+            }
+            payload_b = {
+                "role_name": "并发岗位-B",
+                "jd_text": "并发请求 B 的 JD 描述",
+                "skills": base_skills,
+                "switch_profile": False,
+            }
+            llm_calls["count"] = 0
+
+            async def _fire_two_distinct() -> tuple[httpx.Response, httpx.Response]:
+                nonlocal barrier_event, barrier_entered
+                barrier_event = asyncio.Event()
+                barrier_entered = 0
+                transport = httpx.ASGITransport(app=real_app)
+                async with httpx.AsyncClient(transport=transport, base_url="http://test") as aclient:
+                    ta = asyncio.create_task(
+                        aclient.post(
+                            "/api/v1/me/custom-roles",
+                            headers={**headers, "Idempotency-Key": key_a},
+                            json=payload_a,
+                        )
+                    )
+                    tb = asyncio.create_task(
+                        aclient.post(
+                            "/api/v1/me/custom-roles",
+                            headers={**headers, "Idempotency-Key": key_b},
+                            json=payload_b,
+                        )
+                    )
+                    return await asyncio.gather(ta, tb)
+
+            ra, rb = asyncio.run(_fire_two_distinct())
+            barrier_event = None
+            assert llm_calls["count"] == 2
+            assert {ra.status_code, rb.status_code} == {201, 409}, (ra.status_code, rb.status_code, ra.text, rb.text)
+
+            if ra.status_code == 201:
+                winner_resp, winner_key, winner_payload = ra, key_a, payload_a
+            else:
+                winner_resp, winner_key, winner_payload = rb, key_b, payload_b
+            winner_role_id = winner_resp.json()["role"]["id"]
+            created_role_ids.append(winner_role_id)
+
+            with Session(engine) as session:
+                owned_ids = list(session.scalars(select(Role.id).where(Role.owner_user_id == user_id)))
+                assert len(owned_ids) == 5, owned_ids
+
+            # Replaying the winning request with the same Idempotency-Key still returns 201 and same role.id.
+            replay = client.post(
+                "/api/v1/me/custom-roles",
+                headers={**headers, "Idempotency-Key": winner_key},
+                json=winner_payload,
+            )
+            assert replay.status_code == 201, replay.text
+            assert replay.json()["role"]["id"] == winner_role_id
+            assert llm_calls["count"] == 2
+    finally:
+        with Session(engine) as session:
+            if created_user_ids:
+                session.execute(delete(LearningProfile).where(LearningProfile.user_id.in_(created_user_ids)))
+                session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
+                plan_ids = select(TrainingPlan.id).where(TrainingPlan.user_id.in_(created_user_ids))
+                session.execute(delete(TrainingTask).where(TrainingTask.plan_id.in_(plan_ids)))
+                session.execute(delete(TrainingPlan).where(TrainingPlan.user_id.in_(created_user_ids)))
+                session.execute(delete(MasteryChange).where(MasteryChange.user_id.in_(created_user_ids)))
+                session.execute(delete(SkillMastery).where(SkillMastery.user_id.in_(created_user_ids)))
+                session.execute(delete(DiagnosticAttempt).where(DiagnosticAttempt.user_id.in_(created_user_ids)))
+            for rid in created_role_ids:
+                conv_ids = select(Conversation.id).where(Conversation.role_id == rid)
+                session.execute(
+                    delete(ConversationMessage).where(ConversationMessage.conversation_id.in_(conv_ids))
+                )
+                session.execute(delete(Conversation).where(Conversation.role_id == rid))
+                doc_ids = select(Document.id).where(Document.role_id == rid)
+                session.execute(delete(Chunk).where(Chunk.document_id.in_(doc_ids)))
+                session.execute(delete(Document).where(Document.role_id == rid))
+                session.execute(delete(Question).where(Question.role_id == rid))
+                session.execute(delete(RoleSkill).where(RoleSkill.role_id == rid))
+                session.execute(delete(Skill).where(Skill.id.like(f"{rid}-%")))
+                session.execute(delete(Role).where(Role.id == rid))
+            if created_user_ids:
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            session.commit()
+
+
+def test_cp54_custom_role_idempotency_survives_cache_eviction(monkeypatch) -> None:
+    from app import custom_role_api
+    from app.main import app as real_app
+    from app.models import (
+        Conversation,
+        ConversationMessage,
+        LearningProfile,
+        MasteryChange,
+        Role,
+        RoleSkill,
+        Skill,
+        SkillMastery,
+    )
+
+    created_user_ids: list[UUID] = []
+    created_role_ids: list[str] = []
+    llm_calls = {"count": 0}
+
+    class _CountingCustomLLM:
+        async def chat_structured(self, messages, **_kwargs):
+            llm_calls["count"] += 1
+            return {
+                "mcqs": [],
+                "cases": [],
+                "outline_sections": [
+                    {"heading": "持久化幂等摘要", "content": "缓存失效后仍应通过数据库摘要拦截冲突。"}
+                ],
+            }
+
+    try:
+        with TestClient(real_app) as client:
+            email = f"cp54_{uuid4().hex[:8]}@example.com"
+            reg = client.post("/api/v1/auth/register", json={"email": email, "password": "Cp54UserPass!"})
+            assert reg.status_code == 201, reg.text
+            headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+            with Session(engine) as session:
+                user_row = session.scalar(select(User).where(User.email == email))
+                assert user_row is not None
+                user_id = user_row.id
+                created_user_ids.append(user_id)
+
+            assert (
+                client.put(
+                    "/api/v1/me/profile",
+                    headers=headers,
+                    json={
+                        "role_id": "ai-product-manager",
+                        "level": "intermediate",
+                        "goal": "验证缓存失效后幂等冲突校验",
+                        "daily_minutes": 30,
+                        "preferences": "",
+                    },
+                ).status_code
+                == 200
+            )
+
+            monkeypatch.setenv("CAREERPILOT_OFFLINE_MODE", "0")
+            monkeypatch.setenv("LLM_API_KEY", "test-llm-key")
+            monkeypatch.delenv("EMBEDDING_API_KEY", raising=False)
+            monkeypatch.setattr(custom_role_api, "_get_llm_client", lambda: _CountingCustomLLM())
+
+            idem_key = str(uuid4())
+            base_skills = [
+                {"name": "幂等持久化", "weight": 1.2, "target_mastery": 0.85, "rationale": "原始理由"},
+                {"name": "事务一致", "weight": 1.0, "target_mastery": 0.8, "rationale": "一致性"},
+                {"name": "异常兜底", "weight": 0.9, "target_mastery": 0.75, "rationale": "稳定性"},
+            ]
+            base_payload = {
+                "role_name": "冷缓存幂等测试岗",
+                "jd_text": "验证服务端重启或缓存淘汰后的幂等冲突检测。",
+                "skills": base_skills,
+                "switch_profile": True,
+            }
+
+            created = client.post(
+                "/api/v1/me/custom-roles",
+                headers={**headers, "Idempotency-Key": idem_key},
+                json=base_payload,
+            )
+            assert created.status_code == 201, created.text
+            role_id = created.json()["role"]["id"]
+            created_role_ids.append(role_id)
+            assert llm_calls["count"] == 1
+
+            with Session(engine) as session:
+                persisted_role = session.get(Role, role_id)
+                assert persisted_role is not None
+                assert persisted_role.create_request_digest is not None
+                assert len(persisted_role.create_request_digest) == 64
+
+            # Simulate cache eviction / process restart
+            with custom_role_api._CUSTOM_ROLE_CREATE_LOCK:
+                custom_role_api._CUSTOM_ROLE_CREATE_CACHE.clear()
+
+            # 1. Exact original payload replay after cache clear returns 201 with same role.id and 0 extra LLM calls
+            replay = client.post(
+                "/api/v1/me/custom-roles",
+                headers={**headers, "Idempotency-Key": idem_key},
+                json=base_payload,
+            )
+            assert replay.status_code == 201, replay.text
+            assert replay.json()["role"]["id"] == role_id
+            assert replay.json()["switched_profile"] is True
+            assert llm_calls["count"] == 1
+
+            # 2. Changing only switch_profile after cache clear returns 409
+            switch_diff = {**base_payload, "switch_profile": False}
+            switch_conflict = client.post(
+                "/api/v1/me/custom-roles",
+                headers={**headers, "Idempotency-Key": idem_key},
+                json=switch_diff,
+            )
+            assert switch_conflict.status_code == 409, switch_conflict.text
+            assert switch_conflict.json()["detail"]["code"] == "idempotency_conflict"
+
+            # 3. Changing only skill rationale after cache clear returns 409
+            rationale_diff = {
+                **base_payload,
+                "skills": [
+                    {**base_skills[0], "rationale": "修改后的理由"},
+                    base_skills[1],
+                    base_skills[2],
+                ],
+            }
+            rationale_conflict = client.post(
+                "/api/v1/me/custom-roles",
+                headers={**headers, "Idempotency-Key": idem_key},
+                json=rationale_diff,
+            )
+            assert rationale_conflict.status_code == 409, rationale_conflict.text
+            assert rationale_conflict.json()["detail"]["code"] == "idempotency_conflict"
+
+            # 4. Legacy row without create_request_digest fails closed with 409 after cache clear
+            with Session(engine) as session:
+                legacy_role = session.get(Role, role_id)
+                assert legacy_role is not None
+                saved_digest = legacy_role.create_request_digest
+                legacy_role.create_request_digest = None
+                session.commit()
+            try:
+                with custom_role_api._CUSTOM_ROLE_CREATE_LOCK:
+                    custom_role_api._CUSTOM_ROLE_CREATE_CACHE.clear()
+                legacy_resp = client.post(
+                    "/api/v1/me/custom-roles",
+                    headers={**headers, "Idempotency-Key": idem_key},
+                    json=base_payload,
+                )
+                assert legacy_resp.status_code == 409, legacy_resp.text
+                assert legacy_resp.json()["detail"]["code"] == "idempotency_conflict"
+            finally:
+                with Session(engine) as session:
+                    legacy_role = session.get(Role, role_id)
+                    if legacy_role is not None:
+                        legacy_role.create_request_digest = saved_digest
+                        session.commit()
+
+            # Confirm zero duplicate roles created
+            with Session(engine) as session:
+                owned_ids = list(session.scalars(select(Role.id).where(Role.owner_user_id == user_id)))
+                assert owned_ids == [role_id]
+                assert llm_calls["count"] == 1
     finally:
         with Session(engine) as session:
             if created_user_ids:

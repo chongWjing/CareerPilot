@@ -459,6 +459,7 @@ def test_llm_client_unconfigured_and_http_parsing(monkeypatch: pytest.MonkeyPatc
     assert qvec == [1.0, 0.5, 0.25]
 
 
+@pytest.mark.usefixtures("isolated_test_db")
 def test_embed_knowledge_idempotent_and_hybrid_rag_role_isolation(monkeypatch: pytest.MonkeyPatch) -> None:
     suffix = uuid4().hex[:8]
     role_a = f"test-role-a-{suffix}"
@@ -600,6 +601,7 @@ def test_embed_knowledge_idempotent_and_hybrid_rag_role_isolation(monkeypatch: p
         _cleanup_roles([role_a, role_b], [skill_a, skill_b])
 
 
+@pytest.mark.usefixtures("isolated_test_db")
 def test_agent_run_unconfigured_fails_honestly(monkeypatch: pytest.MonkeyPatch) -> None:
     suffix = uuid4().hex[:8]
     role_id = f"test-role-nocfg-{suffix}"
@@ -659,6 +661,7 @@ def test_agent_run_unconfigured_fails_honestly(monkeypatch: pytest.MonkeyPatch) 
         _cleanup_roles([role_id], [skill_id])
 
 
+@pytest.mark.usefixtures("isolated_test_db")
 def test_agent_run_publish_sse_replay_and_sources() -> None:
     suffix = uuid4().hex[:8]
     role_id = f"test-role-pub-{suffix}"
@@ -782,6 +785,7 @@ def test_agent_run_publish_sse_replay_and_sources() -> None:
         _cleanup_roles([role_id], [skill_id])
 
 
+@pytest.mark.usefixtures("isolated_test_db")
 def test_agent_run_rework_twice_then_fail_without_force_publish() -> None:
     suffix = uuid4().hex[:8]
     role_id = f"test-role-fail-{suffix}"
@@ -886,6 +890,7 @@ def test_agent_run_rework_twice_then_fail_without_force_publish() -> None:
         _cleanup_roles([role_id], [skill_id])
 
 
+@pytest.mark.usefixtures("isolated_test_db")
 def test_startup_recovers_interrupted_runs() -> None:
     suffix = uuid4().hex[:8]
     role_id = f"test-role-rec-{suffix}"
@@ -972,6 +977,7 @@ def test_startup_recovers_interrupted_runs() -> None:
         _cleanup_roles([role_id], [skill_id])
 
 
+@pytest.mark.usefixtures("isolated_test_db")
 def test_tutor_sse_rag_citations_honest_refusal_and_409_idempotency(monkeypatch: pytest.MonkeyPatch) -> None:
     suffix = uuid4().hex[:8]
     role_with_docs = f"test-role-tut1-{suffix}"
