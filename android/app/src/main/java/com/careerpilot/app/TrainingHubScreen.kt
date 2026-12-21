@@ -6,6 +6,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -160,7 +162,7 @@ internal fun TrainingHubScreen(
                 iconDrawableRes = R.drawable.cp_icon_quiz,
                 badge = "强化巩固",
                 badgeTone = BadgeTone.SUCCESS,
-                title = "阶段强化测验（Quiz）",
+                title = "阶段强化测验",
                 description = "按薄弱项与错题加权组卷（最多 5 题），实时更新掌握度。",
                 onClick = onOpenQuiz,
             )
@@ -169,9 +171,9 @@ internal fun TrainingHubScreen(
         item {
             CompactTrainingCard(
                 iconDrawableRes = R.drawable.cp_icon_agents,
-                badge = "多智能体生成",
+                badge = "多智能体",
                 badgeTone = BadgeTone.WARNING,
-                title = "训练运行与资源阅读（SSE）",
+                title = "智能讲义与运行记录",
                 description = "发起讲义与指南生成，追踪审核返工并展开引用原文。",
                 onClick = onOpenRunResource,
             )
@@ -179,6 +181,7 @@ internal fun TrainingHubScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CompactTrainingCard(
     @DrawableRes iconDrawableRes: Int,
@@ -213,14 +216,15 @@ private fun CompactTrainingCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
                         title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.align(Alignment.CenterVertically),
                     )
                     StatusBadge(badge, badgeTone)
                 }

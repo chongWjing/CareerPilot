@@ -124,7 +124,6 @@ def _clear_custom_role_caches() -> None:
     with custom_role_api._JD_CACHE_LOCK:
         custom_role_api._JD_ANALYSIS_CACHE.clear()
     with custom_role_api._CUSTOM_ROLE_CREATE_LOCK:
-        custom_role_api._CUSTOM_ROLE_CREATE_CACHE.clear()
         custom_role_api._INFLIGHT_CUSTOM_ROLE_CREATES.clear()
 
 

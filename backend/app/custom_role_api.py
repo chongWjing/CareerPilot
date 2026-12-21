@@ -94,24 +94,11 @@ _JD_CACHE_MAX = 500
 _JD_ANALYSIS_CACHE: dict[str, dict[str, Any]] = {}
 
 _CUSTOM_ROLE_CREATE_LOCK = Lock()
-_CUSTOM_ROLE_CREATE_MAX = 500
-_CUSTOM_ROLE_CREATE_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
 _INFLIGHT_CUSTOM_ROLE_CREATES: dict[tuple[str, str], dict[str, Any]] = {}
 
 
-def _store_custom_role_create(cache_key: tuple[str, str], snapshot: dict[str, Any]) -> None:
-    with _CUSTOM_ROLE_CREATE_LOCK:
-        _CUSTOM_ROLE_CREATE_CACHE[cache_key] = snapshot
-        while len(_CUSTOM_ROLE_CREATE_CACHE) > _CUSTOM_ROLE_CREATE_MAX:
-            oldest_key = next(iter(_CUSTOM_ROLE_CREATE_CACHE))
-            _CUSTOM_ROLE_CREATE_CACHE.pop(oldest_key, None)
-
-
-def _prune_custom_role_create_cache(role_id: str) -> None:
-    with _CUSTOM_ROLE_CREATE_LOCK:
-        stale_keys = [k for k, v in _CUSTOM_ROLE_CREATE_CACHE.items() if v.get("role_id") == role_id]
-        for k in stale_keys:
-            _CUSTOM_ROLE_CREATE_CACHE.pop(k, None)
+def _quantize_two_decimals(value: float) -> Decimal:
+    return Decimal(f"{float(value):.2f}")
 
 
 def _custom_role_request_digest(payload: CustomRoleCreateRequest) -> str:
@@ -122,8 +109,8 @@ def _custom_role_request_digest(payload: CustomRoleCreateRequest) -> str:
         "skills": [
             {
                 "name": s.name,
-                "weight": round(float(s.weight), 2),
-                "target_mastery": round(float(s.target_mastery), 2),
+                "weight": float(_quantize_two_decimals(s.weight)),
+                "target_mastery": float(_quantize_two_decimals(s.target_mastery)),
                 "rationale": s.rationale,
             }
             for s in payload.skills
@@ -528,8 +515,8 @@ async def create_custom_role(
             {
                 "skill_id": f"{role_id}-s{idx}",
                 "name": spec.name,
-                "weight": float(spec.weight),
-                "target_mastery": float(spec.target_mastery),
+                "weight": float(_quantize_two_decimals(spec.weight)),
+                "target_mastery": float(_quantize_two_decimals(spec.target_mastery)),
                 "rationale": spec.rationale,
             }
             for idx, spec in enumerate(payload.skills, start=1)
@@ -799,9 +786,6 @@ async def create_custom_role(
                 {"code": "idempotency_conflict", "message": "幂等键冲突，请重试或刷新岗位列表"},
             ) from None
 
-        if cache_key is not None:
-            _store_custom_role_create(cache_key, {"request_digest": req_digest, "role_id": role_id})
-
         # Run optional embedding only after committing and releasing the user row lock.
         if has_embedding_key():
             try:
@@ -866,8 +850,84 @@ def delete_custom_role(
     session.execute(delete(Skill).where(Skill.id.like(f"{role_id}-%")))
     session.execute(delete(Role).where(Role.id == role_id))
     session.commit()
-    _prune_custom_role_create_cache(role_id)
     return Response(status_code=204)
+
+
+def _jd_replan_request_digest(
+    *,
+    role_id: str,
+    jd_sha256: str,
+    daily_minutes: int,
+    analysis_id: str | None,
+) -> str:
+    canonical = {
+        "role_id": role_id,
+        "jd_sha256": jd_sha256,
+        "daily_minutes": int(daily_minutes),
+        "analysis_id": (analysis_id or "").strip(),
+    }
+    return sha256(json.dumps(canonical, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _verify_existing_idempotent_replan(
+    existing: TrainingPlan,
+    *,
+    role_id: str,
+    req_digest: str,
+) -> None:
+    """Validate JD replan idempotency ownership/digest (fail-closed if digest missing)."""
+    if (
+        existing.role_id != role_id
+        or existing.replan_request_digest is None
+        or existing.replan_request_digest != req_digest
+    ):
+        raise HTTPException(
+            409,
+            {"code": "idempotency_conflict", "message": "幂等键已被其他 JD 重排请求使用"},
+        )
+
+
+def _build_replayed_jd_match_response(
+    session: Session,
+    *,
+    role: Role,
+    existing_plan: TrainingPlan,
+    user_id: UUID,
+    jd_digest: str,
+    requested_analysis_id: str | None,
+) -> dict[str, Any]:
+    """Build a replay response from the committed TrainingPlan without calling LLM or mutating active flags."""
+    cached = _load_jd_analysis(requested_analysis_id) if requested_analysis_id else None
+    cache_matches = (
+        cached is not None
+        and cached["user_id"] == str(user_id)
+        and cached["role_id"] == role.id
+        and cached["jd_sha256"] == jd_digest
+    )
+    if cache_matches and cached is not None:
+        overall_score = cached["overall_match_score"]
+        summary = cached["summary"]
+        recommended_focus = cached["recommended_focus"]
+        skill_gaps = cached["skill_gaps"]
+        analysis_id = requested_analysis_id or ""
+    else:
+        reason = existing_plan.replan_reason or ""
+        prefix = "JD 匹配定向强化："
+        recommended_focus = reason[len(prefix) :].strip() if reason.startswith(prefix) else reason.strip()
+        overall_score = 0
+        summary = "已恢复本次 JD 重排生成的训练计划（历史分析缓存已过期，计划版本保持不变）。"
+        skill_gaps = []
+        analysis_id = requested_analysis_id or ""
+    return {
+        "analysis_id": analysis_id,
+        "role_id": role.id,
+        "role_name": role.name,
+        "overall_match_score": overall_score,
+        "summary": summary,
+        "recommended_focus": recommended_focus,
+        "skill_gaps": skill_gaps,
+        "plan": serialize_plan(session, existing_plan),
+    }
 
 
 @router.post("/me/jd-match", summary="导入招聘 JD 对比岗位能力画像并可选重排训练计划")
@@ -875,6 +935,7 @@ async def match_job_description(
     payload: JdMatchRequest,
     session: DatabaseSession,
     login_session: CurrentSession,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> dict[str, Any]:
     profile = session.get(LearningProfile, login_session.user_id)
     target_role_id = (payload.role_id or (profile.role_id if profile else "")).strip()
@@ -889,7 +950,7 @@ async def match_job_description(
         .order_by(RoleSkill.position, Skill.id)
     ).all()
     if not role_skills:
-        raise HTTPException(409, "该岗位暂未配置能力项")
+        raise HTTPException(409, {"code": "role_skills_missing", "message": "该岗位暂未配置能力项"})
 
     mastery_rows = list(
         session.scalars(
@@ -901,6 +962,41 @@ async def match_job_description(
     )
     mastery_by_skill = {row.skill_id: float(row.score) for row in mastery_rows}
     jd_digest = sha256(payload.jd_text.encode("utf-8")).hexdigest()
+    clean_idem_key = (idempotency_key or "").strip()[:128] or None
+    minutes = payload.daily_minutes or (profile.daily_minutes if profile else 45)
+    replan_digest = (
+        _jd_replan_request_digest(
+            role_id=role.id,
+            jd_sha256=jd_digest,
+            daily_minutes=minutes,
+            analysis_id=payload.analysis_id,
+        )
+        if payload.apply_replan
+        else ""
+    )
+
+    # Check committed idempotent replan BEFORE consulting ephemeral analysis cache or calling LLM.
+    if payload.apply_replan and clean_idem_key is not None:
+        existing_replan = session.scalar(
+            select(TrainingPlan).where(
+                TrainingPlan.user_id == login_session.user_id,
+                TrainingPlan.replan_idempotency_key == clean_idem_key,
+            )
+        )
+        if existing_replan is not None:
+            _verify_existing_idempotent_replan(
+                existing_replan,
+                role_id=role.id,
+                req_digest=replan_digest,
+            )
+            return _build_replayed_jd_match_response(
+                session,
+                role=role,
+                existing_plan=existing_replan,
+                user_id=login_session.user_id,
+                jd_digest=jd_digest,
+                requested_analysis_id=payload.analysis_id,
+            )
 
     if payload.analysis_id:
         cached = _load_jd_analysis(payload.analysis_id)
@@ -910,7 +1006,13 @@ async def match_job_description(
             or cached["role_id"] != role.id
             or cached["jd_sha256"] != jd_digest
         ):
-            raise HTTPException(409, "JD 内容已变更或分析结果已失效，请重新执行 AI 匹配分析")
+            raise HTTPException(
+                409,
+                {
+                    "code": "jd_analysis_expired",
+                    "message": "JD 内容已变更或分析结果已失效，请重新执行 AI 匹配分析",
+                },
+            )
         analysis_id = payload.analysis_id
         overall_score = cached["overall_match_score"]
         summary = cached["summary"]
@@ -927,6 +1029,8 @@ async def match_job_description(
             }
             for link, skill in role_skills
         ]
+        # Release read transaction before awaiting external LLM call.
+        session.rollback()
 
         system_msg = (
             "你是 AI 岗位招聘匹配与训练规划顾问。请将用户粘贴的招聘 JD 要求映射到给定岗位的能力项，"
@@ -1020,17 +1124,58 @@ async def match_job_description(
 
     plan_payload: dict[str, Any] | None = None
     if payload.apply_replan:
-        minutes = payload.daily_minutes or (profile.daily_minutes if profile else 45)
-        new_plan = recalculate_plan(
-            session,
-            login_session.user_id,
-            role.id,
-            minutes,
-            reason=f"JD 匹配定向强化：{recommended_focus}",
-            priority_boosts=priority_boosts,
-        )
-        session.commit()
-        plan_payload = serialize_plan(session, new_plan)
+        # Serialize replan versioning and idempotency checks per user without holding locks across LLM awaits.
+        session.execute(
+            select(User.id).where(User.id == login_session.user_id).with_for_update()
+        ).one()
+        if clean_idem_key is not None:
+            existing_plan = session.scalar(
+                select(TrainingPlan).where(
+                    TrainingPlan.user_id == login_session.user_id,
+                    TrainingPlan.replan_idempotency_key == clean_idem_key,
+                )
+            )
+            if existing_plan is not None:
+                _verify_existing_idempotent_replan(
+                    existing_plan,
+                    role_id=role.id,
+                    req_digest=replan_digest,
+                )
+                # Return the original plan snapshot without mutating active state on newer plans.
+                plan_payload = serialize_plan(session, existing_plan)
+                session.commit()
+        if plan_payload is None:
+            try:
+                new_plan = recalculate_plan(
+                    session,
+                    login_session.user_id,
+                    role.id,
+                    minutes,
+                    reason=f"JD 匹配定向强化：{recommended_focus}",
+                    priority_boosts=priority_boosts,
+                    replan_idempotency_key=clean_idem_key,
+                    replan_request_digest=replan_digest if clean_idem_key is not None else None,
+                )
+                session.commit()
+                plan_payload = serialize_plan(session, new_plan)
+            except IntegrityError:
+                session.rollback()
+                if clean_idem_key is None:
+                    raise
+                existing_plan = session.scalar(
+                    select(TrainingPlan).where(
+                        TrainingPlan.user_id == login_session.user_id,
+                        TrainingPlan.replan_idempotency_key == clean_idem_key,
+                    )
+                )
+                if existing_plan is None:
+                    raise
+                _verify_existing_idempotent_replan(
+                    existing_plan,
+                    role_id=role.id,
+                    req_digest=replan_digest,
+                )
+                plan_payload = serialize_plan(session, existing_plan)
 
     return {
         "analysis_id": analysis_id,

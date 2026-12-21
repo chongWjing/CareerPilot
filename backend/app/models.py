@@ -118,6 +118,7 @@ class User(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     email: Mapped[str] = mapped_column(String(320), unique=True)
+    display_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
     password_hash: Mapped[str] = mapped_column(Text)
     account_role: Mapped[str] = mapped_column(String(16))
 
@@ -180,6 +181,9 @@ class MasteryChange(Base):
 
 class TrainingPlan(Base):
     __tablename__ = "plans"
+    __table_args__ = (
+        UniqueConstraint("user_id", "replan_idempotency_key", name="uq_plans_user_replan_idempotency_key"),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -188,6 +192,8 @@ class TrainingPlan(Base):
     daily_minutes: Mapped[int]
     active: Mapped[bool] = mapped_column(Boolean)
     replan_reason: Mapped[str] = mapped_column(Text)
+    replan_idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True, default=None)
+    replan_request_digest: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 

@@ -17,9 +17,11 @@ internal fun parseApiError(
     if (body.isNotBlank()) {
         try {
             val obj = JSONObject(body)
+            val detailObj = obj.optJSONObject("detail")
             code = obj.optString("code").takeIf { it.isNotBlank() }
+                ?: detailObj?.optString("code")?.takeIf { it.isNotBlank() }
             messageId = obj.optString("message_id").takeIf { it.isNotBlank() }
-                ?: obj.optJSONObject("detail")?.optString("message_id")?.takeIf { it.isNotBlank() }
+                ?: detailObj?.optString("message_id")?.takeIf { it.isNotBlank() }
 
             serverMessage = obj.optString("message").takeIf { it.isNotBlank() }
                 ?: extractDetailMessage(obj.opt("detail"))
@@ -36,8 +38,15 @@ internal fun parseApiError(
         429 -> "操作过于频繁，请稍后重试"
         else -> "服务暂不可用（HTTP $status）"
     }
+    val localized = serverMessage?.let { msg ->
+        if (msg.contains("value is not a valid email address", ignoreCase = true)) {
+            "请输入有效的邮箱地址（不能使用 .local 等保留域名）"
+        } else {
+            msg
+        }
+    }
     return ApiErrorPayload(
-        message = serverMessage ?: fallback,
+        message = localized ?: fallback,
         code = code,
         messageId = messageId,
     )
@@ -573,6 +582,30 @@ internal fun decodeJdMatchResult(body: String): JdMatchResult {
         skillGaps = gaps,
         plan = root.optJSONObject("plan")?.let(::decodeTrainingPlan),
         analysisId = root.optNonBlankString("analysis_id"),
+    )
+}
+
+internal fun decodeLearnerAccount(body: String): LearnerAccount {
+    val root = JSONObject(body)
+    val email = root.getString("email")
+    val displayName = root.optString("display_name", "").trim()
+        .ifBlank { email.substringBefore("@") }
+    return LearnerAccount(
+        id = root.getString("id"),
+        email = email,
+        displayName = displayName,
+        accountRole = root.optString("account_role", "learner").ifBlank { "learner" },
+    )
+}
+
+internal fun decodeChangePasswordResult(body: String): ChangePasswordResult {
+    val root = JSONObject(body)
+    val token = root.getString("access_token")
+    if (token.isBlank()) throw JSONException("Missing rotated session token")
+    return ChangePasswordResult(
+        accessToken = token,
+        expiresAt = root.optString("expires_at", ""),
+        revokedSessions = root.optInt("revoked_sessions", 0),
     )
 }
 

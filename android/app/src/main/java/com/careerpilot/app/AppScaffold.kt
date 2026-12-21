@@ -136,11 +136,15 @@ private enum class ProfileSubRoute {
 internal fun AppScaffold(
     api: CareerPilotApi,
     token: String,
+    account: LearnerAccount,
     roles: List<RoleSummary>,
     profile: LearningProfile,
+    onAccountUpdated: (LearnerAccount) -> Unit,
+    onTokenRotated: suspend (String) -> Unit,
     onProfileUpdated: (LearningProfile) -> Unit,
     onRolesUpdated: (List<RoleSummary>) -> Unit,
     onLogout: suspend () -> Unit,
+    onSwitchAccount: suspend () -> Unit,
     onUnauthorized: suspend (String) -> Unit,
 ) {
     var currentTabName by rememberSaveable { mutableStateOf(MainTab.TODAY.name) }
@@ -388,8 +392,11 @@ internal fun AppScaffold(
                     ProfileSubRoute.MAIN -> ProfileTabScreen(
                         api = api,
                         token = token,
+                        account = account,
                         roles = roles,
                         profile = profile,
+                        onAccountUpdated = onAccountUpdated,
+                        onTokenRotated = onTokenRotated,
                         onProfileUpdated = { updated ->
                             onProfileUpdated(updated)
                             dataVersion++
@@ -398,6 +405,7 @@ internal fun AppScaffold(
                         onOpenCustomRole = { profileSubRouteName = ProfileSubRoute.CUSTOM_ROLE.name },
                         onOpenJdMatch = { profileSubRouteName = ProfileSubRoute.JD_MATCH.name },
                         onLogout = onLogout,
+                        onSwitchAccount = onSwitchAccount,
                         onUnauthorized = onUnauthorized,
                     )
                 }
@@ -424,10 +432,10 @@ internal fun FloatingBottomNavBar(
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(18.dp),
             color = cp.cardSurface.copy(alpha = 0.96f),
             border = BorderStroke(1.dp, cp.cardBorder),
-            shadowElevation = if (dark) 4.dp else 8.dp,
+            shadowElevation = if (dark) 2.dp else 4.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -440,18 +448,18 @@ internal fun FloatingBottomNavBar(
                 MainTab.entries.forEach { tab ->
                     val isSelected = currentTab == tab
                     val pillColor by animateColorAsState(
-                        targetValue = if (isSelected) scheme.primaryContainer else Color.Transparent,
+                        targetValue = if (isSelected) cp.subtleSurface else Color.Transparent,
                         animationSpec = tween(durationMillis = 180),
                         label = "navPillBg_${tab.name}",
                     )
                     val contentColor by animateColorAsState(
-                        targetValue = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
+                        targetValue = if (isSelected) scheme.onSurface else scheme.onSurfaceVariant,
                         animationSpec = tween(durationMillis = 180),
                         label = "navPillFg_${tab.name}",
                     )
                     Surface(
                         onClick = { onSelectTab(tab) },
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = pillColor,
                         modifier = Modifier
                             .weight(1f)

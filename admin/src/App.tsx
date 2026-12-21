@@ -9,6 +9,7 @@ import {
 } from './api';
 import { EvaluationsTab } from './components/EvaluationsTab';
 import {
+  BrandLogo,
   CaseReviewIcon,
   EvalIcon,
   KnowledgeIcon,
@@ -176,10 +177,10 @@ export default function App() {
       <main className="shell login-shell">
         <header className="topbar">
           <div className="brand">
-            <img src="/assets/brand-icon.png" alt="CareerPilot" className="brand-mark-img" />
+            <BrandLogo className="brand-mark-svg" />
             <span className="brand-copy">
               CareerPilot
-              <span className="brand-tag">ADMIN WORKBENCH</span>
+              <span className="brand-tag">智能实训管理台</span>
             </span>
           </div>
         </header>
@@ -222,10 +223,10 @@ export default function App() {
       <aside className="sidebar" aria-label="管理台导航">
         <div className="sidebar-top-row">
           <div className="sidebar-brand">
-            <img src="/assets/brand-icon.png" alt="CareerPilot" className="brand-mark-img" />
+            <BrandLogo className="brand-mark-svg" />
             <div className="sidebar-brand-text">
               <span className="brand-name">CareerPilot</span>
-              <span className="brand-tag">ADMIN WORKBENCH</span>
+              <span className="brand-tag">智能实训管理台</span>
             </div>
           </div>
 

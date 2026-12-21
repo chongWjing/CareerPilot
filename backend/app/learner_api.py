@@ -14,7 +14,7 @@ from argon2.exceptions import VerifyMismatchError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -40,6 +40,53 @@ class Credentials(BaseModel):
 
     email: EmailStr
     password: Annotated[SecretStr, Field(min_length=12, max_length=128)]
+
+
+class RegisterCredentials(Credentials):
+    display_name: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=40)] = None
+
+
+class AccountInfo(BaseModel):
+    id: str
+    email: str
+    display_name: str
+    account_role: str
+
+
+class AccountUpdatePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+
+
+class ChangePasswordPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: Annotated[SecretStr, Field(min_length=1, max_length=128)]
+    new_password: Annotated[SecretStr, Field(min_length=12, max_length=128)]
+
+
+class ChangePasswordResult(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_at: datetime
+    revoked_sessions: int
+
+
+def _resolve_display_name(user: User) -> str:
+    raw = (user.display_name or "").strip()
+    if raw:
+        return raw
+    return user.email.split("@", 1)[0]
+
+
+def _to_account_info(user: User) -> AccountInfo:
+    return AccountInfo(
+        id=str(user.id),
+        email=user.email,
+        display_name=_resolve_display_name(user),
+        account_role=user.account_role,
+    )
 
 
 class SessionToken(BaseModel):
@@ -118,12 +165,14 @@ CurrentSession = Annotated[LoginSession, Depends(require_session)]
 
 
 @router.post("/auth/register", status_code=201, dependencies=[Depends(limit_attempts)])
-def register(payload: Credentials, session: DatabaseSession, response: Response) -> SessionToken:
+def register(payload: RegisterCredentials, session: DatabaseSession, response: Response) -> SessionToken:
+    clean_name = (payload.display_name or "").strip() or None
     user = session.scalars(
         insert(User)
         .values(
             id=uuid4(),
             email=payload.email.casefold(),
+            display_name=clean_name,
             password_hash=passwords.hash(payload.password.get_secret_value()),
             account_role="learner",
         )
@@ -155,6 +204,68 @@ def logout(session: DatabaseSession, login_session: CurrentSession) -> Response:
     login_session.revoked_at = datetime.now(UTC)
     session.commit()
     return Response(status_code=204)
+
+
+@router.get("/me/account", response_model=AccountInfo)
+def get_account(session: DatabaseSession, login_session: CurrentSession) -> AccountInfo:
+    user = session.get(User, login_session.user_id)
+    if user is None:
+        raise HTTPException(401, "请重新登录", headers={"WWW-Authenticate": "Bearer"})
+    return _to_account_info(user)
+
+
+@router.patch("/me/account", response_model=AccountInfo)
+def update_account(
+    payload: AccountUpdatePayload,
+    session: DatabaseSession,
+    login_session: CurrentSession,
+) -> AccountInfo:
+    user = session.get(User, login_session.user_id)
+    if user is None:
+        raise HTTPException(401, "请重新登录", headers={"WWW-Authenticate": "Bearer"})
+    user.display_name = payload.display_name
+    session.commit()
+    return _to_account_info(user)
+
+
+@router.post("/me/password", response_model=ChangePasswordResult, dependencies=[Depends(limit_attempts)])
+def change_password(
+    payload: ChangePasswordPayload,
+    session: DatabaseSession,
+    login_session: CurrentSession,
+    response: Response,
+) -> ChangePasswordResult:
+    user = session.get(User, login_session.user_id)
+    if user is None:
+        raise HTTPException(401, "请重新登录", headers={"WWW-Authenticate": "Bearer"})
+    current_pwd = payload.current_password.get_secret_value()
+    new_pwd = payload.new_password.get_secret_value()
+    try:
+        passwords.verify(user.password_hash, current_pwd)
+    except VerifyMismatchError:
+        raise HTTPException(401, "当前密码不正确") from None
+    if new_pwd == current_pwd:
+        raise HTTPException(422, "新密码不能与当前密码相同")
+
+    now = datetime.now(UTC)
+    user.password_hash = passwords.hash(new_pwd)
+    revoke_result = session.execute(
+        update(LoginSession)
+        .where(LoginSession.user_id == user.id, LoginSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    revoked_count = int(revoke_result.rowcount or 0)
+
+    new_token = token_urlsafe(32)
+    expires_at = now + session_lifetime
+    session.add(LoginSession(token_digest=token_digest(new_token), user_id=user.id, expires_at=expires_at))
+    session.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return ChangePasswordResult(
+        access_token=new_token,
+        expires_at=expires_at,
+        revoked_sessions=revoked_count,
+    )
 
 
 @router.get("/me/profile")

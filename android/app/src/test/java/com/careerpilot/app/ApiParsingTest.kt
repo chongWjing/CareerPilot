@@ -1048,6 +1048,547 @@ class ApiParsingTest {
         }
     }
 
+    @Test
+    fun parseApiError_extractsNestedFastApiDetailCode() {
+        val expired = parseApiError(
+            409,
+            """{"detail":{"code":"jd_analysis_expired","message":"JD 内容已变更或分析结果已失效，请重新执行 AI 匹配分析"}}""",
+            "/me/jd-match",
+            true,
+        )
+        assertEquals("jd_analysis_expired", expired.code)
+        assertEquals("JD 内容已变更或分析结果已失效，请重新执行 AI 匹配分析", expired.message)
+    }
+
+    @Test
+    fun customRoleDelete_cp56HandlesRefreshFailureWithoutDuplicateDelete() = runBlocking {
+        val methods = mutableListOf<String>()
+        var roleGetCount = 0
+        val serverSocket = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
+        val serverThread = thread(isDaemon = true) {
+            repeat(3) {
+                serverSocket.accept().use { sock ->
+                    val input = BufferedInputStream(sock.getInputStream())
+                    val reqLine = readLineAscii(input) ?: return@use
+                    val method = reqLine.split(' ').getOrElse(0) { "" }
+                    methods += method
+                    while (true) {
+                        val line = readLineAscii(input) ?: break
+                        if (line.isEmpty()) break
+                    }
+                    val (statusLine, body) = when {
+                        method == "DELETE" -> "HTTP/1.1 204 No Content" to ""
+                        roleGetCount++ == 0 -> "HTTP/1.1 503 Service Unavailable" to """{"detail":"临时刷新失败"}"""
+                        else -> "HTTP/1.1 200 OK" to """[{"id":"ai-product-manager","name":"AI 产品经理","is_custom":false,"source_type":"official"}]"""
+                    }
+                    val bodyBytes = body.toByteArray(Charsets.UTF_8)
+                    val head = (
+                        "$statusLine\r\n" +
+                            "Content-Type: application/json; charset=utf-8\r\n" +
+                            "Content-Length: ${bodyBytes.size}\r\n" +
+                            "Connection: close\r\n\r\n"
+                        ).toByteArray(Charsets.US_ASCII)
+                    sock.getOutputStream().apply {
+                        write(head)
+                        write(bodyBytes)
+                        flush()
+                    }
+                }
+            }
+        }
+        try {
+            val api = CareerPilotApi("http://127.0.0.1:${serverSocket.localPort}/api/v1")
+            val initialRoles = listOf(
+                RoleSummary("ai-product-manager", "AI 产品经理"),
+                RoleSummary("custom-del1", "待删岗位", isCustom = true, sourceType = "custom"),
+            )
+            api.deleteCustomRole("tok", "custom-del1")
+            val locallyRemoved = removeDeletedRole(initialRoles, "custom-del1")
+            assertEquals(1, locallyRemoved.size)
+            val firstGetFailed = runCatching { api.roles("tok") }.isFailure
+            assertTrue(firstGetFailed)
+            val recovered = api.roles("tok")
+            assertEquals(1, recovered.size)
+            assertEquals(listOf("DELETE", "GET", "GET"), methods)
+
+            val (gone, goneMsg) = resolveDeleteTimeoutCheck(recovered, "custom-del1", "待删岗位")
+            assertTrue(gone)
+            assertTrue(goneMsg.contains("已删除"))
+            val (stillThere, stillMsg) = resolveDeleteTimeoutCheck(initialRoles, "custom-del1", "待删岗位")
+            assertFalse(stillThere)
+            assertTrue(stillMsg.contains("仍在列表中"))
+        } finally {
+            serverSocket.close()
+            serverThread.join(1_000)
+        }
+    }
+
+    @Test
+    fun jdMatchAndCustomRole_cp56ExpiredGuidanceTruncationAndQuotaGuard() {
+        val sampleJd = "岗位职责：负责企业级 RAG 知识库产品设计与评测体系搭建，具备跨团队协作能力。"
+        val sampleResult = JdMatchResult(
+            roleId = "ai-product-manager",
+            roleName = "AI 产品经理",
+            overallMatchScore = 76,
+            summary = "基础扎实",
+            recommendedFocus = "评测体系",
+            skillGaps = emptyList(),
+            plan = null,
+            analysisId = "ana-old-1",
+        )
+
+        var jdState = JdMatchUiState().onJdChanged(sampleJd).onAnalyzeSucceeded(sampleResult, sampleJd)
+        assertTrue(jdState.canReplan())
+
+        // 409 role_skills_missing keeps result and shows error
+        val missingSkills = jdState.onReplanFailed(409, "role_skills_missing", "该岗位暂未配置能力项")
+        assertNotNull(missingSkills.result)
+        assertEquals("该岗位暂未配置能力项", missingSkills.error)
+        assertNull(missingSkills.expiredNotice)
+
+        // Network failure keeps result for retry
+        val networkErr = jdState.onReplanFailed(null, null, "无法连接服务")
+        assertNotNull(networkErr.result)
+        assertEquals("无法连接服务", networkErr.error)
+        assertNull(networkErr.expiredNotice)
+
+        // 409 jd_analysis_expired preserves jdInput, clears old result/analysisId, guides re-analysis
+        val expired = jdState.onReplanFailed(409, "jd_analysis_expired", "分析结果已失效")
+        assertEquals(sampleJd, expired.jdInput)
+        assertNull(expired.result)
+        assertNull(expired.analyzedJdText)
+        assertFalse(expired.canReplan())
+        assertNotNull(expired.expiredNotice)
+
+        // > 8000 char truncation warning on both screens
+        val overLimit = "测".repeat(MAX_JD_LENGTH + 12)
+        val jdTruncated = JdMatchUiState().onJdChanged(overLimit)
+        assertTrue(jdTruncated.jdTruncatedWarning)
+        assertEquals(MAX_JD_LENGTH, jdTruncated.jdInput.length)
+
+        val creatorTruncated = CustomRoleCreatorState(roleNameInput = "测试岗").onOriginalJdChanged(overLimit)
+        assertTrue(creatorTruncated.jdTruncatedWarning)
+        assertEquals(MAX_JD_LENGTH, creatorTruncated.jdInput.length)
+
+        // Quota full ALWAYS disables new parse, even when a pending retry key exists (CP-58)
+        assertFalse(creatorTruncated.canStartNewParse(customRoleCount = MAX_CUSTOM_ROLES))
+        val withPendingKey = creatorTruncated.copy(pendingCreateIdempotencyKey = "idem-pending")
+        assertFalse(withPendingKey.canStartNewParse(customRoleCount = MAX_CUSTOM_ROLES))
+    }
+
+    @Test
+    fun customRoleCreatorState_cp58FullQuotaOnlyAllowsExactPendingRetryAndPreservesSnapshot() {
+        val userScope = customRoleUserScope("tok-user-cp58")
+        val initialSkills = listOf(
+            CustomSkillDraft("分布式事务", 1.2, 0.85, "核心能力"),
+            CustomSkillDraft("限流降级", 1.0, 0.80, "稳定性"),
+            CustomSkillDraft("可观测性", 1.0, 0.80, "监控"),
+        )
+        val preview = CustomRolePreviewResult(
+            roleName = "后端架构师",
+            summary = "偏高并发架构",
+            jdHighlights = listOf("高并发"),
+            skills = initialSkills,
+        )
+        val jdText = "负责高并发分布式系统设计与限流降级治理，要求三年以上大型服务经验。"
+
+        val readyState = CustomRoleCreatorState()
+            .onOriginalRoleNameChanged("后端架构师")
+            .onOriginalJdChanged(jdText)
+            .onPreviewSucceeded(preview, "后端架构师", jdText)
+
+        // Submit at 4/5 allocates key1 and saves snapshot; simulate timeout and state recreation
+        val (submitted, key1) = requireNotNull(
+            readyState.prepareCreateSubmit(customRoleCount = 4, userScope = userScope) { "idem-cp58-1" },
+        )
+        assertEquals("idem-cp58-1", key1)
+        val afterTimeout = submitted.onCreateFailed(status = null)
+        val restored = decodeCustomRoleCreatorState(
+            encodeCustomRoleCreatorState(afterTimeout, userScope),
+            userScope,
+        )
+
+        // List refreshed to 5/5: exact replay allowed with key1, new parse forbidden
+        assertFalse(restored.canStartNewParse(MAX_CUSTOM_ROLES))
+        assertTrue(restored.canSubmitCreate(MAX_CUSTOM_ROLES, userScope))
+        val (retryState, retryKey) = requireNotNull(
+            restored.prepareCreateSubmit(MAX_CUSTOM_ROLES, userScope) { "should-not-generate" },
+        )
+        assertEquals(key1, retryKey)
+        assertEquals(key1, retryState.pendingCreateIdempotencyKey)
+
+        // Modifying only skill targetMastery blocks submit and preserves key1 + snapshot
+        val editedSkills = restored.editableSkills.mapIndexed { idx, s ->
+            if (idx == 0) s.copy(targetMastery = 0.90) else s
+        }
+        val modifiedSkillState = restored.onEditableSkillsChanged(editedSkills)
+        assertFalse(modifiedSkillState.canSubmitCreate(MAX_CUSTOM_ROLES, userScope))
+        assertNull(modifiedSkillState.prepareCreateSubmit(MAX_CUSTOM_ROLES, userScope) { "new-key-bad" })
+        assertEquals(key1, modifiedSkillState.pendingCreateIdempotencyKey)
+        assertNotNull(modifiedSkillState.pendingCreateSnapshot)
+
+        // Manually restoring original skill value re-enables exact retry with key1
+        val manualBack = modifiedSkillState.onEditableSkillsChanged(initialSkills)
+        assertTrue(manualBack.canSubmitCreate(MAX_CUSTOM_ROLES, userScope))
+        assertEquals(key1, manualBack.prepareCreateSubmit(MAX_CUSTOM_ROLES, userScope)?.second)
+
+        // Modifying JD invalidates preview, blocks parse & submit, preserves key1 + snapshot
+        val modifiedJdState = restored.onOriginalJdChanged("全新的招聘 JD 内容用于测试满额修改限制。")
+        assertNull(modifiedJdState.preview)
+        assertFalse(modifiedJdState.canStartNewParse(MAX_CUSTOM_ROLES))
+        assertFalse(modifiedJdState.canSubmitCreate(MAX_CUSTOM_ROLES, userScope))
+        assertEquals(key1, modifiedJdState.pendingCreateIdempotencyKey)
+        assertNotNull(modifiedJdState.pendingCreateSnapshot)
+
+        // One-click snapshot restore brings back exact pending retry payload
+        val snappedBack = modifiedJdState.restorePendingCreateSnapshot()
+        assertEquals(jdText, snappedBack.jdInput)
+        assertTrue(snappedBack.canSubmitCreate(MAX_CUSTOM_ROLES, userScope))
+        assertEquals(key1, snappedBack.prepareCreateSubmit(MAX_CUSTOM_ROLES, userScope)?.second)
+
+        // Independent role-list sync recovery remains present after create succeeds
+        val created = CustomRoleCreateResult(
+            role = RoleSummary("custom-cp58", "后端架构师", isCustom = true, sourceType = "jd_import"),
+            skills = listOf(SkillSummary("s1", "分布式事务", 1.2, 0.85)),
+            questionCount = 8,
+            documentCount = 1,
+            switchedProfile = true,
+        )
+        val syncedPending = snappedBack.onCreateSucceeded(created).onRoleListSyncFailed("网络超时")
+        assertNotNull(syncedPending.pendingSyncResult)
+        assertEquals("网络超时", syncedPending.syncError)
+    }
+
+    @Test
+    fun jdMatchReplan_cp59ReusesKeyOnTimeoutRotatesAfterSuccessAndSendsHeader() = runBlocking {
+        val sampleJd = "岗位职责：负责企业级 RAG 知识库产品设计与评测体系搭建，具备跨团队协作能力。"
+        val sampleResult = JdMatchResult(
+            roleId = "ai-product-manager",
+            roleName = "AI 产品经理",
+            overallMatchScore = 76,
+            summary = "基础扎实",
+            recommendedFocus = "评测体系",
+            skillGaps = emptyList(),
+            plan = null,
+            analysisId = "ana-cp59-1",
+        )
+        val sig = jdReplanPayloadSignature("ai-product-manager", "ana-cp59-1", 45, sampleJd)
+        var state = JdMatchUiState().onJdChanged(sampleJd).onAnalyzeSucceeded(sampleResult, sampleJd)
+        val (s1, key1) = state.ensureReplanIdempotencyKey(sig) { "replan-k1" }
+        assertEquals("replan-k1", key1)
+
+        // Timeout and 503 preserve key
+        val afterTimeout = s1.onReplanFailed(null, null, "超时")
+        assertEquals("replan-k1", afterTimeout.ensureReplanIdempotencyKey(sig) { "replan-new" }.second)
+        val after503 = afterTimeout.onReplanFailed(503, null, "服务不可用")
+        assertEquals("replan-k1", after503.ensureReplanIdempotencyKey(sig) { "replan-new" }.second)
+
+        // Success clears key so next intentional replan generates a fresh key
+        val afterOk = after503.onReplanSucceeded()
+        assertEquals("replan-k2", afterOk.ensureReplanIdempotencyKey(sig) { "replan-k2" }.second)
+
+        // Expired 409 clears result and key
+        val afterExpired = after503.onReplanFailed(409, "jd_analysis_expired", "分析失效")
+        assertNull(afterExpired.result)
+        assertNull(afterExpired.pendingReplanIdempotencyKey)
+
+        // Wire check: Idempotency-Key header is sent on POST /me/jd-match
+        val headersReceived = mutableMapOf<String, String>()
+        val serverSocket = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        val serverThread = thread(isDaemon = true) {
+            serverSocket.accept().use { sock ->
+                val input = BufferedInputStream(sock.getInputStream())
+                readLineAscii(input)
+                while (true) {
+                    val line = readLineAscii(input) ?: break
+                    if (line.isEmpty()) break
+                    val idx = line.indexOf(':')
+                    if (idx > 0) {
+                        headersReceived[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+                    }
+                }
+                val contentLen = headersReceived["content-length"]?.toIntOrNull() ?: 0
+                if (contentLen > 0) readExact(input, contentLen)
+                val body = """{"analysis_id":"ana-cp59-1","role_id":"ai-product-manager","role_name":"AI 产品经理","overall_match_score":76,"summary":"ok","recommended_focus":"评测体系","skill_gaps":[],"plan":null}"""
+                val bodyBytes = body.toByteArray(Charsets.UTF_8)
+                val head = (
+                    "HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: application/json; charset=utf-8\r\n" +
+                        "Content-Length: ${bodyBytes.size}\r\n" +
+                        "Connection: close\r\n\r\n"
+                    ).toByteArray(Charsets.US_ASCII)
+                sock.getOutputStream().apply {
+                    write(head)
+                    write(bodyBytes)
+                    flush()
+                }
+            }
+        }
+        try {
+            val api = CareerPilotApi("http://127.0.0.1:${serverSocket.localPort}/api/v1")
+            api.matchJobDescription(
+                token = "tok",
+                roleId = "ai-product-manager",
+                jdText = sampleJd,
+                applyReplan = true,
+                dailyMinutes = 45,
+                analysisId = "ana-cp59-1",
+                idempotencyKey = "replan-wire-key-1",
+            )
+            assertEquals("replan-wire-key-1", headersReceived["idempotency-key"])
+        } finally {
+            serverSocket.close()
+            serverThread.join(1_000)
+        }
+    }
+
+    @Test
+    fun jdMatchUiState_cp60PersistsAndIsolatesPendingReplanAcrossRecreation() {
+        val sampleJd = "岗位职责：负责企业级 AI 产品评估体系建设、指标回归门禁与线上风险监测。"
+        val sampleResult = JdMatchResult(
+            roleId = "ai-product-manager",
+            roleName = "AI 产品经理",
+            overallMatchScore = 82,
+            summary = "需重点补齐评测门禁",
+            recommendedFocus = "评测体系",
+            skillGaps = listOf(
+                JdSkillGapItem(
+                    skillId = "ai-pm-eval",
+                    skillName = "质量与风险评估",
+                    currentScore = 0.45,
+                    targetMastery = 0.80,
+                    jdPriority = "high",
+                    matchedPoints = listOf("指标拆解"),
+                    gapPoints = listOf("回归门禁"),
+                ),
+            ),
+            plan = null,
+            analysisId = "ana-cp60-1",
+        )
+        val scopeUserARole1 = jdMatchScopeKey("tok-a", "ai-product-manager")
+        val scopeUserBRole1 = jdMatchScopeKey("tok-b", "ai-product-manager")
+        val scopeUserARole2 = jdMatchScopeKey("tok-a", "llm-evaluation-engineer")
+        val sig = jdReplanPayloadSignature("ai-product-manager", "ana-cp60-1", 50, sampleJd)
+
+        val (pending, key) = JdMatchUiState()
+            .onJdChanged(sampleJd)
+            .onAnalyzeSucceeded(sampleResult, sampleJd)
+            .ensureReplanIdempotencyKey(sig, dailyMinutes = 50) { "replan-cp60-k1" }
+        assertEquals("replan-cp60-k1", key)
+
+        val encoded = encodeJdMatchUiState(pending.onReplanFailed(null, null, "超时"), scopeUserARole1)
+
+        // Matching (token, roleId) restores full pending replan state
+        val restored = decodeJdMatchUiState(encoded, scopeUserARole1)
+        assertEquals("replan-cp60-k1", restored.pendingReplanIdempotencyKey)
+        assertEquals(sig, restored.pendingReplanPayloadSignature)
+        assertEquals(50, restored.pendingReplanDailyMinutes)
+        assertEquals("ana-cp60-1", restored.result?.analysisId)
+        assertEquals(sampleJd, restored.analyzedJdText)
+        assertEquals(sampleJd, restored.jdInput)
+        assertEquals(1, restored.result?.skillGaps?.size)
+
+        // Different token or different roleId cannot see another scope's pending replan
+        assertNull(decodeJdMatchUiState(encoded, scopeUserBRole1).pendingReplanIdempotencyKey)
+        assertNull(decodeJdMatchUiState(encoded, scopeUserARole2).pendingReplanIdempotencyKey)
+
+        // Success, new analysis, or JD change clear pending replan fields
+        assertNull(restored.onReplanSucceeded().pendingReplanIdempotencyKey)
+        assertNull(restored.onReplanSucceeded().pendingReplanDailyMinutes)
+        assertNull(restored.onAnalyzeSucceeded(sampleResult, sampleJd).pendingReplanIdempotencyKey)
+        assertNull(restored.onJdChanged("更改后的招聘 JD 内容，长度超过二十个字用于触发重置。").pendingReplanIdempotencyKey)
+    }
+
+    @Test
+    fun jdMatchPendingStore_cp61IsolatesMultipleRolesAndAvoidsNoOpDiskWrites() {
+        val backing = mutableMapOf<String, String>()
+        var putCount = 0
+        var removeCount = 0
+        val countingStorage = object : PendingKeyValueStore {
+            override fun contains(key: String): Boolean = backing.containsKey(key)
+            override fun getString(key: String): String? = backing[key]
+            override fun putString(key: String, value: String) {
+                putCount += 1
+                backing[key] = value
+            }
+            override fun remove(key: String) {
+                removeCount += 1
+                backing.remove(key)
+            }
+        }
+        val store = JdMatchPendingStore(countingStorage)
+
+        val scopeUser1RoleA = jdMatchScopeKey("tok-user-1", "ai-product-manager")
+        val scopeUser1RoleB = jdMatchScopeKey("tok-user-1", "llm-evaluation-engineer")
+        val scopeUser2RoleA = jdMatchScopeKey("tok-user-2", "ai-product-manager")
+
+        val jdA = "岗位 A 职责：负责企业级 AI 产品需求拆解与评测门禁建设。"
+        val jdB = "岗位 B 职责：负责大模型离线基准评测、幻觉监控与自动化回归。"
+        val resultA = JdMatchResult(
+            roleId = "ai-product-manager",
+            roleName = "AI 产品经理",
+            overallMatchScore = 79,
+            summary = "A 匹配评估",
+            recommendedFocus = "评测门禁",
+            skillGaps = emptyList(),
+            plan = null,
+            analysisId = "ana-role-a",
+        )
+        val resultB = JdMatchResult(
+            roleId = "llm-evaluation-engineer",
+            roleName = "大模型评测工程师",
+            overallMatchScore = 74,
+            summary = "B 匹配评估",
+            recommendedFocus = "自动化回归",
+            skillGaps = emptyList(),
+            plan = null,
+            analysisId = "ana-role-b",
+        )
+
+        // 1. Role A starts replan and times out -> persisted under scopeUser1RoleA
+        val sigA = jdReplanPayloadSignature("ai-product-manager", "ana-role-a", 50, jdA)
+        val (pendingA, keyA) = JdMatchUiState()
+            .onJdChanged(jdA)
+            .onAnalyzeSucceeded(resultA, jdA)
+            .ensureReplanIdempotencyKey(sigA, dailyMinutes = 50) { "replan-a-k1" }
+        store.write(scopeUser1RoleA, pendingA.onReplanFailed(null, null, "超时"))
+        assertEquals("replan-a-k1", keyA)
+        assertEquals(1, putCount)
+        assertEquals(0, removeCount)
+
+        // 2. Switch to Role B and type JD without pending replan -> zero disk writes, Role A untouched
+        val typingB = JdMatchUiState().onJdChanged(jdB)
+        store.write(scopeUser1RoleB, typingB)
+        assertEquals(1, putCount)
+        assertEquals(0, removeCount)
+        assertEquals("replan-a-k1", store.read(scopeUser1RoleA).pendingReplanIdempotencyKey)
+
+        // 3. Role B submits its own replan and times out -> stored separately under scopeUser1RoleB
+        val sigB = jdReplanPayloadSignature("llm-evaluation-engineer", "ana-role-b", 30, jdB)
+        val (pendingB, keyB) = typingB
+            .onAnalyzeSucceeded(resultB, jdB)
+            .ensureReplanIdempotencyKey(sigB, dailyMinutes = 30) { "replan-b-k1" }
+        store.write(scopeUser1RoleB, pendingB.onReplanFailed(null, null, "超时"))
+        assertEquals("replan-b-k1", keyB)
+        assertEquals(2, putCount)
+
+        // 4. Activity recreation returning to Role A still restores Role A's exact retry payload
+        val restoredA = store.read(scopeUser1RoleA)
+        assertEquals("replan-a-k1", restoredA.pendingReplanIdempotencyKey)
+        assertEquals("ana-role-a", restoredA.result?.analysisId)
+        assertEquals(50, restoredA.pendingReplanDailyMinutes)
+        assertEquals(jdA, restoredA.jdInput)
+
+        // 5. Role A succeeds -> clears ONLY scopeUser1RoleA; Role B remains intact
+        store.write(scopeUser1RoleA, restoredA.onReplanSucceeded())
+        assertEquals(1, removeCount)
+        assertNull(store.read(scopeUser1RoleA).pendingReplanIdempotencyKey)
+        val restoredB = store.read(scopeUser1RoleB)
+        assertEquals("replan-b-k1", restoredB.pendingReplanIdempotencyKey)
+        assertEquals("ana-role-b", restoredB.result?.analysisId)
+        assertEquals(30, restoredB.pendingReplanDailyMinutes)
+
+        // 6. Another user cannot read or clear User 1's Role A/B entries
+        assertNull(store.read(scopeUser2RoleA).pendingReplanIdempotencyKey)
+        store.write(scopeUser2RoleA, JdMatchUiState())
+        assertEquals(1, removeCount)
+        assertEquals("replan-b-k1", store.read(scopeUser1RoleB).pendingReplanIdempotencyKey)
+    }
+
+    @Test
+    fun decodeLearnerAccountAndChangePassword_andLocalizesEmailValidationError() {
+        val acc = decodeLearnerAccount(
+            """{"id":"u-1","email":"pilot@example.com","display_name":"  ","account_role":"learner"}""",
+        )
+        assertEquals("u-1", acc.id)
+        assertEquals("pilot@example.com", acc.email)
+        assertEquals("pilot", acc.displayName)
+        assertEquals("learner", acc.accountRole)
+
+        val rotated = decodeChangePasswordResult(
+            """{"access_token":"tok-rotated","token_type":"bearer","expires_at":"2026-12-28T00:00:00Z","revoked_sessions":2}""",
+        )
+        assertEquals("tok-rotated", rotated.accessToken)
+        assertEquals(2, rotated.revokedSessions)
+
+        val err = parseApiError(
+            status = 422,
+            body = """{"detail":[{"msg":"value is not a valid email address: The part after the @-sign is a special-use or reserved name"}]}""",
+            path = "/auth/register",
+            hasToken = false,
+        )
+        assertTrue(err.message.contains("请输入有效的邮箱地址"))
+    }
+
+    @Test
+    fun api_accountUpdateAndPasswordChangeWireRequests() = runBlocking {
+        val requests = mutableListOf<String>()
+        val serverSocket = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
+        val serverThread = thread(isDaemon = true) {
+            repeat(3) {
+                serverSocket.accept().use { sock ->
+                    val input = BufferedInputStream(sock.getInputStream())
+                    val requestLine = readLineAscii(input) ?: return@use
+                    val parts = requestLine.split(" ")
+                    val method = parts.getOrElse(0) { "" }
+                    val path = parts.getOrElse(1) { "" }
+                    val headers = mutableMapOf<String, String>()
+                    while (true) {
+                        val line = readLineAscii(input) ?: break
+                        if (line.isEmpty()) break
+                        val colon = line.indexOf(':')
+                        if (colon > 0) {
+                            headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
+                        }
+                    }
+                    val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
+                    val reqBody = if (contentLength > 0) {
+                        readExact(input, contentLength).toString(Charsets.UTF_8)
+                    } else {
+                        ""
+                    }
+                    requests += "$method $path $reqBody"
+                    val (statusText, resp) = when {
+                        method == "GET" && path == "/api/v1/me/account" ->
+                            "200 OK" to """{"id":"u-1","email":"pilot@example.com","display_name":"小航","account_role":"learner"}"""
+                        method == "PATCH" && path == "/api/v1/me/account" ->
+                            "200 OK" to """{"id":"u-1","email":"pilot@example.com","display_name":"QA_Pilot","account_role":"learner"}"""
+                        method == "POST" && path == "/api/v1/me/password" ->
+                            "200 OK" to """{"access_token":"tok-new-123","token_type":"bearer","expires_at":"2026-12-28T00:00:00Z","revoked_sessions":3}"""
+                        else -> "404 Not Found" to """{"message":"not found"}"""
+                    }
+                    val bodyBytes = resp.toByteArray(Charsets.UTF_8)
+                    val head = (
+                        "HTTP/1.1 $statusText\r\n" +
+                            "Content-Type: application/json; charset=utf-8\r\n" +
+                            "Content-Length: ${bodyBytes.size}\r\n" +
+                            "Connection: close\r\n\r\n"
+                        ).toByteArray(Charsets.US_ASCII)
+                    sock.getOutputStream().apply {
+                        write(head)
+                        write(bodyBytes)
+                        flush()
+                    }
+                }
+            }
+        }
+        try {
+            val api = CareerPilotApi("http://127.0.0.1:${serverSocket.localPort}/api/v1")
+            val me = api.account("tok-old")
+            assertEquals("小航", me.displayName)
+            val updated = api.updateDisplayName("tok-old", "  QA_Pilot  ")
+            assertEquals("QA_Pilot", updated.displayName)
+            val rotated = api.changePassword("tok-old", "OldPass123456!", "NewPass123456!")
+            assertEquals("tok-new-123", rotated.accessToken)
+            assertEquals(3, rotated.revokedSessions)
+            serverThread.join(2_000)
+            assertTrue(requests.any { it.startsWith("PATCH /api/v1/me/account") && it.contains("QA_Pilot") })
+            assertTrue(requests.any { it.startsWith("POST /api/v1/me/password") && it.contains("NewPass123456!") })
+        } finally {
+            serverSocket.close()
+        }
+    }
+
     private fun readLineAscii(input: InputStream): String? {
         val out = ByteArrayOutputStream()
         while (true) {

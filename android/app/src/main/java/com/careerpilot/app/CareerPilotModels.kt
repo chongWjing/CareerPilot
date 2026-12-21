@@ -65,6 +65,24 @@ internal data class LearningProfile(
     val preferences: String,
 )
 
+internal data class LearnerAccount(
+    val id: String,
+    val email: String,
+    val displayName: String,
+    val accountRole: String,
+)
+
+internal data class ChangePasswordResult(
+    val accessToken: String,
+    val expiresAt: String,
+    val revokedSessions: Int,
+)
+
+internal data class RecentAccountEntry(
+    val email: String,
+    val displayName: String,
+)
+
 internal data class SkillMasteryItem(
     val skillId: String,
     val skillName: String,

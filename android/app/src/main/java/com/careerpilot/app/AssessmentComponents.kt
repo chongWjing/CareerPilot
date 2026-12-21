@@ -140,12 +140,16 @@ internal fun McqAttemptSection(
                         onClick = { onSelectAnswer(question.id, option.id) },
                         enabled = enabled,
                         shape = RoundedCornerShape(14.dp),
-                        color = if (selected) scheme.primaryContainer.copy(alpha = 0.60f) else scheme.surface,
+                        color = if (selected) {
+                            if (dark) scheme.primaryContainer.copy(alpha = 0.45f) else Color(0xFFEEF4FF)
+                        } else {
+                            scheme.surface
+                        },
                         border = BorderStroke(
                             width = if (selected) 2.dp else 1.dp,
                             color = if (selected) scheme.primary else cp.cardBorder,
                         ),
-                        shadowElevation = if (selected && !dark) 2.dp else 0.dp,
+                        shadowElevation = 0.dp,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -400,13 +404,6 @@ internal fun PlanSummary(plan: TrainingPlan) {
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        task.sourcePath?.let { path ->
-                            Text(
-                                "学习资料：$path",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                     }
                 }
             }

@@ -289,6 +289,68 @@ internal fun MarkdownLiteText(markdown: String, modifier: Modifier = Modifier) {
                         )
                     }
                 }
+                is MdBlock.Table -> Surface(
+                    color = cp.cardSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, cp.cardBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    val colCount = maxOf(block.headers.size, block.rows.maxOfOrNull { it.size } ?: 0)
+                    val adaptive = colCount in 1..3
+                    val scrollState = rememberScrollState()
+                    val tableModifier = if (adaptive) {
+                        Modifier.fillMaxWidth()
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(scrollState)
+                    }
+                    fun colWeight(index: Int): Float = when {
+                        colCount == 3 && index == 0 -> 0.78f
+                        colCount == 3 -> 1.15f
+                        else -> 1f
+                    }
+                    Column(modifier = tableModifier) {
+                        Row(
+                            modifier = (if (adaptive) Modifier.fillMaxWidth() else Modifier)
+                                .background(cp.subtleSurface)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            for (i in 0 until colCount) {
+                                Text(
+                                    inlineMarkdown(block.headers.getOrElse(i) { "" }),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = if (adaptive) Modifier.weight(colWeight(i)) else Modifier.width(112.dp),
+                                )
+                            }
+                        }
+                        block.rows.forEach { row ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(cp.cardBorder),
+                            )
+                            Row(
+                                modifier = (if (adaptive) Modifier.fillMaxWidth() else Modifier)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                for (i in 0 until colCount) {
+                                    Text(
+                                        inlineMarkdown(row.getOrElse(i) { "" }),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = if (adaptive) Modifier.weight(colWeight(i)) else Modifier.width(112.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 is MdBlock.ListItem -> Text(
                     inlineMarkdown("• ${block.text}"),
                     style = MaterialTheme.typography.bodyMedium,
@@ -308,8 +370,13 @@ private sealed interface MdBlock {
     data class Quote(val text: String) : MdBlock
     data class Code(val code: String) : MdBlock
     data class ListItem(val text: String) : MdBlock
+    data class Table(val headers: List<String>, val rows: List<List<String>>) : MdBlock
     data class Paragraph(val text: String) : MdBlock
 }
+
+private fun isTableRow(line: String): Boolean = line.startsWith("|") && line.endsWith("|") && line.count { it == '|' } >= 2
+private fun isTableSeparator(line: String): Boolean = isTableRow(line) && line.removePrefix("|").removeSuffix("|").split("|").all { it.trim().matches(Regex(":?-{2,}:?")) }
+private fun splitTableCells(line: String): List<String> = line.removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
 
 private fun parseMarkdownBlocks(markdown: String): List<MdBlock> {
     val blocks = mutableListOf<MdBlock>()
@@ -325,7 +392,9 @@ private fun parseMarkdownBlocks(markdown: String): List<MdBlock> {
         }
     }
 
-    for (raw in lines) {
+    var idx = 0
+    while (idx < lines.size) {
+        val raw = lines[idx]
         val trimmed = raw.trim()
         if (trimmed.startsWith("```")) {
             flushPara()
@@ -336,34 +405,53 @@ private fun parseMarkdownBlocks(markdown: String): List<MdBlock> {
             } else {
                 inCode = true
             }
+            idx++
             continue
         }
         if (inCode) {
             codeBuf.append(raw).append('\n')
+            idx++
             continue
         }
         if (trimmed.isEmpty()) {
             flushPara()
+            idx++
+            continue
+        }
+        if (isTableRow(trimmed) && idx + 1 < lines.size && isTableSeparator(lines[idx + 1].trim())) {
+            flushPara()
+            val headers = splitTableCells(trimmed)
+            val rows = mutableListOf<List<String>>()
+            idx += 2
+            while (idx < lines.size && isTableRow(lines[idx].trim())) {
+                rows += splitTableCells(lines[idx].trim())
+                idx++
+            }
+            blocks += MdBlock.Table(headers, rows)
             continue
         }
         val headingMatch = Regex("^(#{1,3})\\s+(.+)$").find(trimmed)
         if (headingMatch != null) {
             flushPara()
             blocks += MdBlock.Heading(headingMatch.groupValues[1].length, headingMatch.groupValues[2])
+            idx++
             continue
         }
         if (trimmed.startsWith("> ")) {
             flushPara()
             blocks += MdBlock.Quote(trimmed.removePrefix("> ").trim())
+            idx++
             continue
         }
         val bulletMatch = Regex("^(?:[-*+]|\\d+\\.)\\s+(.+)$").find(trimmed)
         if (bulletMatch != null) {
             flushPara()
             blocks += MdBlock.ListItem(bulletMatch.groupValues[1])
+            idx++
             continue
         }
         paraBuf += trimmed
+        idx++
     }
     if (inCode && codeBuf.isNotEmpty()) {
         blocks += MdBlock.Code(codeBuf.toString().trimEnd())

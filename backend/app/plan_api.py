@@ -230,6 +230,9 @@ def recalculate_plan(
     daily_minutes: int,
     reason: str,
     priority_boosts: dict[str, float] | None = None,
+    *,
+    replan_idempotency_key: str | None = None,
+    replan_request_digest: str | None = None,
 ) -> TrainingPlan:
     """Deactivate active plan, preserve completed/skipped tasks, and build new 7-day plan."""
     now = datetime.now(UTC)
@@ -297,6 +300,8 @@ def recalculate_plan(
         daily_minutes=daily_minutes,
         active=True,
         replan_reason=reason,
+        replan_idempotency_key=replan_idempotency_key,
+        replan_request_digest=replan_request_digest,
         created_at=now,
     )
     session.add(new_plan)

@@ -42,7 +42,7 @@ internal fun LoginHeroAndFormPreview() {
                         modifier = Modifier.padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        SignInForm(busy = false, onModeChange = {}) { _, _, _ -> }
+                        SignInForm(busy = false, onModeChange = {}) { _, _, _, _ -> }
                     }
                 }
             }

@@ -34,18 +34,22 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SignInForm(
     busy: Boolean,
+    recentAccounts: List<RecentAccountEntry> = emptyList(),
     onModeChange: () -> Unit,
-    onSubmit: (String, String, Boolean) -> Unit,
+    onSubmit: (String, String, Boolean, String?) -> Unit,
 ) {
     var registering by rememberSaveable { mutableStateOf(false) }
+    var displayName by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     val action = if (registering) "注册" else "登录"
     val fieldShape = RoundedCornerShape(14.dp)
     val textColors = cpTextFieldColors()
+    val cp = CpTheme.colors
 
     SegmentedPillTabs(
         titles = listOf("登录", "注册账号"),
@@ -66,6 +70,67 @@ internal fun SignInForm(
             if (registering) "创建学员账号并开启个性化训练" else "欢迎回来，继续你的每日岗位实战",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    if (!registering && recentAccounts.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                "最近登录账号（点击填入邮箱）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                recentAccounts.forEach { entry ->
+                    val selected = email.trim().equals(entry.email, ignoreCase = true)
+                    Surface(
+                        onClick = {
+                            if (!busy) {
+                                email = entry.email
+                                password = ""
+                                onModeChange()
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else cp.subtleSurface,
+                        border = BorderStroke(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) MaterialTheme.colorScheme.primary else cp.cardBorder,
+                        ),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Text(
+                                entry.displayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                entry.email,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (registering) {
+        OutlinedTextField(
+            value = displayName,
+            onValueChange = { displayName = it.take(40) },
+            label = { Text("昵称（选填）") },
+            placeholder = { Text("例如：航行员小陈") },
+            singleLine = true,
+            enabled = !busy,
+            shape = fieldShape,
+            colors = textColors,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 
@@ -99,7 +164,14 @@ internal fun SignInForm(
     PrimaryGradientButton(
         text = if (busy) "正在提交…" else action,
         enabled = !busy && hasValidInput,
-        onClick = { onSubmit(emailValue, password, registering) },
+        onClick = {
+            onSubmit(
+                emailValue,
+                password,
+                registering,
+                displayName.trim().takeIf { registering && it.isNotEmpty() },
+            )
+        },
         minHeight = 50.dp,
         cornerRadius = 14.dp,
         modifier = Modifier.fillMaxWidth(),
@@ -219,40 +291,52 @@ private fun VisualRoleOptionCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     val cp = CpTheme.colors
-    val dark = isSystemInDarkTheme()
+    val roleIcon = remember(roleId, label) {
+        val lower = "${roleId.lowercase()} ${label.lowercase()}"
+        when {
+            "eval" in lower || "评测" in lower -> CareerPilotIcons.BarChart
+            "app" in lower || "开发" in lower -> CareerPilotIcons.Sparkles
+            else -> CareerPilotIcons.Compass
+        }
+    }
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) scheme.primaryContainer.copy(alpha = 0.65f) else scheme.surface,
+        color = if (selected) cp.subtleSurface else scheme.surface,
         border = BorderStroke(
-            width = if (selected) 1.6.dp else 1.dp,
-            color = if (selected) scheme.primary else cp.cardBorder,
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) scheme.onSurface else cp.cardBorder,
         ),
-        shadowElevation = if (selected && !dark) 2.dp else 0.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Image(
-                painter = painterResource(roleCoverDrawableRes(roleId)),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(width = 48.dp, height = 34.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-            )
+            Surface(
+                shape = RoundedCornerShape(11.dp),
+                color = if (selected) scheme.onSurface else cp.subtleSurface,
+                border = BorderStroke(1.dp, if (selected) scheme.onSurface else cp.cardBorder),
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    imageVector = roleIcon,
+                    contentDescription = null,
+                    tint = if (selected) scheme.surface else scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(10.dp),
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                    color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                    color = scheme.onSurface,
                 )
                 Text(
                     text = roleId,
@@ -264,7 +348,7 @@ private fun VisualRoleOptionCard(
                 Icon(
                     imageVector = CareerPilotIcons.CheckCircle,
                     contentDescription = "已选",
-                    tint = scheme.primary,
+                    tint = scheme.onSurface,
                     modifier = Modifier.size(20.dp),
                 )
             }

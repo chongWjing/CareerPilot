@@ -116,6 +116,7 @@ internal class CareerPilotApi(private val baseUrl: String) {
         applyReplan: Boolean,
         dailyMinutes: Int? = null,
         analysisId: String? = null,
+        idempotencyKey: String? = null,
     ): JdMatchResult {
         val payload = JSONObject()
             .put("jd_text", jdText)
@@ -128,6 +129,7 @@ internal class CareerPilotApi(private val baseUrl: String) {
             method = "POST",
             token = token,
             payload = payload,
+            idempotencyKey = idempotencyKey,
             readTimeoutMs = 45_000,
             decode = ::decodeJdMatchResult,
         )
@@ -137,15 +139,48 @@ internal class CareerPilotApi(private val baseUrl: String) {
         JSONObject(body).getString("status") == "ok"
     }
 
-    suspend fun authenticate(email: String, password: String, register: Boolean): String {
+    suspend fun authenticate(
+        email: String,
+        password: String,
+        register: Boolean,
+        displayName: String? = null,
+    ): String {
         val path = if (register) "/auth/register" else "/auth/login"
         val payload = JSONObject().put("email", email).put("password", password)
+        if (register && !displayName.isNullOrBlank()) {
+            payload.put("display_name", displayName.trim())
+        }
         return request(path, method = "POST", payload = payload) { body ->
             JSONObject(body).getString("access_token").also { token ->
                 if (token.isBlank()) throw JSONException("Missing session token")
             }
         }
     }
+
+    suspend fun account(token: String): LearnerAccount =
+        request("/me/account", token = token, decode = ::decodeLearnerAccount)
+
+    suspend fun updateDisplayName(token: String, displayName: String): LearnerAccount = request(
+        "/me/account",
+        method = "PATCH",
+        token = token,
+        payload = JSONObject().put("display_name", displayName.trim()),
+        decode = ::decodeLearnerAccount,
+    )
+
+    suspend fun changePassword(
+        token: String,
+        currentPassword: String,
+        newPassword: String,
+    ): ChangePasswordResult = request(
+        "/me/password",
+        method = "POST",
+        token = token,
+        payload = JSONObject()
+            .put("current_password", currentPassword)
+            .put("new_password", newPassword),
+        decode = ::decodeChangePasswordResult,
+    )
 
     suspend fun logout(token: String) = request("/auth/logout", method = "POST", token = token) { Unit }
 

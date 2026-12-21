@@ -73,24 +73,24 @@ internal data class CpExtendedColors(
 
 private val LightCpColors = CpExtendedColors(
     cardSurface = Color(0xFFFFFFFF),
-    cardBorder = Color(0xFFE6E3DA),
-    subtleSurface = Color(0xFFF0EEE7),
-    heroStart = Color(0xFF0B122E),
-    heroEnd = Color(0xFF16214D),
-    heroAccent = Color(0xFF4F7BFF),
+    cardBorder = Color(0xFFE6E9EF),
+    subtleSurface = Color(0xFFF1F3F6),
+    heroStart = Color(0xFF0E1117),
+    heroEnd = Color(0xFF171E2E),
+    heroAccent = Color(0xFF38BDF8),
     heroOnSurface = Color(0xFFF8FAFC),
-    heroMuted = Color(0xFFB6C2D9),
+    heroMuted = Color(0xFF9CA3AF),
     success = Color(0xFF059669),
     successContainer = Color(0xFFECFDF5),
     onSuccessContainer = Color(0xFF065F46),
     warning = Color(0xFFD97706),
     warningContainer = Color(0xFFFFFBEB),
     onWarningContainer = Color(0xFF92400E),
-    aiAccent = Color(0xFF4F46E5),
-    aiAccentContainer = Color(0xFFEEF2FF),
-    onAiAccentContainer = Color(0xFF3730A3),
-    primaryGradientStart = Color(0xFF2448F5),
-    primaryGradientEnd = Color(0xFF4338CA),
+    aiAccent = Color(0xFF2563EB),
+    aiAccentContainer = Color(0xFFEFF6FF),
+    onAiAccentContainer = Color(0xFF1D4ED8),
+    primaryGradientStart = Color(0xFF111318),
+    primaryGradientEnd = Color(0xFF111318),
     accentGlow = Color(0xFF38BDF8),
 )
 
@@ -98,9 +98,9 @@ private val DarkCpColors = CpExtendedColors(
     cardSurface = Color(0xFF13182B),
     cardBorder = Color(0xFF232B45),
     subtleSurface = Color(0xFF1A223A),
-    heroStart = Color(0xFF0A1026),
-    heroEnd = Color(0xFF152046),
-    heroAccent = Color(0xFF6C8CFF),
+    heroStart = Color(0xFF0A0D14),
+    heroEnd = Color(0xFF141C2E),
+    heroAccent = Color(0xFF38BDF8),
     heroOnSurface = Color(0xFFF8FAFC),
     heroMuted = Color(0xFF94A3B8),
     success = Color(0xFF34D399),
@@ -109,11 +109,11 @@ private val DarkCpColors = CpExtendedColors(
     warning = Color(0xFFFBBF24),
     warningContainer = Color(0xFF451A03),
     onWarningContainer = Color(0xFFFDE68A),
-    aiAccent = Color(0xFF818CF8),
-    aiAccentContainer = Color(0xFF1E1B4B),
-    onAiAccentContainer = Color(0xFFC7D2FE),
-    primaryGradientStart = Color(0xFF4F7BFF),
-    primaryGradientEnd = Color(0xFF6366F1),
+    aiAccent = Color(0xFF60A5FA),
+    aiAccentContainer = Color(0xFF172554),
+    onAiAccentContainer = Color(0xFFBFDBFE),
+    primaryGradientStart = Color(0xFFF8FAFC),
+    primaryGradientEnd = Color(0xFFF8FAFC),
     accentGlow = Color(0xFF38BDF8),
 )
 
@@ -125,26 +125,26 @@ internal object CpTheme {
 }
 
 private val CareerPilotLightColors = lightColorScheme(
-    primary = Color(0xFF2448F5),
+    primary = Color(0xFF2563EB),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE8EEFF),
-    onPrimaryContainer = Color(0xFF1A34B8),
-    secondary = Color(0xFF4F46E5),
+    primaryContainer = Color(0xFFEFF6FF),
+    onPrimaryContainer = Color(0xFF1D4ED8),
+    secondary = Color(0xFF111318),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFEEF2FF),
-    onSecondaryContainer = Color(0xFF3730A3),
+    secondaryContainer = Color(0xFFF1F3F6),
+    onSecondaryContainer = Color(0xFF0F1117),
     tertiary = Color(0xFF059669),
     onTertiary = Color(0xFFFFFFFF),
     tertiaryContainer = Color(0xFFECFDF5),
     onTertiaryContainer = Color(0xFF065F46),
-    background = Color(0xFFF6F5F0),
-    onBackground = Color(0xFF111827),
+    background = Color(0xFFF7F8FA),
+    onBackground = Color(0xFF0F1117),
     surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF111827),
-    surfaceVariant = Color(0xFFF0EEE7),
+    onSurface = Color(0xFF0F1117),
+    surfaceVariant = Color(0xFFF1F3F6),
     onSurfaceVariant = Color(0xFF4B5563),
-    outline = Color(0xFFD1D5DB),
-    outlineVariant = Color(0xFFE6E3DA),
+    outline = Color(0xFFD0D5DD),
+    outlineVariant = Color(0xFFE6E9EF),
     error = Color(0xFFDC2626),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFEF2F2),
@@ -289,7 +289,7 @@ internal fun SurfaceCard(
 @Composable
 internal fun HeroBannerCard(
     modifier: Modifier = Modifier,
-    @DrawableRes backgroundDrawableRes: Int? = R.drawable.cp_hero_bg,
+    @DrawableRes backgroundDrawableRes: Int? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val cp = CpTheme.colors
@@ -357,22 +357,38 @@ internal fun BrandLogoMark(
     size: Dp = 40.dp,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(size * 0.26f)
+    val shape = RoundedCornerShape(size * 0.22f)
+    val dark = isSystemInDarkTheme()
     Surface(
         modifier = modifier.size(size),
         shape = shape,
         color = Color.Transparent,
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = Color.White.copy(alpha = if (dark) 0.14f else 0.12f),
+        ),
         tonalElevation = 0.dp,
-        shadowElevation = 2.dp,
+        shadowElevation = 0.dp,
     ) {
-        Image(
-            painter = painterResource(R.drawable.cp_brand_mark),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
+        Box(
             modifier = Modifier
-                .size(size)
-                .clip(shape),
-        )
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(Color(0xFF0E1117), Color(0xFF192235)),
+                        start = Offset.Zero,
+                        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+                    ),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.cp_brand_glyph),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }
 
@@ -415,15 +431,23 @@ internal fun PrimaryGradientButton(
     enabled: Boolean = true,
     leadingIcon: ImageVector? = null,
     minHeight: Dp = 48.dp,
-    cornerRadius: Dp = 14.dp,
+    cornerRadius: Dp = 12.dp,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val cp = CpTheme.colors
+    val dark = isSystemInDarkTheme()
+    val containerColor = if (enabled) cp.primaryGradientStart else scheme.onSurface.copy(alpha = 0.12f)
+    val contentColor = when {
+        !enabled -> scheme.onSurface.copy(alpha = 0.38f)
+        dark -> Color(0xFF0E1117)
+        else -> Color.White
+    }
     val shape = RoundedCornerShape(cornerRadius)
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = shape,
-        color = if (enabled) scheme.primary else scheme.onSurface.copy(alpha = 0.12f),
+        color = containerColor,
         shadowElevation = 0.dp,
         modifier = modifier.heightIn(min = minHeight),
     ) {
@@ -439,7 +463,7 @@ internal fun PrimaryGradientButton(
                     Icon(
                         imageVector = leadingIcon,
                         contentDescription = null,
-                        tint = if (enabled) scheme.onPrimary else scheme.onSurface.copy(alpha = 0.38f),
+                        tint = contentColor,
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(8.dp))
@@ -448,7 +472,7 @@ internal fun PrimaryGradientButton(
                     text = text,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (enabled) scheme.onPrimary else scheme.onSurface.copy(alpha = 0.38f),
+                    color = contentColor,
                     maxLines = 1,
                 )
             }

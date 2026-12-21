@@ -6,6 +6,8 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
@@ -50,6 +52,43 @@ internal class SessionStore(context: Context, private val server: String) {
 
     suspend fun clear() = withContext(Dispatchers.IO) { clearStoredToken() }
 
+    private val recentPrefs = context.getSharedPreferences("careerpilot_recent_accounts", Context.MODE_PRIVATE)
+
+    fun readRecentAccounts(): List<RecentAccountEntry> {
+        val raw = recentPrefs.getString(recentKey(), null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { idx ->
+                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val email = obj.optString("email").trim()
+                if (email.isBlank()) return@mapNotNull null
+                val name = obj.optString("display_name").trim().ifBlank { email.substringBefore("@") }
+                RecentAccountEntry(email = email, displayName = name)
+            }.take(MAX_RECENT_ACCOUNTS)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun recordRecentAccount(email: String, displayName: String) {
+        val normalizedEmail = email.trim().lowercase()
+        if (normalizedEmail.isBlank()) return
+        val normalizedName = displayName.trim().ifBlank { normalizedEmail.substringBefore("@") }
+        val updated = buildList {
+            add(RecentAccountEntry(email = normalizedEmail, displayName = normalizedName))
+            readRecentAccounts()
+                .filterNot { it.email.equals(normalizedEmail, ignoreCase = true) }
+                .forEach { add(it) }
+        }.take(MAX_RECENT_ACCOUNTS)
+        val arr = JSONArray()
+        updated.forEach { entry ->
+            arr.put(JSONObject().put("email", entry.email).put("display_name", entry.displayName))
+        }
+        recentPrefs.edit().putString(recentKey(), arr.toString()).apply()
+    }
+
+    private fun recentKey(): String = "recent_$server"
+
     private fun clearStoredToken() {
         if (!prefs.edit().remove(TOKEN).commit()) throw IOException("Cannot clear session")
     }
@@ -74,5 +113,6 @@ internal class SessionStore(context: Context, private val server: String) {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_BYTES = 12
         const val TAG_BYTES = 16
+        const val MAX_RECENT_ACCOUNTS = 4
     }
 }

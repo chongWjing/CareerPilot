@@ -18,7 +18,7 @@ curl --fail http://127.0.0.1:8012/api/v1/health/ready
 curl --fail http://127.0.0.1:8012/api/v1/roles/ai-product-manager/skills
 ```
 
-容器启动时执行 Alembic 迁移（当前 `0009`）。`python -m app.question_seed` 会幂等导入三官方岗位（`roles.json`）、48 道训练与实战案例题库（`question_bank.json`）以及默认管理员账号。若已在 `.env` 配置 `LLM_API_KEY` 与 `EMBEDDING_API_KEY`，可继续执行向量化（写入 `Chunk.embedding`）与真实对照评测（输出至 `evaluation/results/latest.json`）：
+容器启动时执行 Alembic 迁移（当前 `0011`）。`python -m app.question_seed` 会幂等导入三官方岗位（`roles.json`）、48 道训练与实战案例题库（`question_bank.json`）以及默认管理员账号。若已在 `.env` 配置 `LLM_API_KEY` 与 `EMBEDDING_API_KEY`，可继续执行向量化（写入 `Chunk.embedding`）与真实对照评测（输出至 `evaluation/results/latest.json`）：
 
 ```sh
 docker compose exec api python -m app.embed_knowledge
@@ -35,7 +35,7 @@ API 文档在 `http://127.0.0.1:8012/docs`。如果 Cloud 中的 Docker 构建�
 
 ## 学员账号与画像
 
-先启动后端并导入岗位。在 Android 端使用邮箱注册，密码长度为 12 至 128 字符。注册后即可选择岗位、填写基础水平、学习目标、每日可投入分钟数及学习偏好。再次登录可读取已保存的画像。
+先启动后端并导入岗位。在 Android 端使用邮箱注册（支持选填昵称，不能使用 `.local` 等保留域名），密码长度为 12 至 128 字符。注册后即可选择岗位、填写基础水平、学习目标、每日可投入分钟数及学习偏好。进入「我的」顶部账号卡可直接查看昵称与邮箱、**修改昵称**、**修改密码**（校验原密码并吊销全部旧活跃会话、原地轮换新令牌）或**切换账号**（登录页提供最近账号快捷填邮芯片）。再次登录可读取已保存的画像。
 
 调试接口可在 `http://127.0.0.1:8012/docs` 调用。注册与登录返回 7 天有效的会话令牌，其余学员接口通过 `Authorization: Bearer <token>` 访问。退出会撤销当前会话。开发环境使用单进程限流。
 

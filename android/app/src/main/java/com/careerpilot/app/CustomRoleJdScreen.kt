@@ -84,9 +84,316 @@ private fun sha256Hex(value: String): String {
     }
 }
 
+internal const val MAX_CUSTOM_ROLES = 5
+internal const val MAX_JD_LENGTH = 8000
+
+internal fun removeDeletedRole(existing: List<RoleSummary>, deletedRoleId: String): List<RoleSummary> =
+    existing.filterNot { it.id == deletedRoleId }
+
+internal data class DeleteSyncState(
+    val deletedRoleId: String,
+    val deletedRoleName: String,
+    val confirmedDeleted: Boolean,
+    val message: String,
+)
+
+internal fun resolveDeleteTimeoutCheck(
+    roles: List<RoleSummary>,
+    targetId: String,
+    targetName: String,
+): Pair<Boolean, String> {
+    val stillExists = roles.any { it.id == targetId }
+    return if (!stillExists) {
+        true to "经核对，私有岗位「$targetName」已删除。"
+    } else {
+        false to "删除请求超时，岗位「$targetName」仍在列表中，请重新操作删除。"
+    }
+}
+
+internal data class CustomRolePendingSnapshot(
+    val roleNameInput: String,
+    val jdInput: String,
+    val preview: CustomRolePreviewResult,
+    val previewedRoleNameInput: String,
+    val previewedJdInput: String,
+    val editableRoleName: String,
+    val editableSkills: List<CustomSkillDraft>,
+)
+
+internal data class JdMatchUiState(
+    val jdInput: String = "",
+    val analyzedJdText: String? = null,
+    val result: JdMatchResult? = null,
+    val jdTruncatedWarning: Boolean = false,
+    val expiredNotice: String? = null,
+    val error: String? = null,
+    val pendingReplanIdempotencyKey: String? = null,
+    val pendingReplanPayloadSignature: String? = null,
+    val pendingReplanDailyMinutes: Int? = null,
+) {
+    fun canAnalyze(): Boolean = jdInput.trim().length >= 20
+
+    fun canReplan(): Boolean =
+        result != null && jdInput.trim().length >= 20 && jdInput.trim() == analyzedJdText
+
+    fun onJdChanged(raw: String): JdMatchUiState {
+        val truncated = raw.length > MAX_JD_LENGTH
+        val next = raw.take(MAX_JD_LENGTH)
+        val changed = result != null && next.trim() != analyzedJdText
+        return copy(
+            jdInput = next,
+            jdTruncatedWarning = truncated,
+            result = if (changed) null else result,
+            analyzedJdText = if (changed) null else analyzedJdText,
+            expiredNotice = if (changed) null else expiredNotice,
+            pendingReplanIdempotencyKey = if (changed) null else pendingReplanIdempotencyKey,
+            pendingReplanPayloadSignature = if (changed) null else pendingReplanPayloadSignature,
+            pendingReplanDailyMinutes = if (changed) null else pendingReplanDailyMinutes,
+        )
+    }
+
+    fun onAnalyzeSucceeded(parsed: JdMatchResult, submittedJd: String): JdMatchUiState = copy(
+        result = parsed,
+        analyzedJdText = submittedJd.trim(),
+        expiredNotice = null,
+        error = null,
+        pendingReplanIdempotencyKey = null,
+        pendingReplanPayloadSignature = null,
+        pendingReplanDailyMinutes = null,
+    )
+
+    fun ensureReplanIdempotencyKey(
+        payloadSignature: String,
+        dailyMinutes: Int? = null,
+        generator: () -> String = { UUID.randomUUID().toString() },
+    ): Pair<JdMatchUiState, String> {
+        val existing = pendingReplanIdempotencyKey
+        if (!existing.isNullOrBlank() && pendingReplanPayloadSignature == payloadSignature) {
+            return copy(pendingReplanDailyMinutes = pendingReplanDailyMinutes ?: dailyMinutes) to existing
+        }
+        val created = generator()
+        return copy(
+            pendingReplanIdempotencyKey = created,
+            pendingReplanPayloadSignature = payloadSignature,
+            pendingReplanDailyMinutes = dailyMinutes,
+        ) to created
+    }
+
+    fun onReplanSucceeded(): JdMatchUiState = copy(
+        error = null,
+        expiredNotice = null,
+        pendingReplanIdempotencyKey = null,
+        pendingReplanPayloadSignature = null,
+        pendingReplanDailyMinutes = null,
+    )
+
+    fun onReplanFailed(status: Int?, errorCode: String?, message: String): JdMatchUiState {
+        val isAnalysisExpired = status == 409 && (
+            errorCode == "jd_analysis_expired" ||
+                (errorCode != "role_skills_missing" && message.contains("失效"))
+            )
+        val keepKey = !isAnalysisExpired && (status == null || status >= 500)
+        return if (isAnalysisExpired) {
+            copy(
+                result = null,
+                analyzedJdText = null,
+                expiredNotice = "本次 JD 分析结果已过期或与当前岗位不匹配，已为你保留原文。请重新点击「AI 分析能力差距」后再重排计划。",
+                error = null,
+                pendingReplanIdempotencyKey = null,
+                pendingReplanPayloadSignature = null,
+                pendingReplanDailyMinutes = null,
+            )
+        } else {
+            copy(
+                error = message,
+                pendingReplanIdempotencyKey = if (keepKey) pendingReplanIdempotencyKey else null,
+                pendingReplanPayloadSignature = if (keepKey) pendingReplanPayloadSignature else null,
+                pendingReplanDailyMinutes = if (keepKey) pendingReplanDailyMinutes else null,
+            )
+        }
+    }
+}
+
+internal fun jdMatchScopeKey(token: String, roleId: String): String =
+    sha256Hex("${token.trim()}|${roleId.trim()}")
+
+internal fun encodeJdMatchUiState(
+    state: JdMatchUiState,
+    scopeKey: String,
+): String {
+    val root = JSONObject()
+        .put("scope_key", scopeKey)
+        .put("jd_input", state.jdInput)
+        .put("analyzed_jd_text", state.analyzedJdText ?: JSONObject.NULL)
+        .put("expired_notice", state.expiredNotice ?: JSONObject.NULL)
+        .put("pending_replan_idempotency_key", state.pendingReplanIdempotencyKey ?: JSONObject.NULL)
+        .put("pending_replan_payload_signature", state.pendingReplanPayloadSignature ?: JSONObject.NULL)
+        .put("pending_replan_daily_minutes", state.pendingReplanDailyMinutes ?: JSONObject.NULL)
+
+    state.result?.let { r ->
+        val gapsJson = JSONArray()
+        r.skillGaps.forEach { g ->
+            gapsJson.put(
+                JSONObject()
+                    .put("skill_id", g.skillId)
+                    .put("skill_name", g.skillName)
+                    .put("current_score", g.currentScore)
+                    .put("target_mastery", g.targetMastery)
+                    .put("jd_priority", g.jdPriority)
+                    .put("matched_points", JSONArray(g.matchedPoints))
+                    .put("gap_points", JSONArray(g.gapPoints)),
+            )
+        }
+        root.put(
+            "result",
+            JSONObject()
+                .put("role_id", r.roleId)
+                .put("role_name", r.roleName)
+                .put("overall_match_score", r.overallMatchScore)
+                .put("summary", r.summary)
+                .put("recommended_focus", r.recommendedFocus)
+                .put("analysis_id", r.analysisId ?: JSONObject.NULL)
+                .put("skill_gaps", gapsJson),
+        )
+    }
+    return root.toString()
+}
+
+internal fun decodeJdMatchUiState(
+    rawJson: String?,
+    expectedScopeKey: String,
+): JdMatchUiState {
+    if (rawJson.isNullOrBlank()) return JdMatchUiState()
+    return try {
+        val root = JSONObject(rawJson)
+        if (root.optString("scope_key", "") != expectedScopeKey) {
+            return JdMatchUiState()
+        }
+        val result = root.optJSONObject("result")?.let { r ->
+            val gapsArr = r.optJSONArray("skill_gaps") ?: JSONArray()
+            val gaps = List(gapsArr.length()) { idx ->
+                val g = gapsArr.getJSONObject(idx)
+                JdSkillGapItem(
+                    skillId = g.optString("skill_id", ""),
+                    skillName = g.optString("skill_name", ""),
+                    currentScore = g.optDouble("current_score", 0.0),
+                    targetMastery = g.optDouble("target_mastery", 0.8),
+                    jdPriority = g.optString("jd_priority", "medium").ifBlank { "medium" },
+                    matchedPoints = g.optJSONArray("matched_points")?.strings().orEmpty(),
+                    gapPoints = g.optJSONArray("gap_points")?.strings().orEmpty(),
+                )
+            }
+            JdMatchResult(
+                roleId = r.optString("role_id", ""),
+                roleName = r.optString("role_name", ""),
+                overallMatchScore = r.optInt("overall_match_score", 0),
+                summary = r.optString("summary", ""),
+                recommendedFocus = r.optString("recommended_focus", ""),
+                skillGaps = gaps,
+                plan = null,
+                analysisId = r.optNonBlankString("analysis_id"),
+            )
+        }
+        val pendingMinutes = if (root.has("pending_replan_daily_minutes") && !root.isNull("pending_replan_daily_minutes")) {
+            root.optInt("pending_replan_daily_minutes")
+        } else {
+            null
+        }
+        JdMatchUiState(
+            jdInput = root.optString("jd_input", ""),
+            analyzedJdText = root.optNonBlankString("analyzed_jd_text"),
+            result = result,
+            expiredNotice = root.optNonBlankString("expired_notice"),
+            pendingReplanIdempotencyKey = root.optNonBlankString("pending_replan_idempotency_key"),
+            pendingReplanPayloadSignature = root.optNonBlankString("pending_replan_payload_signature"),
+            pendingReplanDailyMinutes = pendingMinutes,
+        )
+    } catch (_: JSONException) {
+        JdMatchUiState()
+    }
+}
+
+internal interface PendingKeyValueStore {
+    fun contains(key: String): Boolean
+    fun getString(key: String): String?
+    fun putString(key: String, value: String)
+    fun remove(key: String)
+}
+
+private class SharedPreferencesPendingStore(
+    context: Context,
+    prefsName: String,
+) : PendingKeyValueStore {
+    private val prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+
+    override fun contains(key: String): Boolean = prefs.contains(key)
+
+    override fun getString(key: String): String? = prefs.getString(key, null)
+
+    override fun putString(key: String, value: String) {
+        prefs.edit().putString(key, value).commit()
+    }
+
+    override fun remove(key: String) {
+        prefs.edit().remove(key).commit()
+    }
+}
+
+internal class JdMatchPendingStore(private val storage: PendingKeyValueStore) {
+    constructor(context: Context) : this(
+        SharedPreferencesPendingStore(context, "careerpilot_jd_match_pending"),
+    )
+
+    private fun keyFor(scopeKey: String): String = "$KEY_PREFIX$scopeKey"
+
+    fun read(expectedScopeKey: String): JdMatchUiState =
+        decodeJdMatchUiState(storage.getString(keyFor(expectedScopeKey)), expectedScopeKey)
+
+    fun write(scopeKey: String, state: JdMatchUiState) {
+        if (state.pendingReplanIdempotencyKey.isNullOrBlank()) {
+            clear(scopeKey)
+            return
+        }
+        storage.putString(keyFor(scopeKey), encodeJdMatchUiState(state, scopeKey))
+    }
+
+    fun clear(scopeKey: String) {
+        val key = keyFor(scopeKey)
+        if (storage.contains(key)) {
+            storage.remove(key)
+        }
+    }
+
+    private companion object {
+        const val KEY_PREFIX = "snapshot_"
+    }
+}
+
+private fun jdMatchUiStateSaver(scopeKey: String): Saver<JdMatchUiState, String> =
+    Saver(
+        save = { state -> encodeJdMatchUiState(state, scopeKey) },
+        restore = { raw -> decodeJdMatchUiState(raw, scopeKey) },
+    )
+
+internal fun jdReplanPayloadSignature(
+    roleId: String,
+    analysisId: String?,
+    dailyMinutes: Int,
+    jdText: String,
+): String {
+    val canonical = JSONObject()
+        .put("role_id", roleId.trim())
+        .put("analysis_id", analysisId?.trim().orEmpty())
+        .put("daily_minutes", dailyMinutes)
+        .put("jd_text", jdText.trim())
+        .toString()
+    return sha256Hex(canonical)
+}
+
 internal data class CustomRoleCreatorState(
     val roleNameInput: String = "",
     val jdInput: String = "",
+    val jdTruncatedWarning: Boolean = false,
     val preview: CustomRolePreviewResult? = null,
     val previewedRoleNameInput: String? = null,
     val previewedJdInput: String? = null,
@@ -95,16 +402,72 @@ internal data class CustomRoleCreatorState(
     val invalidationNotice: String? = null,
     val pendingCreateIdempotencyKey: String? = null,
     val pendingCreatePayloadSignature: String? = null,
+    val pendingCreateSnapshot: CustomRolePendingSnapshot? = null,
     val pendingSyncResult: CustomRoleCreateResult? = null,
     val syncError: String? = null,
 ) {
-    fun canSubmitCreate(): Boolean {
+    fun canStartNewParse(customRoleCount: Int): Boolean {
+        val hasInput = roleNameInput.isNotBlank() || jdInput.isNotBlank()
+        return customRoleCount < MAX_CUSTOM_ROLES && hasInput
+    }
+
+    fun hasPendingCreateRetry(): Boolean =
+        !pendingCreateIdempotencyKey.isNullOrBlank() && !pendingCreatePayloadSignature.isNullOrBlank()
+
+    fun currentSubmitPayloadSignature(
+        userScope: String,
+        switchProfile: Boolean = true,
+    ): String? {
+        if (!canSubmitCreateBase()) return null
+        return customRoleCreatePayloadSignature(
+            userScope = userScope,
+            roleName = editableRoleName.trim(),
+            jdText = previewedJdInput.orEmpty(),
+            skills = editableSkills.map { it.copy(name = it.name.trim()) },
+            switchProfile = switchProfile,
+        )
+    }
+
+    fun matchesPendingCreatePayload(
+        userScope: String,
+        switchProfile: Boolean = true,
+    ): Boolean {
+        if (!hasPendingCreateRetry()) return false
+        return currentSubmitPayloadSignature(userScope, switchProfile) == pendingCreatePayloadSignature
+    }
+
+    private fun canSubmitCreateBase(): Boolean {
         return preview != null &&
             roleNameInput.trim() == previewedRoleNameInput &&
             jdInput.trim() == previewedJdInput &&
             editableRoleName.isNotBlank() &&
             editableSkills.size in 3..6 &&
             editableSkills.all { it.name.isNotBlank() }
+    }
+
+    fun canSubmitCreate(
+        customRoleCount: Int = 0,
+        userScope: String? = null,
+        switchProfile: Boolean = true,
+    ): Boolean {
+        if (!canSubmitCreateBase()) return false
+        if (customRoleCount < MAX_CUSTOM_ROLES) return true
+        return userScope != null && matchesPendingCreatePayload(userScope, switchProfile)
+    }
+
+    fun restorePendingCreateSnapshot(): CustomRoleCreatorState {
+        val snap = pendingCreateSnapshot ?: return this
+        return copy(
+            roleNameInput = snap.roleNameInput,
+            jdInput = snap.jdInput,
+            jdTruncatedWarning = false,
+            preview = snap.preview,
+            previewedRoleNameInput = snap.previewedRoleNameInput,
+            previewedJdInput = snap.previewedJdInput,
+            editableRoleName = snap.editableRoleName,
+            editableSkills = snap.editableSkills,
+            invalidationNotice = null,
+        )
     }
 
     fun onOriginalRoleNameChanged(raw: String): CustomRoleCreatorState {
@@ -127,12 +490,14 @@ internal data class CustomRoleCreatorState(
     }
 
     fun onOriginalJdChanged(raw: String): CustomRoleCreatorState {
-        val next = raw.take(8000)
+        val truncated = raw.length > MAX_JD_LENGTH
+        val next = raw.take(MAX_JD_LENGTH)
         val trimmed = next.trim()
         val invalidated = preview != null && trimmed != previewedJdInput
         return if (invalidated) {
             copy(
                 jdInput = next,
+                jdTruncatedWarning = truncated,
                 preview = null,
                 previewedRoleNameInput = null,
                 previewedJdInput = null,
@@ -141,7 +506,7 @@ internal data class CustomRoleCreatorState(
                 invalidationNotice = "招聘 JD 已变更，旧能力预览已失效，请重新 AI 解析后再创建。",
             )
         } else {
-            copy(jdInput = next)
+            copy(jdInput = next, jdTruncatedWarning = truncated)
         }
     }
 
@@ -187,15 +552,45 @@ internal data class CustomRoleCreatorState(
         payloadSignature: String,
         generator: () -> String = { UUID.randomUUID().toString() },
     ): Pair<CustomRoleCreatorState, String> {
+        val snapshot = preview?.let { currentPreview ->
+            CustomRolePendingSnapshot(
+                roleNameInput = roleNameInput,
+                jdInput = jdInput,
+                preview = currentPreview,
+                previewedRoleNameInput = previewedRoleNameInput.orEmpty(),
+                previewedJdInput = previewedJdInput.orEmpty(),
+                editableRoleName = editableRoleName,
+                editableSkills = editableSkills,
+            )
+        }
         val existing = pendingCreateIdempotencyKey
         if (!existing.isNullOrBlank() && pendingCreatePayloadSignature == payloadSignature) {
-            return this to existing
+            return copy(pendingCreateSnapshot = pendingCreateSnapshot ?: snapshot) to existing
         }
         val created = generator()
         return copy(
             pendingCreateIdempotencyKey = created,
             pendingCreatePayloadSignature = payloadSignature,
+            pendingCreateSnapshot = snapshot,
         ) to created
+    }
+
+    fun prepareCreateSubmit(
+        customRoleCount: Int,
+        userScope: String,
+        switchProfile: Boolean = true,
+        generator: () -> String = { UUID.randomUUID().toString() },
+    ): Pair<CustomRoleCreatorState, String>? {
+        if (!canSubmitCreate(customRoleCount, userScope, switchProfile)) return null
+        val payloadSignature = currentSubmitPayloadSignature(userScope, switchProfile) ?: return null
+        if (customRoleCount >= MAX_CUSTOM_ROLES) {
+            val existing = pendingCreateIdempotencyKey
+            if (existing.isNullOrBlank() || pendingCreatePayloadSignature != payloadSignature) {
+                return null
+            }
+            return this to existing
+        }
+        return ensureCreateIdempotencyKey(payloadSignature, generator)
     }
 
     fun onCreateFailed(status: Int?): CustomRoleCreatorState {
@@ -206,6 +601,7 @@ internal data class CustomRoleCreatorState(
             copy(
                 pendingCreateIdempotencyKey = null,
                 pendingCreatePayloadSignature = null,
+                pendingCreateSnapshot = null,
             )
         }
     }
@@ -219,6 +615,7 @@ internal data class CustomRoleCreatorState(
         invalidationNotice = null,
         pendingCreateIdempotencyKey = null,
         pendingCreatePayloadSignature = null,
+        pendingCreateSnapshot = null,
         pendingSyncResult = created,
         syncError = null,
     )
@@ -279,6 +676,49 @@ internal fun encodeCustomRoleCreatorState(
                 .put("summary", preview.summary)
                 .put("jd_highlights", highlights)
                 .put("skills", previewSkills),
+        )
+    }
+
+    state.pendingCreateSnapshot?.let { snap ->
+        val snapHighlights = JSONArray()
+        snap.preview.jdHighlights.forEach { snapHighlights.put(it) }
+        val snapPreviewSkills = JSONArray()
+        snap.preview.skills.forEach { s ->
+            snapPreviewSkills.put(
+                JSONObject()
+                    .put("name", s.name)
+                    .put("weight", s.weight)
+                    .put("target_mastery", s.targetMastery)
+                    .put("rationale", s.rationale),
+            )
+        }
+        val snapEditableSkills = JSONArray()
+        snap.editableSkills.forEach { s ->
+            snapEditableSkills.put(
+                JSONObject()
+                    .put("name", s.name)
+                    .put("weight", s.weight)
+                    .put("target_mastery", s.targetMastery)
+                    .put("rationale", s.rationale),
+            )
+        }
+        root.put(
+            "pending_create_snapshot",
+            JSONObject()
+                .put("role_name_input", snap.roleNameInput)
+                .put("jd_input", snap.jdInput)
+                .put("previewed_role_name_input", snap.previewedRoleNameInput)
+                .put("previewed_jd_input", snap.previewedJdInput)
+                .put("editable_role_name", snap.editableRoleName)
+                .put("editable_skills", snapEditableSkills)
+                .put(
+                    "preview",
+                    JSONObject()
+                        .put("role_name", snap.preview.roleName)
+                        .put("summary", snap.preview.summary)
+                        .put("jd_highlights", snapHighlights)
+                        .put("skills", snapPreviewSkills),
+                ),
         )
     }
 
@@ -357,6 +797,47 @@ internal fun decodeCustomRoleCreatorState(
             )
         }
 
+        val pendingCreateSnapshot = root.optJSONObject("pending_create_snapshot")?.let { snapObj ->
+            val snapPreviewObj = snapObj.optJSONObject("preview") ?: return@let null
+            val snapHighlightsArr = snapPreviewObj.optJSONArray("jd_highlights") ?: JSONArray()
+            val snapHighlights = List(snapHighlightsArr.length()) { idx -> snapHighlightsArr.optString(idx, "") }
+                .filter { it.isNotBlank() }
+            val snapPreviewSkillsArr = snapPreviewObj.optJSONArray("skills") ?: JSONArray()
+            val snapPreviewSkills = List(snapPreviewSkillsArr.length()) { idx ->
+                val s = snapPreviewSkillsArr.getJSONObject(idx)
+                CustomSkillDraft(
+                    name = s.optString("name", ""),
+                    weight = s.optDouble("weight", 1.0),
+                    targetMastery = s.optDouble("target_mastery", 0.8),
+                    rationale = s.optString("rationale", ""),
+                )
+            }
+            val snapEditableSkillsArr = snapObj.optJSONArray("editable_skills") ?: JSONArray()
+            val snapEditableSkills = List(snapEditableSkillsArr.length()) { idx ->
+                val s = snapEditableSkillsArr.getJSONObject(idx)
+                CustomSkillDraft(
+                    name = s.optString("name", ""),
+                    weight = s.optDouble("weight", 1.0),
+                    targetMastery = s.optDouble("target_mastery", 0.8),
+                    rationale = s.optString("rationale", ""),
+                )
+            }
+            CustomRolePendingSnapshot(
+                roleNameInput = snapObj.optString("role_name_input", ""),
+                jdInput = snapObj.optString("jd_input", ""),
+                preview = CustomRolePreviewResult(
+                    roleName = snapPreviewObj.optString("role_name", ""),
+                    summary = snapPreviewObj.optString("summary", ""),
+                    jdHighlights = snapHighlights,
+                    skills = snapPreviewSkills,
+                ),
+                previewedRoleNameInput = snapObj.optString("previewed_role_name_input", ""),
+                previewedJdInput = snapObj.optString("previewed_jd_input", ""),
+                editableRoleName = snapObj.optString("editable_role_name", ""),
+                editableSkills = snapEditableSkills,
+            )
+        }
+
         val pendingSyncResult = root.optJSONObject("pending_sync_result")?.let { r ->
             val roleObj = r.getJSONObject("role")
             val skillsArr = r.optJSONArray("skills") ?: JSONArray()
@@ -394,6 +875,7 @@ internal fun decodeCustomRoleCreatorState(
             invalidationNotice = root.optString("invalidation_notice", "").takeIf { it.isNotBlank() && !root.isNull("invalidation_notice") },
             pendingCreateIdempotencyKey = root.optString("pending_create_idempotency_key", "").takeIf { it.isNotBlank() && !root.isNull("pending_create_idempotency_key") },
             pendingCreatePayloadSignature = root.optString("pending_create_payload_signature", "").takeIf { it.isNotBlank() && !root.isNull("pending_create_payload_signature") },
+            pendingCreateSnapshot = pendingCreateSnapshot,
             pendingSyncResult = pendingSyncResult,
             syncError = root.optString("sync_error", "").takeIf { it.isNotBlank() && !root.isNull("sync_error") },
         )
@@ -462,6 +944,7 @@ internal fun CustomRoleCreatorScreen(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
+    var deleteSyncState by remember { mutableStateOf<DeleteSyncState?>(null) }
     var pendingDeleteRole by remember { mutableStateOf<RoleSummary?>(null) }
 
     BackHandler(enabled = !busy, onBack = onBack)
@@ -470,6 +953,8 @@ internal fun CustomRoleCreatorScreen(
     val scheme = MaterialTheme.colorScheme
     val fieldShape = RoundedCornerShape(14.dp)
     val textColors = cpTextFieldColors()
+    val customRoles = roles.filter { it.isCustom }
+    val isQuotaFull = customRoles.size >= MAX_CUSTOM_ROLES
 
     suspend fun syncRoleListAfterCreate(created: CustomRoleCreateResult) {
         try {
@@ -608,6 +1093,136 @@ internal fun CustomRoleCreatorScreen(
             }
         }
 
+        deleteSyncState?.let { delSync ->
+            SurfaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = if (delSync.confirmedDeleted) cp.successContainer else cp.warningContainer,
+                borderColor = (if (delSync.confirmedDeleted) cp.success else cp.warning).copy(alpha = 0.35f),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = delSync.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (delSync.confirmedDeleted) cp.onSuccessContainer else cp.onWarningContainer,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            enabled = !busy,
+                            onClick = {
+                                busy = true
+                                error = null
+                                scope.launch {
+                                    try {
+                                        val refreshed = api.roles(token)
+                                        onRolesUpdated(refreshed)
+                                        if (delSync.confirmedDeleted) {
+                                            deleteSyncState = null
+                                            statusNotice = "已删除私有岗位「${delSync.deletedRoleName}」，列表已同步。"
+                                        } else {
+                                            val (deleted, msg) = resolveDeleteTimeoutCheck(
+                                                refreshed,
+                                                delSync.deletedRoleId,
+                                                delSync.deletedRoleName,
+                                            )
+                                            deleteSyncState = null
+                                            if (deleted) statusNotice = msg else error = msg
+                                        }
+                                    } catch (failure: CareerPilotApiException) {
+                                        if (failure.status == 401) {
+                                            onUnauthorized(failure.message)
+                                        } else {
+                                            deleteSyncState = delSync.copy(
+                                                message = if (delSync.confirmedDeleted) {
+                                                    "岗位「${delSync.deletedRoleName}」已删除，列表刷新失败：${failure.message}"
+                                                } else {
+                                                    "暂无法核对删除结果：${failure.message}"
+                                                },
+                                            )
+                                        }
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (delSync.confirmedDeleted) "重试刷新岗位列表" else "刷新核对岗位列表")
+                        }
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = { deleteSyncState = null },
+                        ) {
+                            Text("知道了")
+                        }
+                    }
+                }
+            }
+        }
+
+        SurfaceCard(
+            modifier = Modifier.fillMaxWidth(),
+            containerColor = if (isQuotaFull) cp.warningContainer else cp.subtleSurface,
+            borderColor = (if (isQuotaFull) cp.warning else cp.cardBorder).copy(alpha = if (isQuotaFull) 0.40f else 1f),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "私有岗位名额：${customRoles.size} / $MAX_CUSTOM_ROLES",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isQuotaFull) cp.onWarningContainer else scheme.onSurface,
+                    )
+                    StatusBadge(
+                        text = if (isQuotaFull) "已满额" else "还可建 ${MAX_CUSTOM_ROLES - customRoles.size} 个",
+                        tone = if (isQuotaFull) BadgeTone.WARNING else BadgeTone.NEUTRAL,
+                    )
+                }
+                if (isQuotaFull) {
+                    val hasPendingRetry = state.hasPendingCreateRetry()
+                    val matchesPending = state.matchesPendingCreatePayload(userScope)
+                    Text(
+                        text = when {
+                            hasPendingRetry && matchesPending ->
+                                "已达 5 个上限。已禁止新解析，当前仅允许按原请求同键重试未确认创建或同步列表；如需新建其他岗位，请先在下方删除不用的私有岗位。"
+                            hasPendingRetry ->
+                                "已达 5 个上限。你修改了原待确认请求内容，满额时禁止新解析与换键提交；请恢复原值后同键重试，或先在下方删除不用的私有岗位。"
+                            else ->
+                                "已达 5 个私有岗位上限，请先在下方管理并删除不用的岗位，避免白白填写与解析。"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cp.onWarningContainer,
+                    )
+                    if (hasPendingRetry && !matchesPending && state.pendingCreateSnapshot != null) {
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = {
+                                val restored = state.restorePendingCreateSnapshot()
+                                state = restored
+                                pendingStore.write(userScope, restored)
+                                error = null
+                            },
+                            modifier = Modifier.padding(top = 6.dp),
+                        ) {
+                            Text("恢复原待确认请求")
+                        }
+                    }
+                }
+            }
+        }
+
         SurfaceCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -630,6 +1245,16 @@ internal fun CustomRoleCreatorScreen(
                     onValueChange = { raw -> state = state.onOriginalJdChanged(raw) },
                     label = { Text("招聘 JD 文本（选填，贴入后更贴合真实考点）") },
                     placeholder = { Text("粘贴岗位职责、任职要求、必备技术栈…") },
+                    supportingText = {
+                        Text(
+                            text = if (state.jdTruncatedWarning) {
+                                "已超出 $MAX_JD_LENGTH 字上限，已自动截断，仅分析前 $MAX_JD_LENGTH 字（${state.jdInput.length}/$MAX_JD_LENGTH）"
+                            } else {
+                                "${state.jdInput.length} / $MAX_JD_LENGTH 字"
+                            },
+                            color = if (state.jdTruncatedWarning) cp.warning else scheme.onSurfaceVariant,
+                        )
+                    },
                     minLines = 4,
                     maxLines = 8,
                     enabled = !busy,
@@ -641,10 +1266,12 @@ internal fun CustomRoleCreatorScreen(
                 PrimaryGradientButton(
                     text = if (busy && state.preview == null && state.pendingSyncResult == null) {
                         "正在调用 DeepSeek 解析…"
+                    } else if (isQuotaFull) {
+                        "已达 5 个岗位上限，禁止新解析"
                     } else {
                         "AI 解析能力模型"
                     },
-                    enabled = !busy && (state.roleNameInput.isNotBlank() || state.jdInput.isNotBlank()),
+                    enabled = !busy && state.canStartNewParse(customRoles.size),
                     onClick = {
                         val submittedRoleName = state.roleNameInput.trim()
                         val submittedJd = state.jdInput.trim()
@@ -783,21 +1410,27 @@ internal fun CustomRoleCreatorScreen(
                         }
                     }
 
+                    val canSubmitNow = state.canSubmitCreate(customRoles.size, userScope)
                     PrimaryGradientButton(
-                        text = if (busy) "正在创建题库与大纲…" else "确认创建并切换",
-                        enabled = !busy && state.canSubmitCreate(),
+                        text = when {
+                            busy -> "正在创建题库与大纲…"
+                            isQuotaFull && state.hasPendingCreateRetry() && state.matchesPendingCreatePayload(userScope) ->
+                                "原样重试未确认创建"
+                            isQuotaFull ->
+                                "已达 5 个上限，仅支持原样重试"
+                            else -> "确认创建并切换"
+                        },
+                        enabled = !busy && canSubmitNow,
                         onClick = {
-                            val submittedRoleName = state.editableRoleName.trim()
-                            val submittedJd = state.previewedJdInput.orEmpty()
-                            val submittedSkills = state.editableSkills.map { it.copy(name = it.name.trim()) }
-                            val payloadSignature = customRoleCreatePayloadSignature(
+                            val prepared = state.prepareCreateSubmit(
+                                customRoleCount = customRoles.size,
                                 userScope = userScope,
-                                roleName = submittedRoleName,
-                                jdText = submittedJd,
-                                skills = submittedSkills,
                                 switchProfile = true,
-                            )
-                            val (nextState, idemKey) = state.ensureCreateIdempotencyKey(payloadSignature)
+                            ) ?: return@PrimaryGradientButton
+                            val (nextState, idemKey) = prepared
+                            val submittedRoleName = nextState.editableRoleName.trim()
+                            val submittedJd = nextState.previewedJdInput.orEmpty()
+                            val submittedSkills = nextState.editableSkills.map { it.copy(name = it.name.trim()) }
                             state = nextState
                             pendingStore.write(userScope, nextState)
                             busy = true
@@ -837,7 +1470,6 @@ internal fun CustomRoleCreatorScreen(
             }
         }
 
-        val customRoles = roles.filter { it.isCustom }
         if (customRoles.isNotEmpty()) {
             SurfaceCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -904,11 +1536,57 @@ internal fun CustomRoleCreatorScreen(
                         scope.launch {
                             try {
                                 api.deleteCustomRole(token, target.id)
-                                val updated = api.roles(token)
-                                onRolesUpdated(updated)
-                                statusNotice = "已删除私有岗位「${target.name}」。"
+                                onRolesUpdated(removeDeletedRole(roles, target.id))
+                                deleteSyncState = null
+                                try {
+                                    val updated = api.roles(token)
+                                    onRolesUpdated(updated)
+                                    statusNotice = "已删除私有岗位「${target.name}」。"
+                                } catch (syncFailure: CareerPilotApiException) {
+                                    if (syncFailure.status == 401) {
+                                        onUnauthorized(syncFailure.message)
+                                    } else {
+                                        deleteSyncState = DeleteSyncState(
+                                            deletedRoleId = target.id,
+                                            deletedRoleName = target.name,
+                                            confirmedDeleted = true,
+                                            message = "岗位「${target.name}」已删除，列表刷新失败：${syncFailure.message}",
+                                        )
+                                    }
+                                }
                             } catch (failure: CareerPilotApiException) {
-                                if (failure.status == 401) onUnauthorized(failure.message) else error = failure.message
+                                if (failure.status == 401) {
+                                    onUnauthorized(failure.message)
+                                } else if (failure.status == null) {
+                                    try {
+                                        val refreshed = api.roles(token)
+                                        onRolesUpdated(refreshed)
+                                        val (deleted, msg) = resolveDeleteTimeoutCheck(
+                                            refreshed,
+                                            target.id,
+                                            target.name,
+                                        )
+                                        if (deleted) {
+                                            deleteSyncState = null
+                                            statusNotice = msg
+                                        } else {
+                                            error = msg
+                                        }
+                                    } catch (checkFailure: CareerPilotApiException) {
+                                        if (checkFailure.status == 401) {
+                                            onUnauthorized(checkFailure.message)
+                                        } else {
+                                            deleteSyncState = DeleteSyncState(
+                                                deletedRoleId = target.id,
+                                                deletedRoleName = target.name,
+                                                confirmedDeleted = false,
+                                                message = "删除请求超时，暂无法确认是否成功：${checkFailure.message}",
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    error = failure.message
+                                }
                             } finally {
                                 busy = false
                             }
@@ -933,12 +1611,14 @@ internal fun JdMatchScreen(
     onBack: () -> Unit,
     onUnauthorized: suspend (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val pendingStore = remember(context) { JdMatchPendingStore(context.applicationContext) }
+    val scopeKey = remember(token, profile.roleId) { jdMatchScopeKey(token, profile.roleId) }
     val scope = rememberCoroutineScope()
-    var jdInput by rememberSaveable { mutableStateOf("") }
-    var analyzedJdText by rememberSaveable { mutableStateOf<String?>(null) }
+    var uiState by rememberSaveable(scopeKey, stateSaver = jdMatchUiStateSaver(scopeKey)) {
+        mutableStateOf(pendingStore.read(scopeKey))
+    }
     var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var result by remember { mutableStateOf<JdMatchResult?>(null) }
 
     BackHandler(enabled = !busy, onBack = onBack)
 
@@ -960,7 +1640,21 @@ internal fun JdMatchScreen(
             backEnabled = !busy,
         )
 
-        error?.let { ErrorBanner(it, onDismiss = { error = null }) }
+        uiState.error?.let { ErrorBanner(it, onDismiss = { uiState = uiState.copy(error = null) }) }
+        uiState.expiredNotice?.let { notice ->
+            SurfaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = cp.warningContainer,
+                borderColor = cp.warning.copy(alpha = 0.35f),
+            ) {
+                Text(
+                    text = notice,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cp.onWarningContainer,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
+        }
 
         SurfaceCard(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -968,16 +1662,27 @@ internal fun JdMatchScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 OutlinedTextField(
-                    value = jdInput,
+                    value = uiState.jdInput,
                     onValueChange = { raw ->
-                        val next = raw.take(8000)
-                        jdInput = next
-                        if (result != null && next.trim() != analyzedJdText) {
-                            result = null
+                        val hadPending = !uiState.pendingReplanIdempotencyKey.isNullOrBlank()
+                        val next = uiState.onJdChanged(raw)
+                        uiState = next
+                        if (hadPending) {
+                            pendingStore.write(scopeKey, next)
                         }
                     },
                     label = { Text("粘贴招聘 JD（至少 20 字）") },
                     placeholder = { Text("将心仪公司岗位的岗位职责与任职要求粘贴到这里…") },
+                    supportingText = {
+                        Text(
+                            text = if (uiState.jdTruncatedWarning) {
+                                "已超出 $MAX_JD_LENGTH 字上限，已自动截断，仅分析前 $MAX_JD_LENGTH 字（${uiState.jdInput.length}/$MAX_JD_LENGTH）"
+                            } else {
+                                "${uiState.jdInput.length} / $MAX_JD_LENGTH 字"
+                            },
+                            color = if (uiState.jdTruncatedWarning) cp.warning else scheme.onSurfaceVariant,
+                        )
+                    },
                     minLines = 5,
                     maxLines = 10,
                     enabled = !busy,
@@ -987,12 +1692,12 @@ internal fun JdMatchScreen(
                 )
 
                 PrimaryGradientButton(
-                    text = if (busy && result == null) "正在调用 DeepSeek 分析差距…" else "AI 分析能力差距",
-                    enabled = !busy && jdInput.trim().length >= 20,
+                    text = if (busy && uiState.result == null) "正在调用 DeepSeek 分析差距…" else "AI 分析能力差距",
+                    enabled = !busy && uiState.canAnalyze(),
                     onClick = {
-                        val trimmedJd = jdInput.trim()
+                        val trimmedJd = uiState.jdInput.trim()
                         busy = true
-                        error = null
+                        uiState = uiState.copy(error = null, expiredNotice = null)
                         scope.launch {
                             try {
                                 val parsed = api.matchJobDescription(
@@ -1001,10 +1706,15 @@ internal fun JdMatchScreen(
                                     jdText = trimmedJd,
                                     applyReplan = false,
                                 )
-                                analyzedJdText = trimmedJd
-                                result = parsed
+                                val next = uiState.onAnalyzeSucceeded(parsed, trimmedJd)
+                                uiState = next
+                                pendingStore.write(scopeKey, next)
                             } catch (failure: CareerPilotApiException) {
-                                if (failure.status == 401) onUnauthorized(failure.message) else error = failure.message
+                                if (failure.status == 401) {
+                                    onUnauthorized(failure.message)
+                                } else {
+                                    uiState = uiState.copy(error = failure.message)
+                                }
                             } finally {
                                 busy = false
                             }
@@ -1019,7 +1729,7 @@ internal fun JdMatchScreen(
             }
         }
 
-        result?.let { match ->
+        uiState.result?.let { match ->
             SurfaceCard(modifier = Modifier.fillMaxWidth().animateContentSize()) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -1101,23 +1811,51 @@ internal fun JdMatchScreen(
 
                     PrimaryGradientButton(
                         text = if (busy) "正在重排 7 天计划…" else "按 JD 差距重排 7 天计划",
-                        enabled = !busy && jdInput.trim().length >= 20 && jdInput.trim() == analyzedJdText,
+                        enabled = !busy && uiState.canReplan(),
                         onClick = {
+                            val submittedJd = uiState.analyzedJdText ?: uiState.jdInput.trim()
+                            val effectiveMinutes = uiState.pendingReplanDailyMinutes ?: profile.dailyMinutes
+                            val replanSig = jdReplanPayloadSignature(
+                                roleId = profile.roleId,
+                                analysisId = match.analysisId,
+                                dailyMinutes = effectiveMinutes,
+                                jdText = submittedJd,
+                            )
+                            val (nextState, replanIdemKey) = uiState.ensureReplanIdempotencyKey(
+                                replanSig,
+                                dailyMinutes = effectiveMinutes,
+                            )
+                            val persisted = nextState.copy(error = null, expiredNotice = null)
+                            uiState = persisted
+                            pendingStore.write(scopeKey, persisted)
                             busy = true
-                            error = null
                             scope.launch {
                                 try {
                                     api.matchJobDescription(
                                         token = token,
                                         roleId = profile.roleId,
-                                        jdText = analyzedJdText ?: jdInput.trim(),
+                                        jdText = submittedJd,
                                         applyReplan = true,
-                                        dailyMinutes = profile.dailyMinutes,
+                                        dailyMinutes = effectiveMinutes,
                                         analysisId = match.analysisId,
+                                        idempotencyKey = replanIdemKey,
                                     )
+                                    val cleared = uiState.onReplanSucceeded()
+                                    uiState = cleared
+                                    pendingStore.write(scopeKey, cleared)
                                     onPlanReplanned()
                                 } catch (failure: CareerPilotApiException) {
-                                    if (failure.status == 401) onUnauthorized(failure.message) else error = failure.message
+                                    if (failure.status == 401) {
+                                        onUnauthorized(failure.message)
+                                    } else {
+                                        val failed = uiState.onReplanFailed(
+                                            status = failure.status,
+                                            errorCode = failure.errorCode,
+                                            message = failure.message,
+                                        )
+                                        uiState = failed
+                                        pendingStore.write(scopeKey, failed)
+                                    }
                                 } finally {
                                     busy = false
                                 }

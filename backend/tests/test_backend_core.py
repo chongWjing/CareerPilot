@@ -3341,11 +3341,7 @@ def test_cp54_custom_role_idempotency_survives_cache_eviction(monkeypatch) -> No
                 assert persisted_role.create_request_digest is not None
                 assert len(persisted_role.create_request_digest) == 64
 
-            # Simulate cache eviction / process restart
-            with custom_role_api._CUSTOM_ROLE_CREATE_LOCK:
-                custom_role_api._CUSTOM_ROLE_CREATE_CACHE.clear()
-
-            # 1. Exact original payload replay after cache clear returns 201 with same role.id and 0 extra LLM calls
+            # 1. Exact original payload replay (no in-memory result cache) returns 201 with same role.id and 0 extra LLM calls
             replay = client.post(
                 "/api/v1/me/custom-roles",
                 headers={**headers, "Idempotency-Key": idem_key},
@@ -3391,8 +3387,6 @@ def test_cp54_custom_role_idempotency_survives_cache_eviction(monkeypatch) -> No
                 legacy_role.create_request_digest = None
                 session.commit()
             try:
-                with custom_role_api._CUSTOM_ROLE_CREATE_LOCK:
-                    custom_role_api._CUSTOM_ROLE_CREATE_CACHE.clear()
                 legacy_resp = client.post(
                     "/api/v1/me/custom-roles",
                     headers={**headers, "Idempotency-Key": idem_key},
@@ -3438,4 +3432,721 @@ def test_cp54_custom_role_idempotency_survives_cache_eviction(monkeypatch) -> No
                 session.execute(delete(Role).where(Role.id == rid))
             if created_user_ids:
                 session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            session.commit()
+
+
+def test_cp55_custom_role_precision_consistency_and_jd_409_codes(monkeypatch) -> None:
+    from app import custom_role_api
+    from app.main import app as real_app
+    from app.models import (
+        Conversation,
+        ConversationMessage,
+        LearningProfile,
+        MasteryChange,
+        Role,
+        RoleSkill,
+        Skill,
+        SkillMastery,
+    )
+
+    created_user_ids: list[UUID] = []
+    created_role_ids: list[str] = []
+    captured_prompts: list[str] = []
+
+    class _PrecisionMockLLM:
+        async def chat_structured(self, messages, **_kwargs):
+            captured_prompts.append(messages[-1]["content"])
+            return {
+                "mcqs": [],
+                "cases": [],
+                "outline_sections": [
+                    {"heading": "精度统一验证", "content": "权重与目标掌握度统一两位小数。"}
+                ],
+            }
+
+    try:
+        with TestClient(real_app) as client:
+            email = f"cp55_{uuid4().hex[:8]}@example.com"
+            reg = client.post("/api/v1/auth/register", json={"email": email, "password": "Cp55UserPass!"})
+            assert reg.status_code == 201, reg.text
+            headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+            with Session(engine) as session:
+                u = session.scalar(select(User).where(User.email == email))
+                assert u is not None
+                created_user_ids.append(u.id)
+
+            assert (
+                client.put(
+                    "/api/v1/me/profile",
+                    headers=headers,
+                    json={
+                        "role_id": "ai-product-manager",
+                        "level": "intermediate",
+                        "goal": "验证三位小数精度一致与 JD 409 错误码",
+                        "daily_minutes": 30,
+                        "preferences": "",
+                    },
+                ).status_code
+                == 200
+            )
+
+            monkeypatch.setenv("CAREERPILOT_OFFLINE_MODE", "0")
+            monkeypatch.setenv("LLM_API_KEY", "test-llm-key")
+            monkeypatch.delenv("EMBEDDING_API_KEY", raising=False)
+            monkeypatch.setattr(custom_role_api, "_get_llm_client", lambda: _PrecisionMockLLM())
+
+            idem_key = str(uuid4())
+            payload = {
+                "role_name": "精度一致性测试岗",
+                "jd_text": "验证 weight=1.234 与 target_mastery=0.856 统一量化为两位小数。",
+                "skills": [
+                    {"name": "数值精度", "weight": 1.234, "target_mastery": 0.856, "rationale": "边界测试"},
+                    {"name": "一致性校验", "weight": 1.0, "target_mastery": 0.8, "rationale": "常规"},
+                    {"name": "错误码区分", "weight": 0.9, "target_mastery": 0.75, "rationale": "常规"},
+                ],
+                "switch_profile": False,
+            }
+
+            first = client.post(
+                "/api/v1/me/custom-roles",
+                headers={**headers, "Idempotency-Key": idem_key},
+                json=payload,
+            )
+            assert first.status_code == 201, first.text
+            role_id = first.json()["role"]["id"]
+            created_role_ids.append(role_id)
+            assert len(captured_prompts) == 1
+            skills_prompt_section = captured_prompts[0].split("<jd_text>", 1)[0]
+            assert "1.234" not in skills_prompt_section
+            assert "1.23" in skills_prompt_section
+            assert "0.86" in skills_prompt_section
+
+            first_skill = first.json()["skills"][0]
+            assert first_skill["weight"] == 1.23
+            assert first_skill["target_mastery"] == 0.86
+
+            replay = client.post(
+                "/api/v1/me/custom-roles",
+                headers={**headers, "Idempotency-Key": idem_key},
+                json=payload,
+            )
+            assert replay.status_code == 201, replay.text
+            assert replay.json()["role"]["id"] == role_id
+            replay_skill = replay.json()["skills"][0]
+            assert replay_skill["weight"] == 1.23
+            assert replay_skill["target_mastery"] == 0.86
+            assert len(captured_prompts) == 1
+
+            with Session(engine) as session:
+                db_row = session.execute(
+                    select(RoleSkill, Skill)
+                    .join(Skill, Skill.id == RoleSkill.skill_id)
+                    .where(RoleSkill.role_id == role_id, Skill.name == "数值精度")
+                ).one()
+                assert float(db_row[0].weight) == 1.23
+                assert float(db_row[0].target_mastery) == 0.86
+
+            # Stale analysis_id returns structured 409 jd_analysis_expired
+            expired = client.post(
+                "/api/v1/me/jd-match",
+                headers=headers,
+                json={
+                    "role_id": "ai-product-manager",
+                    "jd_text": "需要熟悉需求拆解、RAG 评估、指标体系设计与上线风险管理。",
+                    "apply_replan": True,
+                    "analysis_id": "expired-analysis-id",
+                },
+            )
+            assert expired.status_code == 409, expired.text
+            assert expired.json()["detail"]["code"] == "jd_analysis_expired"
+    finally:
+        with Session(engine) as session:
+            if created_user_ids:
+                session.execute(delete(LearningProfile).where(LearningProfile.user_id.in_(created_user_ids)))
+                session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
+                plan_ids = select(TrainingPlan.id).where(TrainingPlan.user_id.in_(created_user_ids))
+                session.execute(delete(TrainingTask).where(TrainingTask.plan_id.in_(plan_ids)))
+                session.execute(delete(TrainingPlan).where(TrainingPlan.user_id.in_(created_user_ids)))
+                session.execute(delete(MasteryChange).where(MasteryChange.user_id.in_(created_user_ids)))
+                session.execute(delete(SkillMastery).where(SkillMastery.user_id.in_(created_user_ids)))
+                session.execute(delete(DiagnosticAttempt).where(DiagnosticAttempt.user_id.in_(created_user_ids)))
+            for rid in created_role_ids:
+                conv_ids = select(Conversation.id).where(Conversation.role_id == rid)
+                session.execute(
+                    delete(ConversationMessage).where(ConversationMessage.conversation_id.in_(conv_ids))
+                )
+                session.execute(delete(Conversation).where(Conversation.role_id == rid))
+                doc_ids = select(Document.id).where(Document.role_id == rid)
+                session.execute(delete(Chunk).where(Chunk.document_id.in_(doc_ids)))
+                session.execute(delete(Document).where(Document.role_id == rid))
+                session.execute(delete(Question).where(Question.role_id == rid))
+                session.execute(delete(RoleSkill).where(RoleSkill.role_id == rid))
+                session.execute(delete(Skill).where(Skill.id.like(f"{rid}-%")))
+                session.execute(delete(Role).where(Role.id == rid))
+            if created_user_ids:
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            session.commit()
+
+
+
+def test_cp59_jd_replan_idempotency_concurrency_and_late_retry_safety(
+    isolated_test_db, monkeypatch
+) -> None:
+    """Verify CP-59: JD replan deduplicates retries (seq & concurrent) and late retries never overwrite newer plans."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from app import custom_role_api
+    from app.models import LearningProfile, MasteryChange, SkillMastery
+    from app.plan_api import recalculate_plan
+
+    app = FastAPI(title="CP-59 Test")
+    app.include_router(learner_router)
+    app.include_router(diagnostic_router)
+    app.include_router(plan_router)
+    app.include_router(custom_role_api.router)
+
+    llm_calls = {"count": 0}
+
+    async def _fake_llm_json(messages, *, temperature=0.2, max_tokens=2000):
+        llm_calls["count"] += 1
+        return {
+            "overall_match_score": 78,
+            "summary": "重点考察评测体系与风险治理",
+            "recommended_focus": "评测体系",
+            "skill_gaps": [
+                {
+                    "skill_id": "ai-pm-eval",
+                    "jd_priority": "high",
+                    "matched_points": ["了解基础指标"],
+                    "gap_points": ["缺离线回归方案"],
+                }
+            ],
+        }
+
+    monkeypatch.setattr(custom_role_api, "_call_llm_json", _fake_llm_json)
+
+    created_user_ids: list[UUID] = []
+    client = TestClient(app)
+    try:
+        email = f"cp59-{uuid4().hex[:8]}@example.com"
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={"email": email, "password": "Password123!"},
+        )
+        assert reg.status_code == 201, reg.text
+        token = reg.json()["access_token"]
+        with Session(engine) as session:
+            user_id = session.scalar(select(User.id).where(User.email == email))
+            assert user_id is not None
+            created_user_ids.append(user_id)
+        headers = {"Authorization": f"Bearer {token}"}
+        me = client.get("/api/v1/me/profile", headers=headers)
+        assert me.status_code == 200
+        save_profile = client.put(
+            "/api/v1/me/profile",
+            headers=headers,
+            json={
+                "role_id": "ai-product-manager",
+                "level": "intermediate",
+                "goal": "掌握 AI 产品评测与上线规划",
+                "daily_minutes": 45,
+                "preferences": "实战优先",
+            },
+        )
+        assert save_profile.status_code == 200, save_profile.text
+        with Session(engine) as session:
+            # Seed plan v1 so JD replan creates v2+
+            recalculate_plan(session, user_id, "ai-product-manager", 45, reason="初始基线计划")
+            session.commit()
+
+        jd_text = "岗位职责：负责企业级 AI 产品需求拆解、RAG 评估体系搭建、上线指标监控与风险治理。"
+        ana_resp = client.post(
+            "/api/v1/me/jd-match",
+            headers=headers,
+            json={"role_id": "ai-product-manager", "jd_text": jd_text, "apply_replan": False},
+        )
+        assert ana_resp.status_code == 200, ana_resp.text
+        analysis_id = ana_resp.json()["analysis_id"]
+        assert llm_calls["count"] == 1
+
+        # 1. Sequential duplicate retry with same Idempotency-Key=K1 returns exact same plan version
+        key1 = f"cp59-k1-{uuid4().hex[:8]}"
+        r1 = client.post(
+            "/api/v1/me/jd-match",
+            headers={**headers, "Idempotency-Key": key1},
+            json={
+                "role_id": "ai-product-manager",
+                "jd_text": jd_text,
+                "apply_replan": True,
+                "daily_minutes": 45,
+                "analysis_id": analysis_id,
+            },
+        )
+        assert r1.status_code == 200, r1.text
+        p1 = r1.json()["plan"]
+        assert p1["version"] == 2
+        assert llm_calls["count"] == 1
+
+        r1_retry = client.post(
+            "/api/v1/me/jd-match",
+            headers={**headers, "Idempotency-Key": key1},
+            json={
+                "role_id": "ai-product-manager",
+                "jd_text": jd_text,
+                "apply_replan": True,
+                "daily_minutes": 45,
+                "analysis_id": analysis_id,
+            },
+        )
+        assert r1_retry.status_code == 200, r1_retry.text
+        assert r1_retry.json()["plan"]["id"] == p1["id"]
+        assert r1_retry.json()["plan"]["version"] == 2
+        assert llm_calls["count"] == 1
+
+        # 2. Same Idempotency-Key with modified payload returns 409 idempotency_conflict
+        r1_conflict = client.post(
+            "/api/v1/me/jd-match",
+            headers={**headers, "Idempotency-Key": key1},
+            json={
+                "role_id": "ai-product-manager",
+                "jd_text": jd_text,
+                "apply_replan": True,
+                "daily_minutes": 60,
+                "analysis_id": analysis_id,
+            },
+        )
+        assert r1_conflict.status_code == 409, r1_conflict.text
+        assert r1_conflict.json()["detail"]["code"] == "idempotency_conflict"
+
+        # 3. Concurrent retry with same Idempotency-Key=K2 produces only one new plan version (v3)
+        key2 = f"cp59-k2-{uuid4().hex[:8]}"
+        barrier = Barrier(2)
+
+        def _send_concurrent():
+            with TestClient(app) as c:
+                barrier.wait(timeout=5)
+                return c.post(
+                    "/api/v1/me/jd-match",
+                    headers={**headers, "Idempotency-Key": key2},
+                    json={
+                        "role_id": "ai-product-manager",
+                        "jd_text": jd_text,
+                        "apply_replan": True,
+                        "daily_minutes": 45,
+                        "analysis_id": analysis_id,
+                    },
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(_send_concurrent)
+            f2 = pool.submit(_send_concurrent)
+            cr1, cr2 = f1.result(), f2.result()
+        assert cr1.status_code == 200, cr1.text
+        assert cr2.status_code == 200, cr2.text
+        assert cr1.json()["plan"]["id"] == cr2.json()["plan"]["id"]
+        assert cr1.json()["plan"]["version"] == 3
+        assert cr2.json()["plan"]["version"] == 3
+
+        # 4. Intentional fresh replan with K3 reuses analysis_id and creates v4 (active, 60 min)
+        key3 = f"cp59-k3-{uuid4().hex[:8]}"
+        r3 = client.post(
+            "/api/v1/me/jd-match",
+            headers={**headers, "Idempotency-Key": key3},
+            json={
+                "role_id": "ai-product-manager",
+                "jd_text": jd_text,
+                "apply_replan": True,
+                "daily_minutes": 60,
+                "analysis_id": analysis_id,
+            },
+        )
+        assert r3.status_code == 200, r3.text
+        p3 = r3.json()["plan"]
+        assert p3["version"] == 4
+        assert p3["daily_minutes"] == 60
+        assert llm_calls["count"] == 1
+
+        # 5. Late-arriving retry of K1 returns v2 snapshot but NEVER replaces active v4 plan
+        r1_late = client.post(
+            "/api/v1/me/jd-match",
+            headers={**headers, "Idempotency-Key": key1},
+            json={
+                "role_id": "ai-product-manager",
+                "jd_text": jd_text,
+                "apply_replan": True,
+                "daily_minutes": 45,
+                "analysis_id": analysis_id,
+            },
+        )
+        assert r1_late.status_code == 200, r1_late.text
+        assert r1_late.json()["plan"]["id"] == p1["id"]
+        assert r1_late.json()["plan"]["version"] == 2
+
+        current = client.get("/api/v1/plans/current", headers=headers)
+        assert current.status_code == 200, current.text
+        cur_plan = current.json()["plan"]
+        assert cur_plan["id"] == p3["id"]
+        assert cur_plan["version"] == 4
+        assert cur_plan["daily_minutes"] == 60
+
+        with Session(engine) as session:
+            all_plans = list(
+                session.scalars(
+                    select(TrainingPlan)
+                    .where(TrainingPlan.user_id == user_id)
+                    .order_by(TrainingPlan.version.asc())
+                )
+            )
+            assert [p.version for p in all_plans] == [1, 2, 3, 4]
+            assert [p.version for p in all_plans if p.active] == [4]
+    finally:
+        with Session(engine) as session:
+            if created_user_ids:
+                session.execute(delete(LearningProfile).where(LearningProfile.user_id.in_(created_user_ids)))
+                session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
+                plan_ids = select(TrainingPlan.id).where(TrainingPlan.user_id.in_(created_user_ids))
+                session.execute(delete(TrainingTask).where(TrainingTask.plan_id.in_(plan_ids)))
+                session.execute(delete(TrainingPlan).where(TrainingPlan.user_id.in_(created_user_ids)))
+                session.execute(delete(MasteryChange).where(MasteryChange.user_id.in_(created_user_ids)))
+                session.execute(delete(SkillMastery).where(SkillMastery.user_id.in_(created_user_ids)))
+                session.execute(delete(DiagnosticAttempt).where(DiagnosticAttempt.user_id.in_(created_user_ids)))
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            session.commit()
+
+
+
+def test_cp60_jd_replan_cold_cache_and_no_analysis_id_idempotency(
+    isolated_test_db, monkeypatch
+) -> None:
+    """Verify CP-60: committed JD replan retries survive analysis cache eviction and omit-analysis_id retries skip LLM."""
+    from app import custom_role_api
+    from app.models import LearningProfile, MasteryChange, SkillMastery
+    from app.plan_api import recalculate_plan
+
+    app = FastAPI(title="CP-60 Test")
+    app.include_router(learner_router)
+    app.include_router(diagnostic_router)
+    app.include_router(plan_router)
+    app.include_router(custom_role_api.router)
+
+    llm_calls = {"count": 0}
+
+    async def _fake_llm_json(messages, *, temperature=0.2, max_tokens=2000):
+        llm_calls["count"] += 1
+        return {
+            "overall_match_score": 81,
+            "summary": "重点考察评测体系",
+            "recommended_focus": "评测体系",
+            "skill_gaps": [
+                {
+                    "skill_id": "ai-pm-eval",
+                    "jd_priority": "high",
+                    "matched_points": ["掌握基础评测"],
+                    "gap_points": ["缺回归门禁设计"],
+                }
+            ],
+        }
+
+    monkeypatch.setattr(custom_role_api, "_call_llm_json", _fake_llm_json)
+
+    created_user_ids: list[UUID] = []
+    client = TestClient(app)
+    try:
+        email = f"cp60-{uuid4().hex[:8]}@example.com"
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={"email": email, "password": "Password123!"},
+        )
+        assert reg.status_code == 201, reg.text
+        token = reg.json()["access_token"]
+        with Session(engine) as session:
+            user_id = session.scalar(select(User.id).where(User.email == email))
+            assert user_id is not None
+            created_user_ids.append(user_id)
+        headers = {"Authorization": f"Bearer {token}"}
+        save_profile = client.put(
+            "/api/v1/me/profile",
+            headers=headers,
+            json={
+                "role_id": "ai-product-manager",
+                "level": "intermediate",
+                "goal": "强化 AI 评测与上线指标",
+                "daily_minutes": 45,
+                "preferences": "实战优先",
+            },
+        )
+        assert save_profile.status_code == 200, save_profile.text
+        with Session(engine) as session:
+            recalculate_plan(session, user_id, "ai-product-manager", 45, reason="基线计划")
+            session.commit()
+
+        jd_text = "岗位职责：负责大模型应用评估体系设计、指标回归门禁与线上风险监测。"
+        ana_resp = client.post(
+            "/api/v1/me/jd-match",
+            headers=headers,
+            json={"role_id": "ai-product-manager", "jd_text": jd_text, "apply_replan": False},
+        )
+        assert ana_resp.status_code == 200, ana_resp.text
+        analysis_id = ana_resp.json()["analysis_id"]
+        assert llm_calls["count"] == 1
+
+        # Commit K1 (v2) then clear analysis cache completely
+        key1 = f"cp60-k1-{uuid4().hex[:8]}"
+        r1 = client.post(
+            "/api/v1/me/jd-match",
+            headers={**headers, "Idempotency-Key": key1},
+            json={
+                "role_id": "ai-product-manager",
+                "jd_text": jd_text,
+                "apply_replan": True,
+                "daily_minutes": 45,
+                "analysis_id": analysis_id,
+            },
+        )
+        assert r1.status_code == 200, r1.text
+        p1 = r1.json()["plan"]
+        assert p1["version"] == 2
+        assert llm_calls["count"] == 1
+
+        # Commit a newer plan v3 (active) to ensure late cold-cache replay of K1 never reactivates v2
+        key2 = f"cp60-k2-{uuid4().hex[:8]}"
+        r2 = client.post(
+            "/api/v1/me/jd-match",
+            headers={**headers, "Idempotency-Key": key2},
+            json={
+                "role_id": "ai-product-manager",
+                "jd_text": jd_text,
+                "apply_replan": True,
+                "daily_minutes": 60,
+                "analysis_id": analysis_id,
+            },
+        )
+        assert r2.status_code == 200, r2.text
+        p2 = r2.json()["plan"]
+        assert p2["version"] == 3
+
+        with custom_role_api._JD_CACHE_LOCK:
+            custom_role_api._JD_ANALYSIS_CACHE.clear()
+
+        # 1. Cold-cache replay of committed K1 returns 200 with original v2 plan and keeps v3 active
+        r1_cold = client.post(
+            "/api/v1/me/jd-match",
+            headers={**headers, "Idempotency-Key": key1},
+            json={
+                "role_id": "ai-product-manager",
+                "jd_text": jd_text,
+                "apply_replan": True,
+                "daily_minutes": 45,
+                "analysis_id": analysis_id,
+            },
+        )
+        assert r1_cold.status_code == 200, r1_cold.text
+        assert r1_cold.json()["plan"]["id"] == p1["id"]
+        assert r1_cold.json()["plan"]["version"] == 2
+        assert r1_cold.json()["recommended_focus"] == "评测体系"
+        assert llm_calls["count"] == 1
+        cur = client.get("/api/v1/plans/current", headers=headers)
+        assert cur.status_code == 200
+        assert cur.json()["plan"]["id"] == p2["id"]
+        assert cur.json()["plan"]["version"] == 3
+
+        # 2. Cold-cache replay of committed K1 with modified params returns 409 idempotency_conflict
+        r1_conflict = client.post(
+            "/api/v1/me/jd-match",
+            headers={**headers, "Idempotency-Key": key1},
+            json={
+                "role_id": "ai-product-manager",
+                "jd_text": jd_text,
+                "apply_replan": True,
+                "daily_minutes": 90,
+                "analysis_id": analysis_id,
+            },
+        )
+        assert r1_conflict.status_code == 409, r1_conflict.text
+        assert r1_conflict.json()["detail"]["code"] == "idempotency_conflict"
+        assert llm_calls["count"] == 1
+
+        # 3. Cold-cache request with uncommitted key and stale analysis_id returns 409 jd_analysis_expired
+        r_stale = client.post(
+            "/api/v1/me/jd-match",
+            headers={**headers, "Idempotency-Key": f"cp60-uncommitted-{uuid4().hex[:8]}"},
+            json={
+                "role_id": "ai-product-manager",
+                "jd_text": jd_text,
+                "apply_replan": True,
+                "daily_minutes": 45,
+                "analysis_id": analysis_id,
+            },
+        )
+        assert r_stale.status_code == 409, r_stale.text
+        assert r_stale.json()["detail"]["code"] == "jd_analysis_expired"
+        assert llm_calls["count"] == 1
+
+        # 4. Omitted analysis_id + apply_replan=True + same Idempotency-Key calls LLM once and replays without LLM
+        key_no_ana = f"cp60-noana-{uuid4().hex[:8]}"
+        r_no_ana_1 = client.post(
+            "/api/v1/me/jd-match",
+            headers={**headers, "Idempotency-Key": key_no_ana},
+            json={
+                "role_id": "ai-product-manager",
+                "jd_text": jd_text,
+                "apply_replan": True,
+                "daily_minutes": 50,
+            },
+        )
+        assert r_no_ana_1.status_code == 200, r_no_ana_1.text
+        p_no_ana = r_no_ana_1.json()["plan"]
+        assert p_no_ana["version"] == 4
+        assert llm_calls["count"] == 2
+
+        r_no_ana_2 = client.post(
+            "/api/v1/me/jd-match",
+            headers={**headers, "Idempotency-Key": key_no_ana},
+            json={
+                "role_id": "ai-product-manager",
+                "jd_text": jd_text,
+                "apply_replan": True,
+                "daily_minutes": 50,
+            },
+        )
+        assert r_no_ana_2.status_code == 200, r_no_ana_2.text
+        assert r_no_ana_2.json()["plan"]["id"] == p_no_ana["id"]
+        assert r_no_ana_2.json()["plan"]["version"] == 4
+        assert llm_calls["count"] == 2
+
+        r_no_ana_conflict = client.post(
+            "/api/v1/me/jd-match",
+            headers={**headers, "Idempotency-Key": key_no_ana},
+            json={
+                "role_id": "ai-product-manager",
+                "jd_text": jd_text,
+                "apply_replan": True,
+                "daily_minutes": 75,
+            },
+        )
+        assert r_no_ana_conflict.status_code == 409, r_no_ana_conflict.text
+        assert r_no_ana_conflict.json()["detail"]["code"] == "idempotency_conflict"
+        assert llm_calls["count"] == 2
+
+        with Session(engine) as session:
+            all_plans = list(
+                session.scalars(
+                    select(TrainingPlan)
+                    .where(TrainingPlan.user_id == user_id)
+                    .order_by(TrainingPlan.version.asc())
+                )
+            )
+            assert [p.version for p in all_plans] == [1, 2, 3, 4]
+            assert [p.version for p in all_plans if p.active] == [4]
+    finally:
+        with Session(engine) as session:
+            if created_user_ids:
+                session.execute(delete(LearningProfile).where(LearningProfile.user_id.in_(created_user_ids)))
+                session.execute(delete(MistakeEntry).where(MistakeEntry.user_id.in_(created_user_ids)))
+                plan_ids = select(TrainingPlan.id).where(TrainingPlan.user_id.in_(created_user_ids))
+                session.execute(delete(TrainingTask).where(TrainingTask.plan_id.in_(plan_ids)))
+                session.execute(delete(TrainingPlan).where(TrainingPlan.user_id.in_(created_user_ids)))
+                session.execute(delete(MasteryChange).where(MasteryChange.user_id.in_(created_user_ids)))
+                session.execute(delete(SkillMastery).where(SkillMastery.user_id.in_(created_user_ids)))
+                session.execute(delete(DiagnosticAttempt).where(DiagnosticAttempt.user_id.in_(created_user_ids)))
+                session.execute(delete(User).where(User.id.in_(created_user_ids)))
+            session.commit()
+
+
+def test_account_nickname_and_password_rotation() -> None:
+    learner_api.attempts_by_client.clear()
+    learner_api.attempt_count = 0
+    learner_api.window_ends = 0.0
+    app = FastAPI()
+    app.include_router(learner_router)
+    client = TestClient(app)
+
+    tag = uuid4().hex[:8]
+    email_default = f"acct-def-{tag}@example.com"
+    email_named = f"acct-named-{tag}@example.com"
+    old_pwd = "InitialStrongPass123!"
+    new_pwd = "RotatedStrongPass456!"
+    created_emails = [email_default, email_named]
+
+    try:
+        # 1. Register without display_name -> defaults to email prefix
+        r1 = client.post("/api/v1/auth/register", json={"email": email_default, "password": old_pwd})
+        assert r1.status_code == 201, r1.text
+        tok1 = r1.json()["access_token"]
+        me1 = client.get("/api/v1/me/account", headers={"Authorization": f"Bearer {tok1}"})
+        assert me1.status_code == 200, me1.text
+        assert me1.json()["email"] == email_default
+        assert me1.json()["display_name"] == email_default.split("@", 1)[0]
+
+        # 2. Register with explicit display_name
+        r2 = client.post(
+            "/api/v1/auth/register",
+            json={"email": email_named, "password": old_pwd, "display_name": "  航行员小陈  "},
+        )
+        assert r2.status_code == 201, r2.text
+        tok2a = r2.json()["access_token"]
+        me2 = client.get("/api/v1/me/account", headers={"Authorization": f"Bearer {tok2a}"})
+        assert me2.status_code == 200, me2.text
+        assert me2.json()["display_name"] == "航行员小陈"
+
+        # 3. Update nickname + blank validation
+        bad_name = client.patch(
+            "/api/v1/me/account",
+            headers={"Authorization": f"Bearer {tok2a}"},
+            json={"display_name": "   "},
+        )
+        assert bad_name.status_code == 422, bad_name.text
+        ok_name = client.patch(
+            "/api/v1/me/account",
+            headers={"Authorization": f"Bearer {tok2a}"},
+            json={"display_name": "小陈 PM"},
+        )
+        assert ok_name.status_code == 200, ok_name.text
+        assert ok_name.json()["display_name"] == "小陈 PM"
+
+        # 4. Create a second active session for email_named
+        r2b = client.post("/api/v1/auth/login", json={"email": email_named, "password": old_pwd})
+        assert r2b.status_code == 200, r2b.text
+        tok2b = r2b.json()["access_token"]
+
+        # 5. Password change validation: wrong current & same password
+        wrong_cur = client.post(
+            "/api/v1/me/password",
+            headers={"Authorization": f"Bearer {tok2a}"},
+            json={"current_password": "WrongPassword999!", "new_password": new_pwd},
+        )
+        assert wrong_cur.status_code == 401, wrong_cur.text
+        same_pwd = client.post(
+            "/api/v1/me/password",
+            headers={"Authorization": f"Bearer {tok2a}"},
+            json={"current_password": old_pwd, "new_password": old_pwd},
+        )
+        assert same_pwd.status_code == 422, same_pwd.text
+
+        # 6. Valid password change rotates token & revokes all prior sessions
+        changed = client.post(
+            "/api/v1/me/password",
+            headers={"Authorization": f"Bearer {tok2a}"},
+            json={"current_password": old_pwd, "new_password": new_pwd},
+        )
+        assert changed.status_code == 200, changed.text
+        body = changed.json()
+        tok2_new = body["access_token"]
+        assert body["revoked_sessions"] >= 2
+        assert tok2_new not in (tok2a, tok2b)
+
+        # Old sessions must immediately fail with 401
+        assert client.get("/api/v1/me/account", headers={"Authorization": f"Bearer {tok2a}"}).status_code == 401
+        assert client.get("/api/v1/me/account", headers={"Authorization": f"Bearer {tok2b}"}).status_code == 401
+        # New session works immediately
+        me_after = client.get("/api/v1/me/account", headers={"Authorization": f"Bearer {tok2_new}"})
+        assert me_after.status_code == 200, me_after.text
+        assert me_after.json()["display_name"] == "小陈 PM"
+        # Old password rejected, new password accepted
+        assert client.post("/api/v1/auth/login", json={"email": email_named, "password": old_pwd}).status_code == 401
+        assert client.post("/api/v1/auth/login", json={"email": email_named, "password": new_pwd}).status_code == 200
+    finally:
+        with Session(engine) as session:
+            session.execute(delete(User).where(User.email.in_(created_emails)))
             session.commit()

@@ -494,18 +494,17 @@ internal fun TodayFocusTaskCard(
 
     SurfaceCard(
         modifier = Modifier.fillMaxWidth().animateContentSize(),
-        borderColor = scheme.primary.copy(alpha = 0.32f),
+        borderColor = cp.cardBorder,
         cornerRadius = 18.dp,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
+            StatusBadge(
                 text = scopeCaption,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = scheme.primary,
+                tone = BadgeTone.PRIMARY,
+                showDot = true,
             )
             Text(
                 text = nextTask.title,
@@ -688,15 +687,6 @@ internal fun TodayTaskRowCard(
                     text = task.activity,
                     style = MaterialTheme.typography.bodyMedium,
                     color = scheme.onSurface,
-                )
-            }
-            task.sourcePath?.let { path ->
-                Text(
-                    text = "资料参考：$path",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (task.id.isNotBlank()) {

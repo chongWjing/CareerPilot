@@ -1,4 +1,20 @@
 /* Responsive */
+@media (max-width: 1180px) {
+  .role-compact-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px 16px;
+  }
+
+  .role-compact-metrics {
+    grid-column: 1 / -1;
+  }
+
+  .role-compact-actions {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+}
+
 @media (max-width: 960px) {
   .workbench-layout {
     flex-direction: column;
@@ -39,11 +55,27 @@
     flex-direction: row;
     overflow-x: auto;
     gap: 6px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .sidebar-nav::-webkit-scrollbar {
+    display: none;
   }
 
   .tab-btn {
     width: auto;
     padding: 7px 11px;
+  }
+
+  .tab-btn.is-active::before {
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: 0;
+    width: auto;
+    height: 2px;
+    border-radius: 2px 2px 0 0;
   }
 
   .content {
@@ -70,13 +102,13 @@
     padding: 20px;
   }
 
-  .showcase-hero-img {
-    height: 168px;
-  }
-
   .role-compact-row {
     grid-template-columns: 1fr;
     gap: 12px;
+  }
+
+  .role-compact-actions {
+    flex-wrap: wrap;
   }
 
   .kpi-grid {
@@ -120,7 +152,6 @@
   }
 
   .kpi-grid,
-  .overview-stats-strip,
   .upload-form,
   .knowledge-form,
   .form-grid-3,
@@ -129,18 +160,64 @@
     grid-template-columns: 1fr;
   }
 
+  .overview-focus-panel {
+    gap: 12px;
+  }
+
+  .overview-focus-title {
+    font-size: 20px;
+  }
+
+  .overview-focus-copy .muted-copy {
+    display: none;
+  }
+
+  .overview-stats-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
   .overview-stat-cell {
-    border-right: none;
-    border-bottom: 1px solid var(--border-subtle);
-    padding: 10px 14px;
+    border-right: 1px solid var(--border-subtle);
+    border-bottom: none;
+    padding: 8px 10px;
+    justify-items: center;
+    text-align: center;
+    gap: 1px;
   }
 
   .overview-stat-cell:last-child {
-    border-bottom: none;
+    border-right: none;
   }
 
+  .overview-stat-value {
+    font-size: 20px;
+  }
+
+  .overview-stat-sub {
+    display: none;
+  }
+
+  .overview-secondary-details {
+    display: block;
+    margin-top: -4px;
+  }
+
+  .roles-overview-header {
+    align-items: center;
+  }
+
+  .roles-overview-title-group .muted-copy {
+    display: none;
+  }
+
+  .role-compact-row {
+    padding: 12px 0;
+    gap: 8px;
+  }
+
+  .role-compact-subtitle,
   .role-compact-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: none;
   }
 
   .stage-strip {

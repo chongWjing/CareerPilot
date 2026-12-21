@@ -433,13 +433,6 @@ internal fun PracticalCaseScreen(
                                         )
                                     }
                                 }
-                                item.sourcePath?.let { path ->
-                                    Text(
-                                        "参考材料：$path",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = scheme.onSurfaceVariant,
-                                    )
-                                }
                                 Button(
                                     enabled = !busy,
                                     shape = RoundedCornerShape(12.dp),
@@ -484,19 +477,6 @@ internal fun PracticalCaseScreen(
                             }
                             Text("案例任务", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(question.prompt, style = MaterialTheme.typography.bodyLarge)
-                            question.sourcePath?.let { path ->
-                                Surface(
-                                    color = cp.subtleSurface,
-                                    shape = RoundedCornerShape(8.dp),
-                                ) {
-                                    Text(
-                                        "参考资料：$path",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = scheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    )
-                                }
-                            }
                         }
                     }
 

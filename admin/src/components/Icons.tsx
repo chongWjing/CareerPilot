@@ -1,12 +1,33 @@
-import type { SVGProps } from 'react';
+import { useId, type SVGProps } from 'react';
 
 type IconProps = SVGProps<SVGSVGElement>;
 
 export function BrandLogo(props: IconProps) {
+  const uid = useId().replace(/:/g, '');
+  const bgId = `cp-bg-${uid}`;
+  const accentId = `cp-accent-${uid}`;
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
-      <circle cx="12" cy="12" r="9" />
-      <polygon points="15.6 8.4 13.8 13.8 8.4 15.6 10.2 10.2 15.6 8.4" />
+    <svg viewBox="0 0 128 128" fill="none" aria-hidden="true" {...props}>
+      <defs>
+        <linearGradient id={bgId} x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#0E1117" />
+          <stop offset="100%" stopColor="#192235" />
+        </linearGradient>
+        <linearGradient id={accentId} x1="76" y1="30" x2="88" y2="74" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#38BDF8" />
+          <stop offset="100%" stopColor="#2563EB" />
+        </linearGradient>
+      </defs>
+      <rect width="128" height="128" rx="28" fill={`url(#${bgId})`} />
+      <rect x="0.75" y="0.75" width="126.5" height="126.5" rx="27.25" stroke="#FFFFFF" strokeOpacity="0.10" strokeWidth="1.5" />
+      <path
+        d="M 94.67 71.16 A 33.5 33.5 0 1 1 56.84 33.33"
+        stroke="#FFFFFF"
+        strokeWidth="9.5"
+        strokeLinecap="round"
+      />
+      <polygon points="99,29 55.87,48.09 77.08,50.92" fill="#FFFFFF" />
+      <polygon points="99,29 77.08,50.92 79.91,72.13" fill={`url(#${accentId})`} />
     </svg>
   );
 }
