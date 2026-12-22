@@ -250,6 +250,26 @@ internal class CareerPilotApi(private val baseUrl: String) : AccountGateway {
         }
     }
 
+    suspend fun startNextRoundPlan(
+        token: String,
+        idempotencyKey: String,
+        dailyMinutes: Int? = null,
+        reason: String? = null,
+    ): TrainingPlan? {
+        val payload = JSONObject()
+        if (dailyMinutes != null) payload.put("daily_minutes", dailyMinutes)
+        if (!reason.isNullOrBlank()) payload.put("reason", reason.trim())
+        return request(
+            "/plans/next-round",
+            method = "POST",
+            token = token,
+            payload = payload,
+            idempotencyKey = idempotencyKey,
+        ) { body ->
+            JSONObject(body).optJSONObject("plan")?.let(::decodeTrainingPlan)
+        }
+    }
+
     suspend fun updateTaskStatus(token: String, taskId: String, status: String): TrainingTask {
         val payload = JSONObject().put("status", status)
         return request("/tasks/${encodeSegment(taskId)}", method = "PATCH", token = token, payload = payload) { body ->
@@ -365,7 +385,6 @@ internal class CareerPilotApi(private val baseUrl: String) : AccountGateway {
             trySend(RunStreamEvent.Frame(event))
             if (frame.event in TERMINAL_RUN_EVENTS || event.status in TERMINAL_RUN_STATUSES) {
                 reachedTerminal = true
-                break
             }
         }
         if (!reachedTerminal) {
@@ -713,6 +732,6 @@ internal class CareerPilotApi(private val baseUrl: String) : AccountGateway {
 
     private companion object {
         val TERMINAL_RUN_EVENTS = setOf("done", "error")
-        val TERMINAL_RUN_STATUSES = setOf("published", "failed", "interrupted")
+        val TERMINAL_RUN_STATUSES = setOf("published", "failed", "interrupted", "rejected")
     }
 }

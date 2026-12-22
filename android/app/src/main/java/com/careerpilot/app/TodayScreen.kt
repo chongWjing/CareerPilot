@@ -45,13 +45,122 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.UUID
 import kotlin.math.roundToInt
+
+internal data class NextRoundPendingRequest(
+    val sourcePlanId: String,
+    val idempotencyKey: String,
+    val payloadSignature: String,
+    val dailyMinutes: Int,
+    val reason: String,
+)
+
+internal fun nextRoundScopeKey(serverUrl: String, accountId: String, roleId: String): String =
+    nextRoundSha256("next_round|${normalizeServerScope(serverUrl)}|${accountId.trim()}|${roleId.trim()}")
+
+internal fun nextRoundPayloadSignature(
+    sourcePlanId: String,
+    roleId: String,
+    dailyMinutes: Int,
+    reason: String?,
+): String =
+    nextRoundSha256(
+        JSONObject()
+            .put("op", "next_round")
+            .put("source_plan_id", sourcePlanId.trim())
+            .put("role_id", roleId.trim())
+            .put("daily_minutes", dailyMinutes)
+            .put("reason", reason?.trim().orEmpty())
+            .toString(),
+    )
+
+private fun nextRoundSha256(value: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+    return buildString(digest.size * 2) {
+        digest.forEach { b -> append(String.format(Locale.US, "%02x", b)) }
+    }
+}
+
+internal class NextRoundPendingStore(private val storage: PendingKeyValueStore) {
+    constructor(context: android.content.Context) : this(
+        SharedPreferencesPendingStore(context, "careerpilot_next_round_pending"),
+    )
+
+    private fun keyFor(scopeKey: String): String = "next_round_$scopeKey"
+
+    fun read(scopeKey: String): NextRoundPendingRequest? {
+        val raw = storage.getString(keyFor(scopeKey)) ?: return null
+        return try {
+            val obj = JSONObject(raw)
+            val sourcePlanId = obj.optString("source_plan_id").trim()
+            val key = obj.optString("idempotency_key").trim()
+            val sig = obj.optString("payload_signature").trim()
+            if (sourcePlanId.isEmpty() || key.isEmpty() || sig.isEmpty()) return null
+            NextRoundPendingRequest(
+                sourcePlanId = sourcePlanId,
+                idempotencyKey = key,
+                payloadSignature = sig,
+                dailyMinutes = obj.optInt("daily_minutes", 45),
+                reason = obj.optString("reason", ""),
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun save(scopeKey: String, request: NextRoundPendingRequest) {
+        val json = JSONObject()
+            .put("source_plan_id", request.sourcePlanId)
+            .put("idempotency_key", request.idempotencyKey)
+            .put("payload_signature", request.payloadSignature)
+            .put("daily_minutes", request.dailyMinutes)
+            .put("reason", request.reason)
+            .toString()
+        storage.putString(keyFor(scopeKey), json)
+    }
+
+    fun clear(scopeKey: String) {
+        val key = keyFor(scopeKey)
+        if (storage.contains(key)) {
+            storage.remove(key)
+        }
+    }
+
+    fun resolveIdempotencyKey(
+        scopeKey: String,
+        sourcePlanId: String,
+        roleId: String,
+        dailyMinutes: Int,
+        reason: String?,
+        generator: () -> String = { UUID.randomUUID().toString() },
+    ): NextRoundPendingRequest {
+        val cleanSourcePlanId = sourcePlanId.trim()
+        val cleanReason = reason?.trim().orEmpty()
+        val sig = nextRoundPayloadSignature(cleanSourcePlanId, roleId, dailyMinutes, cleanReason)
+        val existing = read(scopeKey)
+        if (existing != null && existing.payloadSignature == sig) {
+            return existing
+        }
+        return NextRoundPendingRequest(
+            sourcePlanId = cleanSourcePlanId,
+            idempotencyKey = generator(),
+            payloadSignature = sig,
+            dailyMinutes = dailyMinutes,
+            reason = cleanReason,
+        ).also { save(scopeKey, it) }
+    }
+}
 
 internal enum class RecommendedTaskScope {
     ALL_PLAN,
@@ -130,16 +239,23 @@ internal fun summarizeTodayPlan(plan: TrainingPlan, selectedDay: Int): TodayPlan
 internal fun TodayScreen(
     api: CareerPilotApi,
     token: String,
+    accountId: String,
     profile: LearningProfile,
     roleName: String,
     dataVersion: Int,
     selectedDay: Int,
     onSelectDay: (Int) -> Unit,
+    onProfileUpdated: (LearningProfile) -> Unit,
     onDataChanged: () -> Unit,
     onGoDiagnostic: () -> Unit,
     onStartTask: (TrainingTask) -> Unit,
     onUnauthorized: suspend (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val nextRoundStore = remember(context) { NextRoundPendingStore(context.applicationContext) }
+    val nextRoundScope = remember(api.serverUrl, accountId, profile.roleId) {
+        nextRoundScopeKey(api.serverUrl, accountId, profile.roleId)
+    }
     val scope = rememberCoroutineScope()
     var reloadKey by remember { mutableIntStateOf(0) }
     var loadedRoleId by remember { mutableStateOf<String?>(null) }
@@ -150,6 +266,9 @@ internal fun TodayScreen(
     var showReplanDialog by rememberSaveable { mutableStateOf(false) }
     var replanBusy by remember { mutableStateOf(false) }
     var replanError by remember { mutableStateOf<String?>(null) }
+    var showNextRoundDialog by rememberSaveable { mutableStateOf(false) }
+    var nextRoundBusy by remember { mutableStateOf(false) }
+    var nextRoundError by remember { mutableStateOf<String?>(null) }
 
     fun changeTaskStatus(taskId: String, nextStatus: String) {
         busyTaskId = taskId
@@ -190,6 +309,12 @@ internal fun TodayScreen(
         }
         try {
             val fetched = api.currentPlan(token)
+            if (fetched != null) {
+                val pending = nextRoundStore.read(nextRoundScope)
+                if (pending != null && pending.sourcePlanId != fetched.id) {
+                    nextRoundStore.clear(nextRoundScope)
+                }
+            }
             loadedRoleId = profile.roleId
             planState = LoadState.Loaded(fetched)
         } catch (failure: CareerPilotApiException) {
@@ -240,6 +365,9 @@ internal fun TodayScreen(
                         val updated = api.recalculatePlan(token, newMinutes, reason)
                         loadedRoleId = profile.roleId
                         planState = LoadState.Loaded(updated)
+                        if (updated != null && updated.dailyMinutes != profile.dailyMinutes) {
+                            onProfileUpdated(profile.copy(dailyMinutes = updated.dailyMinutes))
+                        }
                         showReplanDialog = false
                         onDataChanged()
                     } catch (failure: CareerPilotApiException) {
@@ -247,6 +375,75 @@ internal fun TodayScreen(
                         else replanError = failure.message
                     } finally {
                         replanBusy = false
+                    }
+                }
+            },
+        )
+    }
+
+    if (showNextRoundDialog) {
+        val pendingReq = remember(nextRoundScope, showNextRoundDialog) { nextRoundStore.read(nextRoundScope) }
+        val defaultMinutes = pendingReq?.dailyMinutes ?: loadedPlan?.dailyMinutes ?: profile.dailyMinutes
+        val defaultReason = pendingReq?.reason.orEmpty()
+        StartNextRoundDialog(
+            roleName = roleName,
+            initialMinutes = defaultMinutes,
+            initialReason = defaultReason,
+            busy = nextRoundBusy,
+            errorMessage = nextRoundError,
+            onClearError = { nextRoundError = null },
+            onDismiss = {
+                if (!nextRoundBusy) {
+                    nextRoundError = null
+                    showNextRoundDialog = false
+                }
+            },
+            onConfirm = { newMinutes, reason ->
+                nextRoundBusy = true
+                nextRoundError = null
+                actionError = null
+                val request = nextRoundStore.resolveIdempotencyKey(
+                    scopeKey = nextRoundScope,
+                    sourcePlanId = loadedPlan?.id.orEmpty(),
+                    roleId = profile.roleId,
+                    dailyMinutes = newMinutes,
+                    reason = reason,
+                )
+                scope.launch {
+                    try {
+                        val updated = api.startNextRoundPlan(
+                            token = token,
+                            idempotencyKey = request.idempotencyKey,
+                            dailyMinutes = request.dailyMinutes,
+                            reason = request.reason.ifBlank { null },
+                        )
+                        nextRoundStore.clear(nextRoundScope)
+                        loadedRoleId = profile.roleId
+                        planState = LoadState.Loaded(updated)
+                        if (updated != null && updated.dailyMinutes != profile.dailyMinutes) {
+                            onProfileUpdated(profile.copy(dailyMinutes = updated.dailyMinutes))
+                        }
+                        showNextRoundDialog = false
+                        onSelectDay(1)
+                        onDataChanged()
+                    } catch (failure: CareerPilotApiException) {
+                        if (failure.errorCode == "current_round_has_pending_tasks") {
+                            nextRoundStore.clear(nextRoundScope)
+                            nextRoundError = null
+                            showNextRoundDialog = false
+                            reloadKey++
+                            return@launch
+                        }
+                        if (failure.status != null && failure.status < 500) {
+                            nextRoundStore.clear(nextRoundScope)
+                        }
+                        if (failure.status == 401) {
+                            onUnauthorized(failure.message)
+                        } else {
+                            nextRoundError = failure.message
+                        }
+                    } finally {
+                        nextRoundBusy = false
                     }
                 }
             },
@@ -356,6 +553,8 @@ internal fun TodayScreen(
                     val featuredTaskId = overview.nextPendingTask?.id.orEmpty()
 
                     item {
+                        val completedCount = plan.tasks.count { it.status == "completed" }
+                        val skippedCount = plan.tasks.count { it.status == "skipped" }
                         TodayFocusTaskCard(
                             overview = overview,
                             busyTaskId = busyTaskId,
@@ -365,6 +564,12 @@ internal fun TodayScreen(
                             onOpenReplan = {
                                 replanError = null
                                 showReplanDialog = true
+                            },
+                            completedCount = completedCount,
+                            skippedCount = skippedCount,
+                            onOpenNextRound = {
+                                nextRoundError = null
+                                showNextRoundDialog = true
                             },
                         )
                     }
@@ -444,41 +649,51 @@ internal fun TodayFocusTaskCard(
     onMarkCompleted: (String) -> Unit,
     onSelectDay: (Int) -> Unit,
     onOpenReplan: () -> Unit,
+    completedCount: Int = 0,
+    skippedCount: Int = 0,
+    onOpenNextRound: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val cp = CpTheme.colors
     val nextTask = overview.nextPendingTask
     if (nextTask == null || overview.recommendedScope == RecommendedTaskScope.NONE) {
         SurfaceCard(modifier = Modifier.fillMaxWidth()) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                Text(
+                    "本轮七天计划已全部处理",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "已完成 $completedCount 项 · 已跳过 $skippedCount 项。手动标记完成不会增加能力样本；如需继续训练，可开启新一轮七天计划（保留全部历史记录与能力变化）。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        "当前计划已全部处理",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        "可重新调整每日时间重排计划，或前往能力页复盘错题本。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                OutlinedButton(
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, cp.cardBorder),
-                    onClick = onOpenReplan,
-                ) {
-                    Text("调整计划", maxLines = 1)
+                    if (onOpenNextRound != null) {
+                        PrimaryGradientButton(
+                            text = "开始下一轮",
+                            minHeight = 42.dp,
+                            cornerRadius = 12.dp,
+                            onClick = onOpenNextRound,
+                        )
+                    }
+                    OutlinedButton(
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, cp.cardBorder),
+                        onClick = onOpenReplan,
+                    ) {
+                        Text("调整本轮时长", maxLines = 1)
+                    }
                 }
             }
         }
@@ -835,6 +1050,84 @@ private fun ReplanDialog(
         confirmButton = {
             PrimaryGradientButton(
                 text = if (busy) "正在重排…" else "确认重排",
+                enabled = !busy && valid,
+                minHeight = 40.dp,
+                cornerRadius = 10.dp,
+                onClick = { if (valid) onConfirm(parsedMinutes, reasonInput.trim().ifBlank { null }) },
+            )
+        },
+        dismissButton = {
+            TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") }
+        },
+    )
+}
+
+@Composable
+private fun StartNextRoundDialog(
+    roleName: String,
+    initialMinutes: Int,
+    initialReason: String,
+    busy: Boolean,
+    errorMessage: String?,
+    onClearError: () -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, String?) -> Unit,
+) {
+    var minutesInput by rememberSaveable(initialMinutes) { mutableStateOf(initialMinutes.toString()) }
+    var reasonInput by rememberSaveable(initialReason) { mutableStateOf(initialReason) }
+    val parsedMinutes = minutesInput.toIntOrNull()
+    val valid = parsedMinutes != null && parsedMinutes in 5..480
+    val fieldShape = RoundedCornerShape(14.dp)
+    val textColors = cpTextFieldColors()
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text("开始新一轮七天训练", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "目标岗位：$roleName。将保留全部历史计划、作答证据与待复核记录，基于最新掌握度与到期错题全新编排第 1～7 天任务。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                errorMessage?.let { msg ->
+                    ErrorBanner(msg, onDismiss = onClearError)
+                }
+                OutlinedTextField(
+                    value = minutesInput,
+                    onValueChange = {
+                        onClearError()
+                        minutesInput = it.filter { c -> c in '0'..'9' }.take(3)
+                    },
+                    label = { Text("每日学习分钟数（5–480）") },
+                    singleLine = true,
+                    enabled = !busy,
+                    shape = fieldShape,
+                    colors = textColors,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = reasonInput,
+                    onValueChange = {
+                        onClearError()
+                        reasonInput = it.take(120)
+                    },
+                    label = { Text("本轮目标或备注（选填）") },
+                    placeholder = { Text("例如：巩固薄弱能力并强化实战案例") },
+                    maxLines = 3,
+                    enabled = !busy,
+                    shape = fieldShape,
+                    colors = textColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            PrimaryGradientButton(
+                text = if (busy) "正在创建…" else "确认开始下一轮",
                 enabled = !busy && valid,
                 minHeight = 40.dp,
                 cornerRadius = 10.dp,

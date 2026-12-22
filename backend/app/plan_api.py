@@ -3,10 +3,12 @@
 from collections import defaultdict
 from datetime import UTC, datetime
 from decimal import Decimal
+from hashlib import sha256
+import json
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
@@ -49,6 +51,34 @@ class RecalculatePlanRequest(BaseModel):
 
     daily_minutes: Annotated[int | None, Field(strict=True, ge=5, le=480)] = None
     reason: str | None = None
+
+
+class StartNextRoundRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    daily_minutes: Annotated[int | None, Field(strict=True, ge=5, le=480)] = None
+    reason: str | None = None
+
+
+def _due_mistake_priority_boosts(session: Session, user_id: UUID, role_id: str) -> dict[str, float]:
+    now = datetime.now(UTC)
+    mistakes = list(
+        session.scalars(
+            select(MistakeEntry).where(
+                MistakeEntry.user_id == user_id,
+                MistakeEntry.role_id == role_id,
+                MistakeEntry.resolved.is_(False),
+            )
+        )
+    )
+    due_counts: dict[str, int] = defaultdict(int)
+    for m in mistakes:
+        if is_due_for_review(m.resolved, m.next_review_at, now):
+            due_counts[m.skill_id] += 1
+    return {
+        skill_id: min(1.8, 1.15 + 0.15 * count)
+        for skill_id, count in due_counts.items()
+    }
 
 
 class TaskStatusUpdate(BaseModel):
@@ -231,10 +261,11 @@ def recalculate_plan(
     reason: str,
     priority_boosts: dict[str, float] | None = None,
     *,
+    preserve_previous_tasks: bool = True,
     replan_idempotency_key: str | None = None,
     replan_request_digest: str | None = None,
 ) -> TrainingPlan:
-    """Deactivate active plan, preserve completed/skipped tasks, and build new 7-day plan."""
+    """Deactivate active plan, optionally preserve completed/skipped tasks, and build new 7-day plan."""
     now = datetime.now(UTC)
     existing_plans = list(
         session.scalars(
@@ -248,7 +279,7 @@ def recalculate_plan(
     prev_active = next((p for p in existing_plans if p.active), None)
 
     preserved_tasks: list[TrainingTask] = []
-    if prev_active is not None:
+    if preserve_previous_tasks and prev_active is not None:
         preserved_tasks = list(
             session.scalars(
                 select(TrainingTask)
@@ -800,6 +831,108 @@ def trigger_recalculate_plan(
         reason=reason,
     )
     response = {"plan": serialize_plan(session, plan)}
+    session.commit()
+    return response
+
+
+@router.post("/plans/next-round")
+def start_next_round_plan(
+    session: DatabaseSession,
+    login: CurrentSession,
+    idempotency_key: Annotated[UUID, Header(alias="Idempotency-Key")],
+    payload: Annotated[StartNextRoundRequest | None, Body()] = None,
+) -> dict:
+    profile = session.get(LearningProfile, login.user_id, with_for_update=True)
+    if profile is None:
+        raise HTTPException(409, "请先保存学习画像")
+
+    daily_minutes = (
+        payload.daily_minutes
+        if payload is not None and payload.daily_minutes is not None
+        else profile.daily_minutes
+    )
+    reason = (
+        payload.reason.strip()
+        if payload is not None and payload.reason and payload.reason.strip()
+        else "开启新一轮七天训练（按最新掌握度与到期错题编排）"
+    )
+    idem_key_str = str(idempotency_key)
+    digest_payload = json.dumps(
+        {
+            "op": "next_round",
+            "role_id": profile.role_id,
+            "daily_minutes": int(daily_minutes),
+            "reason": reason,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    request_digest = sha256(digest_payload.encode("utf-8")).hexdigest()
+
+    existing = session.scalar(
+        select(TrainingPlan).where(
+            TrainingPlan.user_id == login.user_id,
+            TrainingPlan.replan_idempotency_key == idem_key_str,
+        )
+    )
+    if existing is not None:
+        if existing.replan_request_digest == request_digest:
+            return {"plan": serialize_plan(session, existing)}
+        raise HTTPException(
+            409,
+            {"code": "idempotency_conflict", "message": "幂等键已被其他计划操作使用"},
+        )
+
+    active_plan = session.scalar(
+        select(TrainingPlan)
+        .where(
+            TrainingPlan.user_id == login.user_id,
+            TrainingPlan.role_id == profile.role_id,
+            TrainingPlan.active.is_(True),
+        )
+        .order_by(TrainingPlan.version.desc(), TrainingPlan.created_at.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    if active_plan is None:
+        raise HTTPException(
+            409,
+            {"code": "no_active_plan", "message": "当前岗位尚未生成训练计划，请先完成能力诊断"},
+        )
+
+    pending_count = int(
+        session.scalar(
+            select(func.count(TrainingTask.id)).where(
+                TrainingTask.plan_id == active_plan.id,
+                TrainingTask.status == "pending",
+            )
+        )
+        or 0
+    )
+    if pending_count > 0:
+        raise HTTPException(
+            409,
+            {
+                "code": "current_round_has_pending_tasks",
+                "message": "当前计划仍有未完成待办，请先处理完本轮任务或使用调整计划",
+            },
+        )
+
+    profile.daily_minutes = daily_minutes
+    due_boosts = _due_mistake_priority_boosts(session, login.user_id, profile.role_id)
+    new_plan = recalculate_plan(
+        session=session,
+        user_id=login.user_id,
+        role_id=profile.role_id,
+        daily_minutes=daily_minutes,
+        reason=reason,
+        priority_boosts=due_boosts or None,
+        preserve_previous_tasks=False,
+        replan_idempotency_key=idem_key_str,
+        replan_request_digest=request_digest,
+    )
+    response = {"plan": serialize_plan(session, new_plan)}
     session.commit()
     return response
 

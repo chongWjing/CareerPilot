@@ -231,11 +231,13 @@ internal fun AppScaffold(
                 MainTab.TODAY -> TodayScreen(
                     api = api,
                     token = token,
+                    accountId = account.id,
                     profile = profile,
                     roleName = roleName,
                     dataVersion = dataVersion,
                     selectedDay = selectedPlanDay,
                     onSelectDay = { selectedPlanDay = it },
+                    onProfileUpdated = onProfileUpdated,
                     onDataChanged = { dataVersion++ },
                     onGoDiagnostic = {
                         openTrainingRoute(TrainingRoute.Diagnostic, originTab = MainTab.TODAY)

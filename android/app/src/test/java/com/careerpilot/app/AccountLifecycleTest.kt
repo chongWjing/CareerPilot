@@ -453,4 +453,112 @@ class AccountLifecycleTest {
             serverThread.join(1_000)
         }
     }
+
+    @Test
+    fun pendingRecoveryStore_cp67DistinguishesActiveLogoutAndSwitchHandoffAcrossRotationAndRestart() = runBlocking {
+        val server = "http://127.0.0.1:8012/api/v1"
+        val recoveryBacking = InMemoryPendingStore()
+        val recoveryStore = PendingRecoveryStore(recoveryBacking, server)
+        val sessions = object : SessionPersistence {
+            var token: String? = "tok-a"
+            override suspend fun read(): String? = token
+            override suspend fun save(token: String) {
+                this.token = token
+            }
+            override suspend fun clear() {
+                this.token = null
+            }
+            override fun readRecentAccounts(): List<RecentAccountEntry> = emptyList()
+            override fun recordRecentAccount(email: String, displayName: String) {}
+            override fun removeRecentAccount(email: String) {}
+            override fun readPendingRecovery(): PendingRecoveryMarker? = recoveryStore.read()
+            override fun savePendingRecovery(marker: PendingRecoveryMarker) = recoveryStore.save(marker)
+            override fun clearPendingRecovery() = recoveryStore.clear()
+        }
+
+        val accountA = LearnerAccount("u-a", "a@example.com", "学员A", "learner")
+        val accountB = LearnerAccount("u-b", "b@example.com", "学员B", "learner")
+        val gateway = FakeAccountGateway()
+
+        // 1. Switch handoff writes SwitchHandoff marker and keeps it when A logout fails
+        gateway.authenticateHandler = { _, _, _, _ -> "tok-b" }
+        gateway.accountHandler = { accountB }
+        gateway.logoutHandler = { tok ->
+            if (tok == "tok-a") throw CareerPilotApiException("网络断开", status = null, errorCode = API_ERROR_NETWORK)
+        }
+        val paused = executeAccountSwitch(gateway, sessions, "tok-a", accountA, "b@example.com", "password123456") { true }
+        assertTrue(paused is AccountSwitchOutcome.OldLogoutNetworkPaused)
+        assertEquals("tok-b", sessions.token)
+        val storedMarker = recoveryStore.read()
+        assertTrue(storedMarker is PendingRecoveryMarker.SwitchHandoff)
+        val handoff = storedMarker as PendingRecoveryMarker.SwitchHandoff
+        assertEquals("学员A", handoff.oldAccountName)
+        assertEquals("学员B", handoff.targetAccountName)
+
+        // Same-process rotation restores in-memory recovery UI instead of entering A or B
+        assertTrue(resolveStartupRecovery(sessions, hasLiveRecoveryInMemory = true) is StartupRecoveryDecision.RestoreInMemoryRecovery)
+        // Cold process restart (no in-memory live token) forces relogin gate instead of entering A or B
+        val restartDecision = resolveStartupRecovery(sessions, hasLiveRecoveryInMemory = false)
+        assertTrue(restartDecision is StartupRecoveryDecision.RequireReloginAfterRestart)
+        assertTrue((restartDecision as StartupRecoveryDecision.RequireReloginAfterRestart).marker is PendingRecoveryMarker.SwitchHandoff)
+
+        // Clearing local state clears both token and pending recovery marker
+        assertTrue(executeLocalOnlyLogout(sessions) is LocalOnlyLogoutOutcome.Cleared)
+        assertNull(sessions.token)
+        assertNull(recoveryStore.read())
+        assertTrue(resolveStartupRecovery(sessions, hasLiveRecoveryInMemory = false) is StartupRecoveryDecision.Normal)
+
+        // 2. Active logout failure stores ActiveLogout marker (separate from SwitchHandoff)
+        sessions.token = "tok-a"
+        val activePaused = executeLogout(gateway, sessions, "tok-a", accountA)
+        assertTrue(activePaused is LogoutOutcome.NetworkPaused)
+        val activeMarker = recoveryStore.read()
+        assertTrue(activeMarker is PendingRecoveryMarker.ActiveLogout)
+        assertEquals("学员A", (activeMarker as PendingRecoveryMarker.ActiveLogout).accountName)
+
+        // Successful logout clears marker
+        gateway.logoutHandler = {}
+        assertTrue(executeLogout(gateway, sessions, "tok-a", accountA) is LogoutOutcome.LoggedOut)
+        assertNull(recoveryStore.read())
+
+        // 3. In-memory live recovery takes priority even if disk marker read returns null
+        assertTrue(resolveStartupRecovery(sessions, hasLiveRecoveryInMemory = true) is StartupRecoveryDecision.RestoreInMemoryRecovery)
+
+        // 4. executeAccountSwitch aborts safely without saving B if persisting recovery marker throws IOException
+        var savedTokenB = false
+        val loggedOutTokens = mutableListOf<String>()
+        val failingMarkerSessions = object : SessionPersistence {
+            var token: String? = "tok-a"
+            override suspend fun read(): String? = token
+            override suspend fun save(token: String) {
+                savedTokenB = true
+                this.token = token
+            }
+            override suspend fun clear() {
+                this.token = null
+            }
+            override fun readRecentAccounts(): List<RecentAccountEntry> = emptyList()
+            override fun recordRecentAccount(email: String, displayName: String) {}
+            override fun removeRecentAccount(email: String) {}
+            override fun readPendingRecovery(): PendingRecoveryMarker? = null
+            override fun savePendingRecovery(marker: PendingRecoveryMarker) {
+                throw IOException("disk full")
+            }
+            override fun clearPendingRecovery() {}
+        }
+        gateway.logoutHandler = { tok -> loggedOutTokens += tok }
+        val aborted = executeAccountSwitch(
+            gateway,
+            failingMarkerSessions,
+            "tok-a",
+            accountA,
+            "b@example.com",
+            "password123456",
+        ) { true }
+        assertTrue(aborted is AccountSwitchOutcome.SaveTargetFailed)
+        assertFalse(savedTokenB)
+        assertEquals("tok-a", failingMarkerSessions.token)
+        assertTrue(loggedOutTokens.contains("tok-b"))
+        assertFalse(loggedOutTokens.contains("tok-a"))
+    }
 }

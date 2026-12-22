@@ -202,16 +202,31 @@ def admin_review_run(
 
     now = datetime.now(UTC)
     note = payload.note.strip()
+    if run.status in ("queued", "running"):
+        raise HTTPException(
+            409,
+            {"code": "run_in_progress", "message": "训练运行尚未结束，暂不可人工复核"},
+        )
     resource = session.scalar(
         select(LearningResource).where(LearningResource.run_id == run.id).with_for_update()
     )
+    summary = dict(run.result_summary or {})
     if payload.action == "approve":
+        if resource is None:
+            raise HTTPException(
+                409,
+                {
+                    "code": "run_resource_missing",
+                    "message": "该运行尚未生成可发布的学习资源，无法审核通过",
+                },
+            )
         run.status = "published"
         run.stage = "manual_approved"
         run.error_message = None
-        if resource is not None:
-            resource.published = True
-            resource.manual_review_note = note or None
+        resource.published = True
+        resource.manual_review_note = note or None
+        summary["published"] = True
+        summary["resource_id"] = str(resource.id)
     else:
         run.status = "rejected"
         run.stage = "manual_rejected"
@@ -219,8 +234,9 @@ def admin_review_run(
         if resource is not None:
             resource.published = False
             resource.manual_review_note = note or "管理员人工复核驳回"
+        summary["published"] = False
+        summary.pop("resource_id", None)
 
-    summary = dict(run.result_summary or {})
     summary["manual_review"] = {
         "action": payload.action,
         "note": note,
@@ -233,6 +249,9 @@ def admin_review_run(
     max_seq = session.scalar(
         select(func.max(AgentEvent.seq)).where(AgentEvent.run_id == run.id)
     ) or 0
+    event_message = note or (
+        "管理员人工复核通过" if payload.action == "approve" else "管理员人工复核驳回"
+    )
     session.add(
         AgentEvent(
             run_id=run.id,
@@ -243,8 +262,12 @@ def admin_review_run(
                 "run_id": str(run.id),
                 "action": payload.action,
                 "note": note,
+                "message": event_message,
+                "error_message": run.error_message,
                 "reviewer": admin.email,
                 "status": run.status,
+                "published": bool(resource and resource.published),
+                "resource_id": str(resource.id) if (resource and resource.published) else None,
             },
             created_at=now,
         )

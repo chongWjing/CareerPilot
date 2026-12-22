@@ -893,9 +893,14 @@ internal fun LogoutRecoveryScreen(
     title: String,
     description: String,
     errorMessage: String,
+    warningText: String,
+    retryButtonLabel: String,
+    secondaryButtonLabel: String,
     busy: Boolean,
     onRetryLogout: () -> Unit,
-    onLocalOnlyLogout: () -> Unit,
+    onSecondaryAction: () -> Unit,
+    tertiaryButtonLabel: String? = null,
+    onTertiaryAction: (() -> Unit)? = null,
 ) {
     val cp = CpTheme.colors
     val scheme = MaterialTheme.colorScheme
@@ -906,6 +911,7 @@ internal fun LogoutRecoveryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.Center,
         ) {
@@ -918,7 +924,7 @@ internal fun LogoutRecoveryScreen(
                     Text(description, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
                     ErrorBanner(errorMessage)
                     Text(
-                        "提示：如果选择「仅退出本机」，原账号的服务端会话在网络恢复前可能仍保持有效。",
+                        warningText,
                         style = MaterialTheme.typography.bodySmall,
                         color = cp.warning,
                     )
@@ -930,18 +936,92 @@ internal fun LogoutRecoveryScreen(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp),
                     ) {
-                        Text(if (busy) "正在重试…" else "重试退出")
+                        Text(if (busy) "正在重试…" else retryButtonLabel)
                     }
                     OutlinedButton(
                         enabled = !busy,
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, cp.cardBorder),
-                        onClick = onLocalOnlyLogout,
+                        onClick = onSecondaryAction,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp),
                     ) {
-                        Text("仅退出本机")
+                        Text(secondaryButtonLabel)
+                    }
+                    if (!tertiaryButtonLabel.isNullOrBlank() && onTertiaryAction != null) {
+                        TextButton(
+                            enabled = !busy,
+                            onClick = onTertiaryAction,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(tertiaryButtonLabel, color = scheme.error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RestartedRecoveryGateScreen(
+    marker: PendingRecoveryMarker,
+    busy: Boolean,
+    onClearAndRelogin: () -> Unit,
+) {
+    val cp = CpTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    BackHandler(enabled = true) {}
+
+    val (title, description, warning) = when (marker) {
+        is PendingRecoveryMarker.ActiveLogout -> Triple(
+            "上次退出尚未完成确认",
+            "应用重启前，账号「${marker.accountName}」${marker.accountMaskedEmail.ifBlank { "" }.let { if (it.isNotEmpty()) "（$it）" else "" }}的服务端退出结果尚未确认。",
+            "为避免误用旧会话，当前不会直接进入业务页面。请清理本机登录状态后重新登录；服务端旧会话可能仍保持有效。",
+        )
+        is PendingRecoveryMarker.SwitchHandoff -> Triple(
+            "上次账号切换尚未完成确认",
+            "应用重启前，从「${marker.oldAccountName}」${marker.oldAccountMaskedEmail.ifBlank { "" }.let { if (it.isNotEmpty()) "（$it）" else "" }}切换到「${marker.targetAccountName}」${marker.targetAccountMaskedEmail.ifBlank { "" }.let { if (it.isNotEmpty()) "（$it）" else "" }}时，原账号的服务端退出结果尚未确认。",
+            "重启后无法自动重试退出原账号，也不能在未确认前直接进入任一账号。请清理本机登录状态后重新登录；原账号在服务端的会话可能仍有效。",
+        )
+    }
+
+    AppScreenBackdrop {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            SurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(description, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                    if (marker is PendingRecoveryMarker.ActiveLogout && marker.errorMessage.isNotBlank()) {
+                        ErrorBanner(marker.errorMessage)
+                    } else if (marker is PendingRecoveryMarker.SwitchHandoff && marker.errorMessage.isNotBlank()) {
+                        ErrorBanner(marker.errorMessage)
+                    }
+                    Text(
+                        warning,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cp.warning,
+                    )
+                    Button(
+                        enabled = !busy,
+                        shape = RoundedCornerShape(12.dp),
+                        onClick = onClearAndRelogin,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text(if (busy) "正在清理…" else "清理本机状态并重新登录")
                     }
                 }
             }
@@ -963,6 +1043,7 @@ internal fun LocalCleanupLockScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.Center,
         ) {

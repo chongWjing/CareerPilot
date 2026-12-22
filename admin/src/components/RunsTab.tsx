@@ -29,7 +29,7 @@ const PIPELINE_STAGES: Array<{ key: string; label: string }> = [
 function formatEventMessage(event: AgentEventItem): string {
   const data = event.data;
   const candidate =
-    data.message ?? data.reason ?? data.summary ?? data.detail ?? data.error_message;
+    data.message ?? data.note ?? data.reason ?? data.summary ?? data.detail ?? data.error_message;
   if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
   return `${event.kind} · ${event.stage || '状态更新'}`;
 }
@@ -206,6 +206,7 @@ export function RunsTab({ roles, initialRoleFilter = '' }: RunsTabProps) {
               <option value="queued">排队中 (queued)</option>
               <option value="running">运行中 (running)</option>
               <option value="published">已发布 (published)</option>
+              <option value="rejected">已驳回 (rejected)</option>
               <option value="failed">失败 (failed)</option>
               <option value="interrupted">已中断 (interrupted)</option>
             </select>
@@ -307,7 +308,11 @@ export function RunsTab({ roles, initialRoleFilter = '' }: RunsTabProps) {
                       <strong>{run.rework_count}</strong>
                     </td>
                     <td className="note-cell">
-                      {run.error_message ? (
+                      {run.status === 'rejected' ? (
+                        <span className="text-danger">
+                          {run.error_message || run.manual_review_note || '已人工驳回'}
+                        </span>
+                      ) : run.error_message ? (
                         <span className="text-danger">{run.error_message}</span>
                       ) : run.manual_review_note ? (
                         <span>{run.manual_review_note}</span>
@@ -427,7 +432,7 @@ export function RunsTab({ roles, initialRoleFilter = '' }: RunsTabProps) {
 
                   {detail.run.error_message && (
                     <div className="alert alert-danger" role="alert">
-                      <strong>失败原因：</strong>
+                      <strong>{detail.run.status === 'rejected' ? '驳回原因：' : '失败原因：'}</strong>
                       {detail.run.error_message}
                     </div>
                   )}
@@ -437,14 +442,15 @@ export function RunsTab({ roles, initialRoleFilter = '' }: RunsTabProps) {
                   <h3>智能体协作阶段与事件时间线（agent_events）</h3>
                   <div className="stage-strip" aria-label="阶段进度">
                     {PIPELINE_STAGES.map((stage) => {
+                      const isRejected = detail.run.status === 'rejected';
                       const seen =
                         (stage.key === 'published' && detail.run.status === 'published') ||
                         detail.events.some((e) =>
                           e.stage.toLowerCase().includes(stage.key.slice(0, 5)),
                         );
                       const isCurrent =
-                        (stage.key === 'published' && detail.run.status === 'published') ||
-                        detail.run.stage.toLowerCase().includes(stage.key.slice(0, 5));
+                        (!isRejected && stage.key === 'published' && detail.run.status === 'published') ||
+                        (!isRejected && detail.run.stage.toLowerCase().includes(stage.key.slice(0, 5)));
                       return (
                         <div
                           key={stage.key}
@@ -454,6 +460,9 @@ export function RunsTab({ roles, initialRoleFilter = '' }: RunsTabProps) {
                         </div>
                       );
                     })}
+                    {detail.run.status === 'rejected' && (
+                      <div className="stage-chip is-active">已驳回</div>
+                    )}
                   </div>
 
                   {detail.events.length === 0 ? (
@@ -604,6 +613,15 @@ export function RunsTab({ roles, initialRoleFilter = '' }: RunsTabProps) {
                     className="stack-form"
                     onSubmit={(e) => void handleReviewAction('approve', e)}
                   >
+                    {detail.run.status === 'queued' || detail.run.status === 'running' ? (
+                      <div className="alert alert-warning" role="status">
+                        运行尚未结束，完成后可执行人工复核。
+                      </div>
+                    ) : !detail.resource ? (
+                      <div className="alert alert-warning" role="status">
+                        该运行暂无生成产物，无法审核通过并发布（仍可填写意见并驳回）。
+                      </div>
+                    ) : null}
                     <label className="field">
                       <span>复核意见 / 驳回原因</span>
                       <textarea
@@ -618,14 +636,23 @@ export function RunsTab({ roles, initialRoleFilter = '' }: RunsTabProps) {
                       <button
                         type="submit"
                         className="btn btn-success"
-                        disabled={reviewing}
+                        disabled={
+                          reviewing ||
+                          !detail.resource ||
+                          detail.run.status === 'queued' ||
+                          detail.run.status === 'running'
+                        }
                       >
                         {reviewing ? '提交中…' : '通过并发布'}
                       </button>
                       <button
                         type="button"
                         className="btn btn-danger"
-                        disabled={reviewing}
+                        disabled={
+                          reviewing ||
+                          detail.run.status === 'queued' ||
+                          detail.run.status === 'running'
+                        }
                         onClick={() => void handleReviewAction('reject')}
                       >
                         {reviewing ? '提交中…' : '驳回产物'}

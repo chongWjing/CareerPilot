@@ -39,6 +39,10 @@ internal class SessionStore(context: Context, private val server: String) : Sess
         storage = SharedPreferencesPendingStore(context, "careerpilot_recent_accounts"),
         server = server,
     )
+    private val recoveryStore = PendingRecoveryStore(
+        storage = SharedPreferencesPendingStore(context, "careerpilot_pending_recovery"),
+        server = server,
+    )
 
     override suspend fun read(): String? = withContext(Dispatchers.IO) {
         val encoded = prefs.getString(TOKEN, null) ?: return@withContext null
@@ -81,6 +85,16 @@ internal class SessionStore(context: Context, private val server: String) : Sess
 
     override fun removeRecentAccount(email: String) {
         recentStore.remove(email)
+    }
+
+    override fun readPendingRecovery(): PendingRecoveryMarker? = recoveryStore.read()
+
+    override fun savePendingRecovery(marker: PendingRecoveryMarker) {
+        recoveryStore.save(marker)
+    }
+
+    override fun clearPendingRecovery() {
+        recoveryStore.clear()
     }
 
     private fun clearStoredToken() {

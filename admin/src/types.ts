@@ -134,7 +134,7 @@ export interface CreateQuestionPayload {
   review_status: 'draft' | 'approved';
 }
 
-export type RunStatus = 'queued' | 'running' | 'published' | 'failed' | 'interrupted';
+export type RunStatus = 'queued' | 'running' | 'published' | 'failed' | 'interrupted' | 'rejected';
 
 export interface AgentRunSummary {
   id: string;

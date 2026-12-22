@@ -73,6 +73,7 @@ internal fun formatRunStatusLabel(status: String): String = when (status) {
     "queued" -> "排队中"
     "running" -> "运行中"
     "published" -> "已发布"
+    "rejected" -> "已驳回"
     "failed" -> "失败"
     "interrupted" -> "已中断"
     else -> status
@@ -80,6 +81,7 @@ internal fun formatRunStatusLabel(status: String): String = when (status) {
 
 internal fun runStatusTone(status: String): BadgeTone = when (status) {
     "published" -> BadgeTone.SUCCESS
+    "rejected" -> BadgeTone.ERROR
     "failed" -> BadgeTone.ERROR
     "interrupted" -> BadgeTone.WARNING
     "running" -> BadgeTone.PRIMARY

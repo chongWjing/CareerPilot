@@ -42,8 +42,7 @@ from app.models import (
 from app.rag_hybrid import search_role_knowledge
 
 logger = logging.getLogger(__name__)
-_TERMINAL_STATUSES = {"published", "failed", "interrupted"}
-_TERMINAL_EVENTS = {"done", "error"}
+_TERMINAL_STATUSES = {"published", "failed", "interrupted", "rejected"}
 
 
 @asynccontextmanager
@@ -148,9 +147,7 @@ async def _stream_run_events(
             cursor = ev["seq"]
             payload = json.dumps(ev["data"], ensure_ascii=False)
             yield f"id: {cursor}\nevent: {ev['kind']}\ndata: {payload}\n\n"
-            if ev["kind"] in _TERMINAL_EVENTS:
-                return
-        if status in _TERMINAL_STATUSES and not events:
+        if status in _TERMINAL_STATUSES:
             return
         if monotonic() >= keepalive_at:
             yield ": keep-alive\n\n"
@@ -264,6 +261,9 @@ def get_run(run_id: UUID, session: DatabaseSession, login: CurrentSession) -> di
         if resource is not None and (resource.published or is_admin)
         else None
     )
+    visible_summary = dict(run.result_summary) if isinstance(run.result_summary, dict) else run.result_summary
+    if visible_resource_id is None and isinstance(visible_summary, dict):
+        visible_summary.pop("resource_id", None)
     return {
         "run_id": str(run.id),
         "task_id": str(run.task_id),
@@ -273,7 +273,7 @@ def get_run(run_id: UUID, session: DatabaseSession, login: CurrentSession) -> di
         "stage": run.stage,
         "rework_count": run.rework_count,
         "error_message": run.error_message,
-        "result_summary": run.result_summary,
+        "result_summary": visible_summary,
         "resource_id": visible_resource_id,
         "created_at": run.created_at.isoformat(),
         "updated_at": run.updated_at.isoformat(),

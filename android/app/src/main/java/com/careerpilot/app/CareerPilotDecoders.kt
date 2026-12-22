@@ -340,6 +340,7 @@ internal fun decodeAgentRunEvent(
         status = payload.optString("status", dataObj.optString("status", "")),
         reworkCount = payload.optInt("rework_count", dataObj.optInt("rework_count", 0)),
         message = payload.optNonBlankString("message")
+            ?: payload.optNonBlankString("note")
             ?: payload.optNonBlankString("reason")
             ?: payload.optNonBlankString("detail"),
         resourceId = payload.optNonBlankString("resource_id") ?: dataObj.optNonBlankString("resource_id"),
@@ -358,15 +359,25 @@ internal fun decodeAgentRunDetail(body: String): AgentRunDetail {
             createdAt = item.optNonBlankString("created_at"),
         )
     }.orEmpty()
-    val resourceId = root.optNonBlankString("resource_id")
-        ?: root.optJSONObject("result_summary")?.optNonBlankString("resource_id")
-        ?: events.lastOrNull { it.resourceId != null }?.resourceId
+    val status = root.optString("status", "queued")
+    val explicitNullResource = root.has("resource_id") && root.isNull("resource_id")
+    val resourceId = when {
+        status in setOf("rejected", "failed", "interrupted") -> null
+        explicitNullResource -> null
+        else -> root.optNonBlankString("resource_id")
+            ?: if (status == "published") {
+                root.optJSONObject("result_summary")?.optNonBlankString("resource_id")
+                    ?: events.lastOrNull { it.resourceId != null }?.resourceId
+            } else {
+                null
+            }
+    }
     val maxSeq = events.maxOfOrNull { it.seq } ?: root.optInt("last_event_id", 0)
     val summaryText = root.optJSONObject("result_summary")?.toString(2)
     return AgentRunDetail(
         runId = root.optNonBlankString("run_id") ?: root.optString("id", ""),
         taskId = root.optString("task_id", ""),
-        status = root.optString("status", "queued"),
+        status = status,
         stage = root.optString("stage", ""),
         reworkCount = root.optInt("rework_count", 0),
         resourceId = resourceId,

@@ -60,17 +60,6 @@ private sealed interface LearningDataState {
     data class Ready(val profile: LearningProfile, val roles: List<RoleSummary>) : LearningDataState
 }
 
-private sealed interface LogoutRecoveryState {
-    data class ActiveLogout(val token: String, val errorMessage: String) : LogoutRecoveryState
-    data class HandoffOldLogout(
-        val oldToken: String,
-        val oldAccount: LearnerAccount,
-        val targetToken: String,
-        val targetAccount: LearnerAccount,
-        val errorMessage: String,
-    ) : LogoutRecoveryState
-}
-
 @Composable
 internal fun AccountScreen() {
     val context = LocalContext.current.applicationContext
@@ -108,7 +97,17 @@ internal fun AccountScreen() {
     var pendingUnsavedAction by remember { mutableStateOf<String?>(null) } // "switch" or "logout"
 
     var logoutRecovery by remember { mutableStateOf<LogoutRecoveryState?>(null) }
+    var restartedRecoveryMarker by remember { mutableStateOf<PendingRecoveryMarker?>(null) }
     var localCleanupLockMessage by remember { mutableStateOf<String?>(null) }
+
+    fun setLogoutRecoveryState(next: LogoutRecoveryState?) {
+        logoutRecovery = next
+        if (next != null) {
+            AccountRecoveryMemoryCache.put(api.serverUrl, next)
+        } else {
+            AccountRecoveryMemoryCache.clear(api.serverUrl)
+        }
+    }
 
     fun resetAccountUiMemory() {
         loadedForToken = null
@@ -126,7 +125,8 @@ internal fun AccountScreen() {
         showOverlayLogoutDialog = false
         pendingUnsavedAction = null
         overlayBanner = null
-        logoutRecovery = null
+        restartedRecoveryMarker = null
+        setLogoutRecoveryState(null)
     }
 
     suspend fun discardSession(
@@ -140,6 +140,7 @@ internal fun AccountScreen() {
         } else {
             try {
                 sessions.clear()
+                sessions.clearPendingRecovery()
                 false
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
@@ -171,6 +172,7 @@ internal fun AccountScreen() {
 
     fun applyAccountSwitchSuccess(newToken: String, newAccount: LearnerAccount) {
         sessionEpoch += 1L
+        sessions.clearPendingRecovery()
         resetAccountUiMemory()
         error = null
         authNotice = null
@@ -182,19 +184,21 @@ internal fun AccountScreen() {
         learningLoadAttempt += 1
     }
 
-    fun triggerSafeLogout(activeTok: String) {
+    fun triggerSafeLogout(activeTok: String, activeAcc: LearnerAccount? = account) {
         busy = true
         error = null
         scope.launch {
             try {
-                when (val outcome = executeLogout(api, sessions, activeTok)) {
+                when (val outcome = executeLogout(api, sessions, activeTok, activeAcc)) {
                     LogoutOutcome.LoggedOut -> {
                         showOverlayLogoutDialog = false
                         discardSession(null)
                     }
                     is LogoutOutcome.NetworkPaused -> {
                         showOverlayLogoutDialog = false
-                        logoutRecovery = LogoutRecoveryState.ActiveLogout(activeTok, outcome.message)
+                        setLogoutRecoveryState(
+                            LogoutRecoveryState.ActiveLogout(activeTok, activeAcc, outcome.message),
+                        )
                     }
                     is LogoutOutcome.LocalCleanupFailed -> {
                         showOverlayLogoutDialog = false
@@ -209,8 +213,24 @@ internal fun AccountScreen() {
 
     LaunchedEffect(storageAttempt) {
         try {
-            token = sessions.read()
-            sessionLoaded = true
+            val cachedRecovery = AccountRecoveryMemoryCache.get(api.serverUrl)
+            when (val decision = resolveStartupRecovery(sessions, cachedRecovery != null)) {
+                StartupRecoveryDecision.RestoreInMemoryRecovery -> {
+                    logoutRecovery = cachedRecovery
+                    restartedRecoveryMarker = null
+                    sessionLoaded = true
+                }
+                is StartupRecoveryDecision.RequireReloginAfterRestart -> {
+                    restartedRecoveryMarker = decision.marker
+                    logoutRecovery = null
+                    sessionLoaded = true
+                }
+                StartupRecoveryDecision.Normal -> {
+                    restartedRecoveryMarker = null
+                    token = sessions.read()
+                    sessionLoaded = true
+                }
+            }
         } catch (failure: Exception) {
             if (failure is CancellationException) throw failure
             error = "无法读取本机登录记录"
@@ -303,18 +323,56 @@ internal fun AccountScreen() {
         return
     }
 
-    // Priority 2: Logout recovery screen (EX-03)
+    // Priority 1.5: Cold-restart recovery gate (CP-67 / AC-11)
+    val restartMarker = restartedRecoveryMarker
+    if (restartMarker != null) {
+        RestartedRecoveryGateScreen(
+            marker = restartMarker,
+            busy = busy,
+            onClearAndRelogin = {
+                busy = true
+                scope.launch {
+                    try {
+                        when (val cleared = executeLocalOnlyLogout(sessions)) {
+                            LocalOnlyLogoutOutcome.Cleared -> {
+                                discardSession(
+                                    message = when (restartMarker) {
+                                        is PendingRecoveryMarker.ActiveLogout ->
+                                            "已清理本机登录状态，请重新登录。原账号在服务端的退出结果未知。"
+                                        is PendingRecoveryMarker.SwitchHandoff ->
+                                            "已清理本机登录状态，请重新登录。原账号「${restartMarker.oldAccountName}」在服务端的退出结果未知。"
+                                    },
+                                    isNotice = true,
+                                )
+                            }
+                            is LocalOnlyLogoutOutcome.LocalCleanupFailed -> {
+                                discardSession(cleared.message, knownCleanupFailed = true)
+                            }
+                        }
+                    } finally {
+                        busy = false
+                    }
+                }
+            },
+        )
+        return
+    }
+
+    // Priority 2: Logout recovery screen (EX-03 / CP-67)
     val recovery = logoutRecovery
     if (recovery != null) {
         when (recovery) {
             is LogoutRecoveryState.ActiveLogout -> {
                 LogoutRecoveryScreen(
                     title = "暂未能确认服务端退出",
-                    description = "网络异常导致无法确认当前会话是否已在服务端退出。你可以重试退出，或选择仅退出本机。",
+                    description = "网络异常导致无法确认当前会话是否已在服务端退出。你可以重试退出，或仅退出本机后返回登录页。",
                     errorMessage = recovery.errorMessage,
+                    warningText = "提示：选择「仅退出本机」后将清理本机登录状态并返回登录页；网络恢复前，服务端旧会话可能仍保持有效。",
+                    retryButtonLabel = "重试退出",
+                    secondaryButtonLabel = "仅退出本机",
                     busy = busy,
-                    onRetryLogout = { triggerSafeLogout(recovery.token) },
-                    onLocalOnlyLogout = {
+                    onRetryLogout = { triggerSafeLogout(recovery.token, recovery.account) },
+                    onSecondaryAction = {
                         busy = true
                         scope.launch {
                             try {
@@ -341,6 +399,10 @@ internal fun AccountScreen() {
                     title = "账号切换待完成",
                     description = "目标账号「${recovery.targetAccount.displayName}」已在本机验证并保存，但网络异常导致暂未能退出原账号「${recovery.oldAccount.displayName}」的服务端会话。",
                     errorMessage = recovery.errorMessage,
+                    warningText = "提示：选择「仅退出原账号并进入「${recovery.targetAccount.displayName}」」后将进入目标账号，但原账号的服务端会话可能仍保持有效。",
+                    retryButtonLabel = "重试退出原账号",
+                    secondaryButtonLabel = "仅退出原账号并进入「${recovery.targetAccount.displayName}」",
+                    tertiaryButtonLabel = "清理本机并重新登录",
                     busy = busy,
                     onRetryLogout = {
                         busy = true
@@ -348,20 +410,40 @@ internal fun AccountScreen() {
                             try {
                                 try {
                                     api.logout(recovery.oldToken)
-                                    sessions.recordRecentAccount(
-                                        recovery.targetAccount.email,
-                                        recovery.targetAccount.displayName,
-                                    )
-                                    applyAccountSwitchSuccess(recovery.targetToken, recovery.targetAccount)
-                                } catch (failure: CareerPilotApiException) {
-                                    if (failure.status == 401) {
+                                    try {
                                         sessions.recordRecentAccount(
                                             recovery.targetAccount.email,
                                             recovery.targetAccount.displayName,
                                         )
+                                    } catch (_: Exception) {
+                                    }
+                                    applyAccountSwitchSuccess(recovery.targetToken, recovery.targetAccount)
+                                } catch (failure: CareerPilotApiException) {
+                                    if (failure.status == 401) {
+                                        try {
+                                            sessions.recordRecentAccount(
+                                                recovery.targetAccount.email,
+                                                recovery.targetAccount.displayName,
+                                            )
+                                        } catch (_: Exception) {
+                                        }
                                         applyAccountSwitchSuccess(recovery.targetToken, recovery.targetAccount)
                                     } else {
-                                        logoutRecovery = recovery.copy(errorMessage = failure.message)
+                                        val updated = recovery.copy(errorMessage = failure.message)
+                                        try {
+                                            sessions.savePendingRecovery(
+                                                PendingRecoveryMarker.SwitchHandoff(
+                                                    oldAccountName = recovery.oldAccount.displayName,
+                                                    oldAccountMaskedEmail = maskEmailAddress(recovery.oldAccount.email),
+                                                    targetAccountId = recovery.targetAccount.id,
+                                                    targetAccountName = recovery.targetAccount.displayName,
+                                                    targetAccountMaskedEmail = maskEmailAddress(recovery.targetAccount.email),
+                                                    errorMessage = failure.message,
+                                                ),
+                                            )
+                                        } catch (_: Exception) {
+                                        }
+                                        setLogoutRecoveryState(updated)
                                     }
                                 }
                             } finally {
@@ -369,13 +451,36 @@ internal fun AccountScreen() {
                             }
                         }
                     },
-                    onLocalOnlyLogout = {
-                        sessions.recordRecentAccount(
-                            recovery.targetAccount.email,
-                            recovery.targetAccount.displayName,
-                        )
+                    onSecondaryAction = {
+                        try {
+                            sessions.recordRecentAccount(
+                                recovery.targetAccount.email,
+                                recovery.targetAccount.displayName,
+                            )
+                        } catch (_: Exception) {
+                        }
                         applyAccountSwitchSuccess(recovery.targetToken, recovery.targetAccount)
-                        overlayBanner = "已切换账号（仅结束原账号本机状态，其服务端会话可能仍有效）。"
+                        overlayBanner = "已进入「${recovery.targetAccount.displayName}」（原账号服务端会话可能仍有效）。"
+                    },
+                    onTertiaryAction = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                when (val cleared = executeLocalOnlyLogout(sessions)) {
+                                    LocalOnlyLogoutOutcome.Cleared -> {
+                                        discardSession(
+                                            message = "已清理本机登录状态，请重新登录。原账号「${recovery.oldAccount.displayName}」在服务端的退出结果未知。",
+                                            isNotice = true,
+                                        )
+                                    }
+                                    is LocalOnlyLogoutOutcome.LocalCleanupFailed -> {
+                                        discardSession(cleared.message, knownCleanupFailed = true)
+                                    }
+                                }
+                            } finally {
+                                busy = false
+                            }
+                        }
                     },
                 )
             }
@@ -402,12 +507,14 @@ internal fun AccountScreen() {
             },
             onHandoffLogoutPaused = { paused ->
                 showSwitchAccount = false
-                logoutRecovery = LogoutRecoveryState.HandoffOldLogout(
-                    oldToken = paused.oldToken,
-                    oldAccount = paused.oldAccount,
-                    targetToken = paused.targetToken,
-                    targetAccount = paused.targetAccount,
-                    errorMessage = paused.message,
+                setLogoutRecoveryState(
+                    LogoutRecoveryState.HandoffOldLogout(
+                        oldToken = paused.oldToken,
+                        oldAccount = paused.oldAccount,
+                        targetToken = paused.targetToken,
+                        targetAccount = paused.targetAccount,
+                        errorMessage = paused.message,
+                    ),
                 )
             },
             onCancel = { showSwitchAccount = false },

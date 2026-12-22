@@ -1589,6 +1589,154 @@ class ApiParsingTest {
         }
     }
 
+    @Test
+    fun cp66_rejectedRunClearsResourceAndStreamsTrailingDecisionAfterDone() = runBlocking {
+        // 1. Decoder strips resource_id when status is rejected even if present in summary or events
+        val rejectedRun = decodeAgentRunDetail(
+            """
+            {
+              "run_id": "run-rej-1",
+              "task_id": "task-1",
+              "status": "rejected",
+              "stage": "manual_rejected",
+              "rework_count": 0,
+              "error_message": "引用不足",
+              "resource_id": null,
+              "result_summary": {"resource_id": "res-old", "published": false},
+              "events": [
+                {"seq": 1, "kind": "done", "stage": "published", "data": {"status": "published", "resource_id": "res-old"}},
+                {"seq": 2, "kind": "decision", "stage": "manual_rejected", "data": {"status": "rejected", "note": "引用不足"}}
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals("rejected", rejectedRun.status)
+        assertNull(rejectedRun.resourceId)
+        assertEquals("已驳回", formatRunStatusLabel(rejectedRun.status))
+        assertEquals("引用不足", rejectedRun.events.last().message)
+
+        // 2. streamRunEvents delivers intermediate decision, done, AND trailing rejected decision without truncating
+        val serverSocket = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        val serverThread = thread(isDaemon = true) {
+            serverSocket.accept().use { sock ->
+                val input = BufferedInputStream(sock.getInputStream())
+                readLineAscii(input)
+                while (true) {
+                    val line = readLineAscii(input) ?: break
+                    if (line.isEmpty()) break
+                }
+                val sse = (
+                    "id: 1\nevent: decision\ndata: {\"run_id\":\"r-1\",\"seq\":1,\"status\":\"running\",\"stage\":\"arbitrating\",\"message\":\"继续返工\"}\n\n" +
+                        "id: 2\nevent: done\ndata: {\"run_id\":\"r-1\",\"seq\":2,\"status\":\"published\",\"stage\":\"published\",\"resource_id\":\"res-1\"}\n\n" +
+                        "id: 3\nevent: decision\ndata: {\"run_id\":\"r-1\",\"seq\":3,\"status\":\"rejected\",\"stage\":\"manual_rejected\",\"note\":\"人工驳回\"}\n\n"
+                    ).toByteArray(Charsets.UTF_8)
+                val head = (
+                    "HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: text/event-stream; charset=utf-8\r\n" +
+                        "Content-Length: ${sse.size}\r\n" +
+                        "Connection: close\r\n\r\n"
+                    ).toByteArray(Charsets.US_ASCII)
+                sock.getOutputStream().apply {
+                    write(head)
+                    write(sse)
+                    flush()
+                }
+            }
+        }
+        try {
+            val api = CareerPilotApi("http://127.0.0.1:${serverSocket.localPort}/api/v1")
+            val signals = api.streamRunEvents("tok", "r-1", lastEventId = 0).toList()
+            val frames = signals.filterIsInstance<RunStreamEvent.Frame>().map { it.event }
+            assertEquals(listOf(1, 2, 3), frames.map { it.seq })
+            assertEquals("rejected", frames.last().status)
+            assertEquals("人工驳回", frames.last().message)
+            val end = signals.last() as RunStreamEvent.End
+            assertEquals(3, end.lastSeq)
+            assertTrue(end.reachedTerminal)
+        } finally {
+            serverSocket.close()
+            serverThread.join(1_000)
+        }
+    }
+
+    @Test
+    fun cp65_nextRoundPendingStoreAndWireIdempotencyHeader() = runBlocking {
+        val backing = mutableMapOf<String, String>()
+        val storage = object : PendingKeyValueStore {
+            override fun contains(key: String): Boolean = backing.containsKey(key)
+            override fun getString(key: String): String? = backing[key]
+            override fun putString(key: String, value: String) {
+                backing[key] = value
+            }
+            override fun remove(key: String) {
+                backing.remove(key)
+            }
+        }
+        val store = NextRoundPendingStore(storage)
+        val scopeA = nextRoundScopeKey("http://127.0.0.1:8012/api/v1", "user-a", "ai-product-manager")
+        val scopeB = nextRoundScopeKey("http://127.0.0.1:8012/api/v1", "user-b", "ai-product-manager")
+        val first = store.resolveIdempotencyKey(scopeA, "plan-v1", "ai-product-manager", 45, "第二轮") { "nr-k1" }
+        assertEquals("plan-v1", first.sourcePlanId)
+        assertEquals("nr-k1", first.idempotencyKey)
+        // Same sourcePlanId and payload reuses exact same key
+        val retry = store.resolveIdempotencyKey(scopeA, "plan-v1", "ai-product-manager", 45, "第二轮") { "nr-k2" }
+        assertEquals("nr-k1", retry.idempotencyKey)
+        // Other account isolated
+        assertNull(store.read(scopeB))
+        // Changing budget allocates fresh key
+        val changed = store.resolveIdempotencyKey(scopeA, "plan-v1", "ai-product-manager", 60, "第二轮") { "nr-k3" }
+        assertEquals("nr-k3", changed.idempotencyKey)
+        // Advancing to a new completed plan ID with identical budget and reason allocates a brand-new key
+        val nextCompletedRound = store.resolveIdempotencyKey(scopeA, "plan-v2", "ai-product-manager", 60, "第二轮") { "nr-k4" }
+        assertEquals("plan-v2", nextCompletedRound.sourcePlanId)
+        assertEquals("nr-k4", nextCompletedRound.idempotencyKey)
+
+        // Wire check: POST /plans/next-round sends Idempotency-Key
+        var seenKey: String? = null
+        var seenPath: String? = null
+        val serverSocket = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        val serverThread = thread(isDaemon = true) {
+            serverSocket.accept().use { sock ->
+                val input = BufferedInputStream(sock.getInputStream())
+                val reqLine = readLineAscii(input) ?: return@use
+                seenPath = reqLine.split(' ').getOrNull(1)
+                val headers = mutableMapOf<String, String>()
+                while (true) {
+                    val line = readLineAscii(input) ?: break
+                    if (line.isEmpty()) break
+                    val idx = line.indexOf(':')
+                    if (idx > 0) headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+                }
+                val contentLen = headers["content-length"]?.toIntOrNull() ?: 0
+                if (contentLen > 0) readExact(input, contentLen)
+                seenKey = headers["idempotency-key"]
+                val body = """{"plan":{"id":"p-r2","role_id":"ai-product-manager","version":2,"daily_minutes":45,"replan_reason":"next","tasks":[]}}""".toByteArray(Charsets.UTF_8)
+                val head = (
+                    "HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: application/json; charset=utf-8\r\n" +
+                        "Content-Length: ${body.size}\r\n" +
+                        "Connection: close\r\n\r\n"
+                    ).toByteArray(Charsets.US_ASCII)
+                sock.getOutputStream().apply {
+                    write(head)
+                    write(body)
+                    flush()
+                }
+            }
+        }
+        try {
+            val api = CareerPilotApi("http://127.0.0.1:${serverSocket.localPort}/api/v1")
+            val plan = api.startNextRoundPlan("tok", "nr-wire-1", dailyMinutes = 45, reason = "第二轮")
+            assertEquals("/api/v1/plans/next-round", seenPath)
+            assertEquals("nr-wire-1", seenKey)
+            assertEquals("p-r2", plan?.id)
+            assertEquals(2, plan?.version)
+        } finally {
+            serverSocket.close()
+            serverThread.join(1_000)
+        }
+    }
+
     private fun readLineAscii(input: InputStream): String? {
         val out = ByteArrayOutputStream()
         while (true) {

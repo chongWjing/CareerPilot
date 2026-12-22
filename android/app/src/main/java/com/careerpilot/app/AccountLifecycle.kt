@@ -26,6 +26,133 @@ internal interface AccountGateway {
     suspend fun logout(token: String)
 }
 
+internal sealed interface PendingRecoveryMarker {
+    data class ActiveLogout(
+        val accountName: String,
+        val accountMaskedEmail: String,
+        val errorMessage: String,
+    ) : PendingRecoveryMarker
+
+    data class SwitchHandoff(
+        val oldAccountName: String,
+        val oldAccountMaskedEmail: String,
+        val targetAccountId: String,
+        val targetAccountName: String,
+        val targetAccountMaskedEmail: String,
+        val errorMessage: String,
+    ) : PendingRecoveryMarker
+}
+
+internal class PendingRecoveryStore(
+    private val storage: PendingKeyValueStore,
+    private val server: String,
+) {
+    private val storageKey = "pending_recovery_${normalizeServerScope(server)}"
+
+    fun read(): PendingRecoveryMarker? {
+        val raw = storage.getString(storageKey) ?: return null
+        return try {
+            val obj = JSONObject(raw)
+            when (obj.optString("kind")) {
+                "active_logout" -> PendingRecoveryMarker.ActiveLogout(
+                    accountName = obj.optString("account_name", "当前账号"),
+                    accountMaskedEmail = obj.optString("account_masked_email", ""),
+                    errorMessage = obj.optString("error_message", "网络异常，暂未确认退出"),
+                )
+                "switch_handoff" -> PendingRecoveryMarker.SwitchHandoff(
+                    oldAccountName = obj.optString("old_account_name", "原账号"),
+                    oldAccountMaskedEmail = obj.optString("old_account_masked_email", ""),
+                    targetAccountId = obj.optString("target_account_id", ""),
+                    targetAccountName = obj.optString("target_account_name", "目标账号"),
+                    targetAccountMaskedEmail = obj.optString("target_account_masked_email", ""),
+                    errorMessage = obj.optString("error_message", "网络异常，暂未确认原账号退出"),
+                )
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun save(marker: PendingRecoveryMarker) {
+        val obj = when (marker) {
+            is PendingRecoveryMarker.ActiveLogout -> JSONObject()
+                .put("kind", "active_logout")
+                .put("account_name", marker.accountName)
+                .put("account_masked_email", marker.accountMaskedEmail)
+                .put("error_message", marker.errorMessage)
+            is PendingRecoveryMarker.SwitchHandoff -> JSONObject()
+                .put("kind", "switch_handoff")
+                .put("old_account_name", marker.oldAccountName)
+                .put("old_account_masked_email", marker.oldAccountMaskedEmail)
+                .put("target_account_id", marker.targetAccountId)
+                .put("target_account_name", marker.targetAccountName)
+                .put("target_account_masked_email", marker.targetAccountMaskedEmail)
+                .put("error_message", marker.errorMessage)
+        }
+        storage.putString(storageKey, obj.toString())
+    }
+
+    fun clear() {
+        if (storage.contains(storageKey)) {
+            storage.remove(storageKey)
+        }
+    }
+}
+
+internal sealed interface LogoutRecoveryState {
+    data class ActiveLogout(
+        val token: String,
+        val account: LearnerAccount?,
+        val errorMessage: String,
+    ) : LogoutRecoveryState
+
+    data class HandoffOldLogout(
+        val oldToken: String,
+        val oldAccount: LearnerAccount,
+        val targetToken: String,
+        val targetAccount: LearnerAccount,
+        val errorMessage: String,
+    ) : LogoutRecoveryState
+}
+
+internal object AccountRecoveryMemoryCache {
+    private val byServer = mutableMapOf<String, LogoutRecoveryState>()
+
+    fun put(serverUrl: String, state: LogoutRecoveryState) {
+        synchronized(byServer) {
+            byServer[normalizeServerScope(serverUrl)] = state
+        }
+    }
+
+    fun get(serverUrl: String): LogoutRecoveryState? = synchronized(byServer) {
+        byServer[normalizeServerScope(serverUrl)]
+    }
+
+    fun clear(serverUrl: String) {
+        synchronized(byServer) {
+            byServer.remove(normalizeServerScope(serverUrl))
+        }
+    }
+}
+
+internal sealed interface StartupRecoveryDecision {
+    data object Normal : StartupRecoveryDecision
+    data object RestoreInMemoryRecovery : StartupRecoveryDecision
+    data class RequireReloginAfterRestart(val marker: PendingRecoveryMarker) : StartupRecoveryDecision
+}
+
+internal fun resolveStartupRecovery(
+    sessions: SessionPersistence,
+    hasLiveRecoveryInMemory: Boolean,
+): StartupRecoveryDecision {
+    if (hasLiveRecoveryInMemory) {
+        return StartupRecoveryDecision.RestoreInMemoryRecovery
+    }
+    val marker = sessions.readPendingRecovery() ?: return StartupRecoveryDecision.Normal
+    return StartupRecoveryDecision.RequireReloginAfterRestart(marker)
+}
+
 internal interface SessionPersistence {
     suspend fun read(): String?
     suspend fun save(token: String)
@@ -33,6 +160,9 @@ internal interface SessionPersistence {
     fun readRecentAccounts(): List<RecentAccountEntry>
     fun recordRecentAccount(email: String, displayName: String)
     fun removeRecentAccount(email: String)
+    fun readPendingRecovery(): PendingRecoveryMarker? = null
+    fun savePendingRecovery(marker: PendingRecoveryMarker) {}
+    fun clearPendingRecovery() {}
 }
 
 internal fun normalizeServerScope(serverUrl: String): String =
@@ -334,10 +464,27 @@ internal suspend fun executeAccountSwitch(
         return AccountSwitchOutcome.SameAccount("正在使用此账号")
     }
 
+    val handoffMarker = PendingRecoveryMarker.SwitchHandoff(
+        oldAccountName = currentAccount.displayName,
+        oldAccountMaskedEmail = maskEmailAddress(currentAccount.email),
+        targetAccountId = accountB.id,
+        targetAccountName = accountB.displayName,
+        targetAccountMaskedEmail = maskEmailAddress(accountB.email),
+        errorMessage = "",
+    )
+    try {
+        sessions.savePendingRecovery(handoffMarker)
+    } catch (failure: Exception) {
+        if (failure is CancellationException) throw failure
+        bestEffortLogout(gateway, tokenB)
+        return AccountSwitchOutcome.SaveTargetFailed("无法在本机记录账号切换状态，已保留当前账号。")
+    }
+
     try {
         sessions.save(tokenB)
     } catch (failure: Exception) {
         if (failure is CancellationException) throw failure
+        safeClearPendingRecovery(sessions)
         bestEffortLogout(gateway, tokenB)
         return AccountSwitchOutcome.SaveTargetFailed("无法在本机保存目标账号登录状态，已保留当前账号。")
     }
@@ -346,6 +493,7 @@ internal suspend fun executeAccountSwitch(
         gateway.logout(currentToken)
     } catch (failure: CareerPilotApiException) {
         if (failure.status != 401) {
+            safeSavePendingRecovery(sessions, handoffMarker.copy(errorMessage = failure.message))
             return AccountSwitchOutcome.OldLogoutNetworkPaused(
                 oldToken = currentToken,
                 oldAccount = currentAccount,
@@ -356,6 +504,7 @@ internal suspend fun executeAccountSwitch(
         }
     }
 
+    safeClearPendingRecovery(sessions)
     safeRecordRecentAccount(sessions, accountB.email, accountB.displayName)
     return AccountSwitchOutcome.Switched(tokenB, accountB)
 }
@@ -370,15 +519,24 @@ internal suspend fun executeLogout(
     gateway: AccountGateway,
     sessions: SessionPersistence,
     token: String,
+    account: LearnerAccount? = null,
 ): LogoutOutcome {
     try {
         gateway.logout(token)
     } catch (failure: CareerPilotApiException) {
         if (failure.status != 401) {
+            safeSavePendingRecovery(
+                sessions,
+                PendingRecoveryMarker.ActiveLogout(
+                    accountName = account?.displayName ?: "当前账号",
+                    accountMaskedEmail = account?.email?.let(::maskEmailAddress).orEmpty(),
+                    errorMessage = failure.message,
+                ),
+            )
             return LogoutOutcome.NetworkPaused(failure.message)
         }
     }
-    return when (val cleared = executeLocalOnlyLogout(sessions)) {
+    return when (executeLocalOnlyLogout(sessions)) {
         LocalOnlyLogoutOutcome.Cleared -> LogoutOutcome.LoggedOut
         is LocalOnlyLogoutOutcome.LocalCleanupFailed ->
             LogoutOutcome.LocalCleanupFailed("服务端会话已结束，但无法清理本机登录状态，请重试清理。")
@@ -394,6 +552,7 @@ internal suspend fun executeLocalOnlyLogout(
     sessions: SessionPersistence,
 ): LocalOnlyLogoutOutcome = try {
     sessions.clear()
+    safeClearPendingRecovery(sessions)
     LocalOnlyLogoutOutcome.Cleared
 } catch (failure: Exception) {
     if (failure is CancellationException) throw failure
@@ -402,6 +561,7 @@ internal suspend fun executeLocalOnlyLogout(
 
 private suspend fun clearLocalTokenSafely(sessions: SessionPersistence): Boolean = try {
     sessions.clear()
+    safeClearPendingRecovery(sessions)
     true
 } catch (failure: Exception) {
     if (failure is CancellationException) throw failure
@@ -423,6 +583,23 @@ private fun safeRecordRecentAccount(
 ) {
     try {
         sessions.recordRecentAccount(email, displayName)
+    } catch (_: Exception) {
+    }
+}
+
+private fun safeSavePendingRecovery(
+    sessions: SessionPersistence,
+    marker: PendingRecoveryMarker,
+) {
+    try {
+        sessions.savePendingRecovery(marker)
+    } catch (_: Exception) {
+    }
+}
+
+private fun safeClearPendingRecovery(sessions: SessionPersistence) {
+    try {
+        sessions.clearPendingRecovery()
     } catch (_: Exception) {
     }
 }

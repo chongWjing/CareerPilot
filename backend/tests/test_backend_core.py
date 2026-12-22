@@ -19,7 +19,7 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app import admin_api, learner_api
+from app import admin_api, learner_api, plan_api, runs_api
 from app.admin_api import router as admin_router
 from app.config import load_settings
 from app.database import engine
@@ -667,8 +667,8 @@ def test_full_learner_and_admin_lifecycle(tmp_path: Path, monkeypatch) -> None:
                         role_id="ai-product-manager",
                         task_id=active_task.id,
                         start_key=uuid4(),
-                        status="running",
-                        stage="reviewing",
+                        status="failed",
+                        stage="failed",
                         rework_count=1,
                         result_summary={"note": "待复核"},
                         created_at=now,
@@ -4146,6 +4146,372 @@ def test_account_nickname_and_password_rotation() -> None:
         # Old password rejected, new password accepted
         assert client.post("/api/v1/auth/login", json={"email": email_named, "password": old_pwd}).status_code == 401
         assert client.post("/api/v1/auth/login", json={"email": email_named, "password": new_pwd}).status_code == 200
+    finally:
+        with Session(engine) as session:
+            session.execute(delete(User).where(User.email.in_(created_emails)))
+            session.commit()
+
+
+def test_cp66_run_review_guard_and_rejected_sse_stream() -> None:
+    learner_api.attempts_by_client.clear()
+    learner_api.attempt_count = 0
+    learner_api.window_ends = 0.0
+    app = FastAPI()
+    app.include_router(learner_router)
+    app.include_router(admin_api.router)
+    app.include_router(runs_api.router)
+    client = TestClient(app)
+
+    tag = uuid4().hex[:8]
+    learner_email = f"cp66-learner-{tag}@example.com"
+    admin_email = f"cp66-admin-{tag}@example.com"
+    pwd = "StrongCp66Password123!"
+    role_id = "ai-product-manager"
+    skill_id = "ai-pm-requirements-discovery"
+    created_emails = [learner_email, admin_email]
+
+    try:
+        reg = client.post("/api/v1/auth/register", json={"email": learner_email, "password": pwd})
+        assert reg.status_code == 201, reg.text
+        learner_headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+        me = client.get("/api/v1/me/account", headers=learner_headers)
+        learner_id = UUID(me.json()["id"])
+
+        with Session(engine) as session:
+            admin_user = User(
+                id=uuid4(),
+                email=admin_email,
+                password_hash=learner_api.passwords.hash(pwd),
+                account_role="admin",
+            )
+            session.add(admin_user)
+            now = datetime.now(UTC)
+            plan = TrainingPlan(
+                id=uuid4(),
+                user_id=learner_id,
+                role_id=role_id,
+                version=1,
+                daily_minutes=45,
+                active=True,
+                replan_reason="cp66",
+                created_at=now,
+            )
+            session.add(plan)
+            session.flush()
+            task = TrainingTask(
+                id=uuid4(),
+                plan_id=plan.id,
+                day=1,
+                skill_id=skill_id,
+                task_type="study",
+                title="CP-66 讲义任务",
+                activity="阅读讲义",
+                minutes=20,
+                difficulty="basic",
+                source_path=None,
+                status="pending",
+                completed_at=None,
+            )
+            session.add(task)
+            session.flush()
+
+            run_no_res = AgentRun(
+                id=uuid4(),
+                user_id=learner_id,
+                role_id=role_id,
+                task_id=task.id,
+                retry_of_run_id=None,
+                start_key=uuid4(),
+                status="failed",
+                stage="failed",
+                rework_count=0,
+                result_summary={},
+                error_message="无产物",
+                created_at=now,
+                updated_at=now,
+            )
+            run_with_res_id = uuid4()
+            resource_id = uuid4()
+            run_with_res = AgentRun(
+                id=run_with_res_id,
+                user_id=learner_id,
+                role_id=role_id,
+                task_id=task.id,
+                retry_of_run_id=None,
+                start_key=uuid4(),
+                status="published",
+                stage="published",
+                rework_count=0,
+                result_summary={"resource_id": str(resource_id), "published": True},
+                error_message=None,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add_all([run_no_res, run_with_res])
+            session.flush()
+            session.add(
+                LearningResource(
+                    id=resource_id,
+                    run_id=run_with_res_id,
+                    user_id=learner_id,
+                    role_id=role_id,
+                    skill_id=skill_id,
+                    task_id=task.id,
+                    title="CP-66 生成讲义",
+                    lecture_markdown="# 内容",
+                    case_guide_markdown="",
+                    exercise_json={"questions": []},
+                    review_report={"passed": True},
+                    published=True,
+                    manual_review_note=None,
+                    created_at=now,
+                )
+            )
+            session.add_all(
+                [
+                    AgentEvent(
+                        run_id=run_with_res_id,
+                        seq=1,
+                        kind="decision",
+                        stage="arbitrating",
+                        data={"run_id": str(run_with_res_id), "seq": 1, "status": "running", "stage": "arbitrating", "message": "仲裁中"},
+                        created_at=now,
+                    ),
+                    AgentEvent(
+                        run_id=run_with_res_id,
+                        seq=2,
+                        kind="done",
+                        stage="published",
+                        data={"run_id": str(run_with_res_id), "seq": 2, "status": "published", "stage": "published", "resource_id": str(resource_id)},
+                        created_at=now,
+                    ),
+                ]
+            )
+            session.commit()
+            run_no_res_id = run_no_res.id
+            task_id = task.id
+
+        admin_login = client.post("/api/v1/admin/auth/login", json={"email": admin_email, "password": pwd})
+        assert admin_login.status_code == 200, admin_login.text
+        admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+
+        bad_approve = client.post(
+            f"/api/v1/admin/runs/{run_no_res_id}/review",
+            headers=admin_headers,
+            json={"action": "approve", "note": "不应发布"},
+        )
+        assert bad_approve.status_code == 409, bad_approve.text
+        assert bad_approve.json()["detail"]["code"] == "run_resource_missing"
+
+        assert client.get(f"/api/v1/resources/{resource_id}", headers=learner_headers).status_code == 200
+
+        rejected = client.post(
+            f"/api/v1/admin/runs/{run_with_res_id}/review",
+            headers=admin_headers,
+            json={"action": "reject", "note": "证据不足需重新生成"},
+        )
+        assert rejected.status_code == 200, rejected.text
+        assert rejected.json()["run"]["status"] == "rejected"
+        assert rejected.json()["resource"]["published"] is False
+
+        learner_run = client.get(f"/api/v1/runs/{run_with_res_id}", headers=learner_headers)
+        assert learner_run.status_code == 200, learner_run.text
+        assert learner_run.json()["status"] == "rejected"
+        assert learner_run.json()["resource_id"] is None
+        assert "resource_id" not in (learner_run.json().get("result_summary") or {})
+        assert client.get(f"/api/v1/resources/{resource_id}", headers=learner_headers).status_code == 409
+
+        with client.stream(
+            "GET",
+            f"/api/v1/runs/{run_with_res_id}/events",
+            headers={**learner_headers, "Last-Event-ID": "0"},
+        ) as stream_resp:
+            assert stream_resp.status_code == 200
+            raw_sse = "".join(stream_resp.iter_text())
+        assert "id: 1" in raw_sse and "id: 2" in raw_sse and "id: 3" in raw_sse
+        assert '"status": "rejected"' in raw_sse
+        assert "证据不足需重新生成" in raw_sse
+
+        with client.stream(
+            "GET",
+            f"/api/v1/runs/{run_with_res_id}/events",
+            headers={**learner_headers, "Last-Event-ID": "2"},
+        ) as tail_resp:
+            assert tail_resp.status_code == 200
+            tail_sse = "".join(tail_resp.iter_text())
+        assert "id: 3" in tail_sse and "id: 2" not in tail_sse
+
+        at_head = client.get(
+            f"/api/v1/runs/{run_with_res_id}/events",
+            headers={**learner_headers, "Last-Event-ID": "3"},
+        )
+        assert at_head.status_code == 204
+
+        retry_resp = client.post(
+            f"/api/v1/tasks/{task_id}/runs",
+            headers={**learner_headers, "Idempotency-Key": str(uuid4())},
+            json={"retry_of_run_id": str(run_with_res_id)},
+        )
+        assert retry_resp.status_code == 202, retry_resp.text
+        retry_detail = client.get(f"/api/v1/runs/{retry_resp.json()['run_id']}", headers=learner_headers)
+        assert retry_detail.json()["retry_of_run_id"] == str(run_with_res_id)
+    finally:
+        with Session(engine) as session:
+            session.execute(delete(User).where(User.email.in_(created_emails)))
+            session.commit()
+
+
+def test_cp65_next_round_plan_idempotency_and_old_case_review() -> None:
+    learner_api.attempts_by_client.clear()
+    learner_api.attempt_count = 0
+    learner_api.window_ends = 0.0
+    app = FastAPI()
+    app.include_router(learner_router)
+    app.include_router(plan_api.router)
+    app.include_router(admin_api.router)
+    client = TestClient(app)
+
+    tag = uuid4().hex[:8]
+    learner_email = f"cp65-learner-{tag}@example.com"
+    admin_email = f"cp65-admin-{tag}@example.com"
+    pwd = "StrongCp65Password123!"
+    role_id = "ai-product-manager"
+    skill_id = "ai-pm-requirements-discovery"
+    created_emails = [learner_email, admin_email]
+
+    try:
+        reg = client.post("/api/v1/auth/register", json={"email": learner_email, "password": pwd})
+        assert reg.status_code == 201, reg.text
+        headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+        me = client.get("/api/v1/me/account", headers=headers)
+        learner_id = UUID(me.json()["id"])
+
+        prof = client.put(
+            "/api/v1/me/profile",
+            headers=headers,
+            json={"role_id": role_id, "level": "beginner", "goal": "CP-65 续练测试", "daily_minutes": 45, "preferences": ""},
+        )
+        assert prof.status_code == 200, prof.text
+
+        with Session(engine) as session:
+            session.add(
+                User(
+                    id=uuid4(),
+                    email=admin_email,
+                    password_hash=learner_api.passwords.hash(pwd),
+                    account_role="admin",
+                )
+            )
+            now = datetime.now(UTC)
+            plan = plan_api.recalculate_plan(
+                session,
+                user_id=learner_id,
+                role_id=role_id,
+                daily_minutes=45,
+                reason="第 1 轮初始计划",
+            )
+            old_case = DiagnosticAttempt(
+                id=uuid4(),
+                user_id=learner_id,
+                role_id=role_id,
+                kind="practical_case",
+                task_id=None,
+                start_key=uuid4(),
+                questions=[{"id": "case-cp65", "skill_id": skill_id, "prompt": "案例题", "rubric": [{"criterion": "拆解", "max_score": 10, "guidance": ""}]}],
+                submit_key=uuid4(),
+                answers={"case-cp65": "作答内容"},
+                result={
+                    "skill_id": skill_id,
+                    "skill_name": "场景与需求拆解",
+                    "total_score": 6,
+                    "max_score": 10,
+                    "grading_mode": "rule_pending_review",
+                    "mastery_pending": True,
+                    "daily_minutes_at_submission": 45,
+                    "rubric_breakdown": [{"criterion": "拆解", "score": 6, "max_score": 10, "comment": "初评"}],
+                },
+                submitted_at=now,
+            )
+            session.add(old_case)
+            session.commit()
+            round1_id = str(plan.id)
+            old_case_id = str(old_case.id)
+
+        blocked = client.post(
+            "/api/v1/plans/next-round",
+            headers={**headers, "Idempotency-Key": str(uuid4())},
+            json={"daily_minutes": 45},
+        )
+        assert blocked.status_code == 409, blocked.text
+        assert blocked.json()["detail"]["code"] == "current_round_has_pending_tasks"
+
+        def _finish_current(mode: str) -> None:
+            cur = client.get("/api/v1/plans/current", headers=headers).json()["plan"]
+            for idx, task in enumerate(cur["tasks"]):
+                if task["status"] != "pending":
+                    continue
+                target_status = mode if mode in ("completed", "skipped") else ("completed" if idx % 2 == 0 else "skipped")
+                res = client.patch(f"/api/v1/tasks/{task['id']}", headers=headers, json={"status": target_status})
+                assert res.status_code == 200, res.text
+
+        expected_version = 1
+        last_round_id = round1_id
+        for mode, budget in (
+            ("completed", 45),
+            ("skipped", 45),
+            ("mixed", 45),
+            ("completed", 5),
+            ("skipped", 24),
+        ):
+            _finish_current(mode)
+            idem_key = str(uuid4())
+            reason_text = f"模式 {mode} 预算 {budget} 后开新一轮"
+            r_new = client.post(
+                "/api/v1/plans/next-round",
+                headers={**headers, "Idempotency-Key": idem_key},
+                json={"daily_minutes": budget, "reason": reason_text},
+            )
+            assert r_new.status_code == 200, r_new.text
+            new_plan = r_new.json()["plan"]
+            expected_version += 1
+            assert new_plan["version"] == expected_version
+            assert new_plan["daily_minutes"] == budget
+            assert new_plan["id"] != last_round_id
+            assert any(t["day"] == 1 and t["status"] == "pending" for t in new_plan["tasks"])
+
+            r_replay = client.post(
+                "/api/v1/plans/next-round",
+                headers={**headers, "Idempotency-Key": idem_key},
+                json={"daily_minutes": budget, "reason": reason_text},
+            )
+            assert r_replay.status_code == 200
+            assert r_replay.json()["plan"]["id"] == new_plan["id"]
+
+            r_conflict = client.post(
+                "/api/v1/plans/next-round",
+                headers={**headers, "Idempotency-Key": idem_key},
+                json={"daily_minutes": 30 if budget != 30 else 45, "reason": "篡改预算"},
+            )
+            assert r_conflict.status_code == 409
+            last_round_id = new_plan["id"]
+
+        admin_login = client.post("/api/v1/admin/auth/login", json={"email": admin_email, "password": pwd})
+        assert admin_login.status_code == 200
+        admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+        reviewed = client.post(
+            f"/api/v1/admin/case-submissions/{old_case_id}/review",
+            headers=admin_headers,
+            json={"scores": [{"score": 9, "feedback": "拆解清晰"}], "note": "复核通过"},
+        )
+        assert reviewed.status_code == 200, reviewed.text
+
+        report = client.get("/api/v1/me/report", headers=headers).json()
+        history = report["plan_history"]
+        assert len(history) == expected_version + 1
+        active_plans = [p for p in history if p["active"]]
+        assert len(active_plans) == 1
+        assert active_plans[0]["version"] == expected_version + 1
+        assert next(p for p in history if p["id"] == round1_id)["active"] is False
     finally:
         with Session(engine) as session:
             session.execute(delete(User).where(User.email.in_(created_emails)))

@@ -46,6 +46,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+private val TERMINAL_RUN_STATUSES = setOf("published", "failed", "interrupted", "rejected")
+
 @Composable
 internal fun RunResourceScreen(
     api: CareerPilotApi,
@@ -90,7 +92,16 @@ internal fun RunResourceScreen(
             .sortedBy { it.seq }
         events = mergedEvents
         lastSeq = maxOf(lastSeq, detail.lastEventId, mergedEvents.maxOfOrNull { it.seq } ?: 0)
-        runDetail = detail.copy(events = mergedEvents, lastEventId = lastSeq)
+        val sanitizedResourceId = if (detail.status == "published") detail.resourceId else null
+        runDetail = detail.copy(
+            resourceId = sanitizedResourceId,
+            events = mergedEvents,
+            lastEventId = lastSeq,
+        )
+        if (detail.status != "published" || sanitizedResourceId == null) {
+            resource = null
+            resourceError = null
+        }
         if (detail.taskId.isNotBlank() && selectedTaskId.isNullOrBlank()) {
             selectedTaskId = detail.taskId
         }
@@ -161,7 +172,7 @@ internal fun RunResourceScreen(
     LaunchedEffect(activeRunId, streamAttempt) {
         if (activeRunId == null) return@LaunchedEffect
         val currentStatus = runDetail?.status
-        if (currentStatus in setOf("published", "failed", "interrupted")) {
+        if (currentStatus in TERMINAL_RUN_STATUSES) {
             streaming = false
             return@LaunchedEffect
         }
@@ -177,13 +188,22 @@ internal fun RunResourceScreen(
                         events = updatedEvents
                         lastSeq = maxOf(lastSeq, ev.seq)
                         val existing = runDetail
+                        val nextStatus = ev.status.ifBlank { existing?.status ?: "running" }
+                        val nextResourceId = when (nextStatus) {
+                            "rejected", "failed", "interrupted" -> null
+                            else -> ev.resourceId ?: existing?.resourceId
+                        }
+                        if (nextStatus in setOf("rejected", "failed", "interrupted")) {
+                            resource = null
+                            resourceError = null
+                        }
                         runDetail = AgentRunDetail(
                             runId = activeRunId,
                             taskId = existing?.taskId ?: selectedTaskId.orEmpty(),
-                            status = ev.status.ifBlank { existing?.status ?: "running" },
+                            status = nextStatus,
                             stage = ev.stage.ifBlank { existing?.stage.orEmpty() },
                             reworkCount = maxOf(ev.reworkCount, existing?.reworkCount ?: 0),
-                            resourceId = ev.resourceId ?: existing?.resourceId,
+                            resourceId = nextResourceId,
                             errorMessage = ev.errorMessage ?: existing?.errorMessage,
                             resultSummaryText = existing?.resultSummaryText,
                             events = updatedEvents,
@@ -198,7 +218,7 @@ internal fun RunResourceScreen(
             }
             runCatching { api.getRun(token, activeRunId) }.onSuccess { snapshot ->
                 mergeRunSnapshot(snapshot)
-                val terminal = snapshot.status in setOf("published", "failed", "interrupted")
+                val terminal = snapshot.status in TERMINAL_RUN_STATUSES
                 if (!reachedTerminal && !terminal) {
                     streamDisconnected = true
                 }
@@ -223,9 +243,14 @@ internal fun RunResourceScreen(
         }
     }
 
-    val activeResourceId = runDetail?.resourceId
-    LaunchedEffect(activeResourceId, resourceAttempt) {
-        if (activeResourceId == null) return@LaunchedEffect
+    val activeResourceId = if (runDetail?.status == "published") runDetail?.resourceId else null
+    LaunchedEffect(activeResourceId, runDetail?.status, resourceAttempt) {
+        if (activeResourceId == null) {
+            resource = null
+            resourceError = null
+            resourceLoading = false
+            return@LaunchedEffect
+        }
         resourceLoading = true
         resourceError = null
         try {
@@ -413,7 +438,7 @@ internal fun RunResourceScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                "运行失败原因：$errMsg",
+                                text = if (detail.status == "rejected") "驳回原因：$errMsg" else "运行失败原因：$errMsg",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = scheme.onErrorContainer,
                                 modifier = Modifier.padding(12.dp),
@@ -443,7 +468,7 @@ internal fun RunResourceScreen(
                             Text("刷新运行快照")
                         }
                         val taskForRetry = selectedTaskId ?: detail?.taskId?.takeIf { it.isNotBlank() }
-                        if (taskForRetry != null && detail?.status in setOf("failed", "interrupted")) {
+                        if (taskForRetry != null && detail?.status in setOf("failed", "interrupted", "rejected")) {
                             Button(
                                 enabled = !busy,
                                 shape = RoundedCornerShape(10.dp),
@@ -466,7 +491,7 @@ internal fun RunResourceScreen(
                         events.forEachIndexed { idx, ev ->
                             val dotColor = when (ev.status) {
                                 "published" -> cp.success
-                                "failed" -> scheme.error
+                                "rejected", "failed" -> scheme.error
                                 "interrupted" -> cp.warning
                                 else -> scheme.primary
                             }
