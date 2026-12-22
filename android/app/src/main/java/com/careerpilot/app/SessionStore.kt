@@ -6,8 +6,6 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
@@ -16,10 +14,33 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal class SessionStore(context: Context, private val server: String) {
-    private val prefs = context.getSharedPreferences("careerpilot_session", Context.MODE_PRIVATE)
+internal class SharedPreferencesPendingStore(
+    context: Context,
+    prefsName: String,
+) : PendingKeyValueStore {
+    private val prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
 
-    suspend fun read(): String? = withContext(Dispatchers.IO) {
+    override fun contains(key: String): Boolean = prefs.contains(key)
+
+    override fun getString(key: String): String? = prefs.getString(key, null)
+
+    override fun putString(key: String, value: String) {
+        prefs.edit().putString(key, value).commit()
+    }
+
+    override fun remove(key: String) {
+        prefs.edit().remove(key).commit()
+    }
+}
+
+internal class SessionStore(context: Context, private val server: String) : SessionPersistence {
+    private val prefs = context.getSharedPreferences("careerpilot_session", Context.MODE_PRIVATE)
+    private val recentStore = RecentAccountStore(
+        storage = SharedPreferencesPendingStore(context, "careerpilot_recent_accounts"),
+        server = server,
+    )
+
+    override suspend fun read(): String? = withContext(Dispatchers.IO) {
         val encoded = prefs.getString(TOKEN, null) ?: return@withContext null
         try {
             val payload = Base64.decode(encoded, Base64.NO_WRAP)
@@ -39,7 +60,7 @@ internal class SessionStore(context: Context, private val server: String) {
         }
     }
 
-    suspend fun save(token: String): Unit = withContext(Dispatchers.IO) {
+    override suspend fun save(token: String): Unit = withContext(Dispatchers.IO) {
         val key = keyStore().getKey(KEY, null) as? SecretKey ?: createKey()
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key)
@@ -50,44 +71,17 @@ internal class SessionStore(context: Context, private val server: String) {
         if (!prefs.edit().putString(TOKEN, encoded).commit()) throw IOException("Cannot save session")
     }
 
-    suspend fun clear() = withContext(Dispatchers.IO) { clearStoredToken() }
+    override suspend fun clear() = withContext(Dispatchers.IO) { clearStoredToken() }
 
-    private val recentPrefs = context.getSharedPreferences("careerpilot_recent_accounts", Context.MODE_PRIVATE)
+    override fun readRecentAccounts(): List<RecentAccountEntry> = recentStore.read()
 
-    fun readRecentAccounts(): List<RecentAccountEntry> {
-        val raw = recentPrefs.getString(recentKey(), null) ?: return emptyList()
-        return try {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).mapNotNull { idx ->
-                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
-                val email = obj.optString("email").trim()
-                if (email.isBlank()) return@mapNotNull null
-                val name = obj.optString("display_name").trim().ifBlank { email.substringBefore("@") }
-                RecentAccountEntry(email = email, displayName = name)
-            }.take(MAX_RECENT_ACCOUNTS)
-        } catch (_: Exception) {
-            emptyList()
-        }
+    override fun recordRecentAccount(email: String, displayName: String) {
+        recentStore.record(email, displayName)
     }
 
-    fun recordRecentAccount(email: String, displayName: String) {
-        val normalizedEmail = email.trim().lowercase()
-        if (normalizedEmail.isBlank()) return
-        val normalizedName = displayName.trim().ifBlank { normalizedEmail.substringBefore("@") }
-        val updated = buildList {
-            add(RecentAccountEntry(email = normalizedEmail, displayName = normalizedName))
-            readRecentAccounts()
-                .filterNot { it.email.equals(normalizedEmail, ignoreCase = true) }
-                .forEach { add(it) }
-        }.take(MAX_RECENT_ACCOUNTS)
-        val arr = JSONArray()
-        updated.forEach { entry ->
-            arr.put(JSONObject().put("email", entry.email).put("display_name", entry.displayName))
-        }
-        recentPrefs.edit().putString(recentKey(), arr.toString()).apply()
+    override fun removeRecentAccount(email: String) {
+        recentStore.remove(email)
     }
-
-    private fun recentKey(): String = "recent_$server"
 
     private fun clearStoredToken() {
         if (!prefs.edit().remove(TOKEN).commit()) throw IOException("Cannot clear session")
@@ -113,6 +107,5 @@ internal class SessionStore(context: Context, private val server: String) {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val IV_BYTES = 12
         const val TAG_BYTES = 16
-        const val MAX_RECENT_ACCOUNTS = 4
     }
 }

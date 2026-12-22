@@ -1,7 +1,7 @@
 package com.careerpilot.app
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,14 +10,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -32,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,14 +45,31 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+private sealed interface LearningDataState {
+    data object Loading : LearningDataState
+    data class Failed(val message: String) : LearningDataState
+    data class OnboardingRequired(val roles: List<RoleSummary>) : LearningDataState
+    data class Ready(val profile: LearningProfile, val roles: List<RoleSummary>) : LearningDataState
+}
+
+private sealed interface LogoutRecoveryState {
+    data class ActiveLogout(val token: String, val errorMessage: String) : LogoutRecoveryState
+    data class HandoffOldLogout(
+        val oldToken: String,
+        val oldAccount: LearnerAccount,
+        val targetToken: String,
+        val targetAccount: LearnerAccount,
+        val errorMessage: String,
+    ) : LogoutRecoveryState
+}
 
 @Composable
 internal fun AccountScreen() {
@@ -63,40 +82,129 @@ internal fun AccountScreen() {
     var storageAttempt by remember { mutableIntStateOf(0) }
     var token by remember { mutableStateOf<String?>(null) }
     var loadedForToken by remember { mutableStateOf<String?>(null) }
+    var sessionEpoch by remember { mutableLongStateOf(0L) }
     var account by remember { mutableStateOf<LearnerAccount?>(null) }
     var recentAccounts by remember { mutableStateOf(sessions.readRecentAccounts()) }
-    var roles by remember { mutableStateOf<List<RoleSummary>?>(null) }
-    var profile by remember { mutableStateOf<LearningProfile?>(null) }
-    var profileLoaded by remember { mutableStateOf(false) }
-    var requestAttempt by remember { mutableIntStateOf(0) }
+    var learningDataState by remember { mutableStateOf<LearningDataState>(LearningDataState.Loading) }
+    var learningLoadAttempt by remember { mutableIntStateOf(0) }
+    var loadedLearningAttempt by remember { mutableIntStateOf(-1) }
+    var loadedLearningAccountId by remember { mutableStateOf<String?>(null) }
+    var accountLoadAttempt by remember { mutableIntStateOf(0) }
+
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var authNotice by remember { mutableStateOf<String?>(null) }
-    var onboardingCatalog by rememberSaveable { mutableStateOf(false) }
+    var overlayBanner by remember { mutableStateOf<String?>(null) }
 
-    suspend fun discardSession(message: String?, isNotice: Boolean = false) {
-        try {
-            sessions.clear()
-            if (isNotice) {
-                error = null
-                authNotice = message
-            } else {
-                authNotice = null
-                error = message
-            }
-        } catch (failure: Exception) {
-            if (failure is CancellationException) throw failure
-            authNotice = null
-            error = "会话已结束，但无法清理本机登录记录"
-        }
-        recentAccounts = sessions.readRecentAccounts()
-        token = null
+    var onboardingCatalog by rememberSaveable { mutableStateOf(false) }
+    var showOnboardingAccountManager by rememberSaveable { mutableStateOf(false) }
+    var onboardingDraft by remember { mutableStateOf<ProfileDraft?>(null) }
+    var onboardingDirty by remember { mutableStateOf(false) }
+
+    var showSwitchAccount by remember { mutableStateOf(false) }
+    var showOverlayNicknameDialog by remember { mutableStateOf(false) }
+    var showOverlayPasswordDialog by remember { mutableStateOf(false) }
+    var showOverlayLogoutDialog by remember { mutableStateOf(false) }
+    var pendingUnsavedAction by remember { mutableStateOf<String?>(null) } // "switch" or "logout"
+
+    var logoutRecovery by remember { mutableStateOf<LogoutRecoveryState?>(null) }
+    var localCleanupLockMessage by remember { mutableStateOf<String?>(null) }
+
+    fun resetAccountUiMemory() {
         loadedForToken = null
         account = null
-        roles = null
-        profile = null
-        profileLoaded = false
+        learningDataState = LearningDataState.Loading
+        loadedLearningAttempt = -1
+        loadedLearningAccountId = null
         onboardingCatalog = false
+        showOnboardingAccountManager = false
+        onboardingDraft = null
+        onboardingDirty = false
+        showSwitchAccount = false
+        showOverlayNicknameDialog = false
+        showOverlayPasswordDialog = false
+        showOverlayLogoutDialog = false
+        pendingUnsavedAction = null
+        overlayBanner = null
+        logoutRecovery = null
+    }
+
+    suspend fun discardSession(
+        message: String?,
+        isNotice: Boolean = false,
+        knownCleanupFailed: Boolean = false,
+    ) {
+        sessionEpoch += 1L
+        val cleanupFailed = if (knownCleanupFailed) {
+            true
+        } else {
+            try {
+                sessions.clear()
+                false
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                true
+            }
+        }
+        resetAccountUiMemory()
+        token = null
+        recentAccounts = sessions.readRecentAccounts()
+        if (cleanupFailed) {
+            authNotice = null
+            error = null
+            localCleanupLockMessage = if (!message.isNullOrBlank()) {
+                "$message（同时无法清理本机登录状态，请重试清理）"
+            } else {
+                "会话已结束，但无法清理本机登录状态，请重试清理。"
+            }
+            return
+        }
+        localCleanupLockMessage = null
+        if (isNotice) {
+            error = null
+            authNotice = message
+        } else {
+            authNotice = null
+            error = message
+        }
+    }
+
+    fun applyAccountSwitchSuccess(newToken: String, newAccount: LearnerAccount) {
+        sessionEpoch += 1L
+        resetAccountUiMemory()
+        error = null
+        authNotice = null
+        recentAccounts = sessions.readRecentAccounts()
+        account = newAccount
+        loadedForToken = newToken
+        token = newToken
+        learningDataState = LearningDataState.Loading
+        learningLoadAttempt += 1
+    }
+
+    fun triggerSafeLogout(activeTok: String) {
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                when (val outcome = executeLogout(api, sessions, activeTok)) {
+                    LogoutOutcome.LoggedOut -> {
+                        showOverlayLogoutDialog = false
+                        discardSession(null)
+                    }
+                    is LogoutOutcome.NetworkPaused -> {
+                        showOverlayLogoutDialog = false
+                        logoutRecovery = LogoutRecoveryState.ActiveLogout(activeTok, outcome.message)
+                    }
+                    is LogoutOutcome.LocalCleanupFailed -> {
+                        showOverlayLogoutDialog = false
+                        discardSession(outcome.message, knownCleanupFailed = true)
+                    }
+                }
+            } finally {
+                busy = false
+            }
+        }
     }
 
     LaunchedEffect(storageAttempt) {
@@ -110,63 +218,317 @@ internal fun AccountScreen() {
     }
 
     val activeToken = token
-    LaunchedEffect(activeToken, requestAttempt) {
+    LaunchedEffect(activeToken, accountLoadAttempt, learningLoadAttempt, sessionEpoch) {
         if (activeToken == null) return@LaunchedEffect
-        if (activeToken == loadedForToken && profileLoaded && account != null && roles != null) {
+        val launchedEpoch = sessionEpoch
+        val currentAcc = if (activeToken == loadedForToken && account != null) {
+            account!!
+        } else {
+            learningDataState = LearningDataState.Loading
+            error = null
+            try {
+                val loadedAccount = api.account(activeToken)
+                if (sessionEpoch != launchedEpoch) return@LaunchedEffect
+                account = loadedAccount
+                loadedForToken = activeToken
+                sessions.recordRecentAccount(loadedAccount.email, loadedAccount.displayName)
+                recentAccounts = sessions.readRecentAccounts()
+                loadedAccount
+            } catch (failure: CareerPilotApiException) {
+                if (sessionEpoch != launchedEpoch) return@LaunchedEffect
+                if (failure.status == 401) {
+                    discardSession("登录已过期，请重新登录")
+                } else {
+                    error = failure.message
+                }
+                return@LaunchedEffect
+            }
+        }
+
+        val alreadyLoadedForAccount = loadedLearningAccountId == currentAcc.id &&
+            loadedLearningAttempt == learningLoadAttempt &&
+            (learningDataState is LearningDataState.Ready || learningDataState is LearningDataState.OnboardingRequired)
+        if (alreadyLoadedForAccount) {
             return@LaunchedEffect
         }
-        profileLoaded = false
-        error = null
+
+        learningDataState = LearningDataState.Loading
         try {
-            val loadedAccount = api.account(activeToken)
             val loadedProfile = api.profile(activeToken)
             val loadedRoles = api.roles(activeToken)
-            account = loadedAccount
-            sessions.recordRecentAccount(loadedAccount.email, loadedAccount.displayName)
-            recentAccounts = sessions.readRecentAccounts()
-            profile = loadedProfile
-            roles = loadedRoles
-            loadedForToken = activeToken
-            profileLoaded = true
+            if (sessionEpoch != launchedEpoch) return@LaunchedEffect
+            loadedLearningAccountId = currentAcc.id
+            loadedLearningAttempt = learningLoadAttempt
+            learningDataState = if (loadedProfile == null) {
+                LearningDataState.OnboardingRequired(loadedRoles)
+            } else {
+                LearningDataState.Ready(loadedProfile, loadedRoles)
+            }
         } catch (failure: CareerPilotApiException) {
-            if (failure.status == 401) discardSession(failure.message) else error = failure.message
+            if (sessionEpoch != launchedEpoch) return@LaunchedEffect
+            if (failure.status == 401) {
+                discardSession("登录已过期，请重新登录")
+            } else {
+                learningDataState = LearningDataState.Failed(failure.message)
+            }
         }
     }
 
-    val availableRoles = roles
-    val activeProfile = profile
+    // Priority 1: Local cleanup lock screen (EX-03)
+    val cleanupLock = localCleanupLockMessage
+    if (cleanupLock != null) {
+        LocalCleanupLockScreen(
+            message = cleanupLock,
+            busy = busy,
+            onRetryCleanup = {
+                busy = true
+                scope.launch {
+                    try {
+                        when (val outcome = executeLocalOnlyLogout(sessions)) {
+                            LocalOnlyLogoutOutcome.Cleared -> {
+                                localCleanupLockMessage = null
+                                error = null
+                                authNotice = "已清理本机登录状态，请重新登录。"
+                            }
+                            is LocalOnlyLogoutOutcome.LocalCleanupFailed -> {
+                                localCleanupLockMessage = outcome.message
+                            }
+                        }
+                    } finally {
+                        busy = false
+                    }
+                }
+            },
+        )
+        return
+    }
+
+    // Priority 2: Logout recovery screen (EX-03)
+    val recovery = logoutRecovery
+    if (recovery != null) {
+        when (recovery) {
+            is LogoutRecoveryState.ActiveLogout -> {
+                LogoutRecoveryScreen(
+                    title = "暂未能确认服务端退出",
+                    description = "网络异常导致无法确认当前会话是否已在服务端退出。你可以重试退出，或选择仅退出本机。",
+                    errorMessage = recovery.errorMessage,
+                    busy = busy,
+                    onRetryLogout = { triggerSafeLogout(recovery.token) },
+                    onLocalOnlyLogout = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                when (val cleared = executeLocalOnlyLogout(sessions)) {
+                                    LocalOnlyLogoutOutcome.Cleared -> {
+                                        discardSession(
+                                            message = "已仅退出本机。网络恢复前，原设备会话在服务端可能仍保持有效。",
+                                            isNotice = true,
+                                        )
+                                    }
+                                    is LocalOnlyLogoutOutcome.LocalCleanupFailed -> {
+                                        discardSession(cleared.message, knownCleanupFailed = true)
+                                    }
+                                }
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                )
+            }
+            is LogoutRecoveryState.HandoffOldLogout -> {
+                LogoutRecoveryScreen(
+                    title = "账号切换待完成",
+                    description = "目标账号「${recovery.targetAccount.displayName}」已在本机验证并保存，但网络异常导致暂未能退出原账号「${recovery.oldAccount.displayName}」的服务端会话。",
+                    errorMessage = recovery.errorMessage,
+                    busy = busy,
+                    onRetryLogout = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                try {
+                                    api.logout(recovery.oldToken)
+                                    sessions.recordRecentAccount(
+                                        recovery.targetAccount.email,
+                                        recovery.targetAccount.displayName,
+                                    )
+                                    applyAccountSwitchSuccess(recovery.targetToken, recovery.targetAccount)
+                                } catch (failure: CareerPilotApiException) {
+                                    if (failure.status == 401) {
+                                        sessions.recordRecentAccount(
+                                            recovery.targetAccount.email,
+                                            recovery.targetAccount.displayName,
+                                        )
+                                        applyAccountSwitchSuccess(recovery.targetToken, recovery.targetAccount)
+                                    } else {
+                                        logoutRecovery = recovery.copy(errorMessage = failure.message)
+                                    }
+                                }
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                    onLocalOnlyLogout = {
+                        sessions.recordRecentAccount(
+                            recovery.targetAccount.email,
+                            recovery.targetAccount.displayName,
+                        )
+                        applyAccountSwitchSuccess(recovery.targetToken, recovery.targetAccount)
+                        overlayBanner = "已切换账号（仅结束原账号本机状态，其服务端会话可能仍有效）。"
+                    },
+                )
+            }
+        }
+        return
+    }
+
     val activeAccount = account
-    if (activeToken != null && profileLoaded && activeAccount != null && availableRoles != null && activeProfile != null) {
-        key(activeAccount.id) {
+
+    // Priority 3: Safe Switch Account screen (hides Account A business content per BR-02)
+    if (activeToken != null && activeAccount != null && showSwitchAccount) {
+        SwitchAccountScreen(
+            api = api,
+            sessions = sessions,
+            currentToken = activeToken,
+            currentAccount = activeAccount,
+            recentAccounts = recentAccounts,
+            onRemoveRecentAccount = { entry ->
+                sessions.removeRecentAccount(entry.email)
+                recentAccounts = sessions.readRecentAccounts()
+            },
+            onSwitched = { newToken, newAccount ->
+                applyAccountSwitchSuccess(newToken, newAccount)
+            },
+            onHandoffLogoutPaused = { paused ->
+                showSwitchAccount = false
+                logoutRecovery = LogoutRecoveryState.HandoffOldLogout(
+                    oldToken = paused.oldToken,
+                    oldAccount = paused.oldAccount,
+                    targetToken = paused.targetToken,
+                    targetAccount = paused.targetAccount,
+                    errorMessage = paused.message,
+                )
+            },
+            onCancel = { showSwitchAccount = false },
+        )
+        return
+    }
+
+    // Priority 4: Main App (Ready)
+    val currentLearning = learningDataState
+    if (activeToken != null && activeAccount != null && currentLearning is LearningDataState.Ready) {
+        key(activeAccount.id, sessionEpoch) {
             AppScaffold(
                 api = api,
+                sessions = sessions,
                 token = activeToken,
                 account = activeAccount,
-                roles = availableRoles,
-                profile = activeProfile,
+                roles = currentLearning.roles,
+                profile = currentLearning.profile,
                 onAccountUpdated = { updated ->
                     account = updated
                     sessions.recordRecentAccount(updated.email, updated.displayName)
                     recentAccounts = sessions.readRecentAccounts()
                 },
                 onTokenRotated = { newToken ->
-                    sessions.save(newToken)
                     loadedForToken = newToken
                     token = newToken
                 },
-                onProfileUpdated = { profile = it },
-                onRolesUpdated = { roles = it },
-                onLogout = { discardSession(null) },
-                onSwitchAccount = {
-                    discardSession("已退出当前账号，请选择或输入其他账号登录。", isNotice = true)
+                onPasswordRecoveryToLogin = { message, cleanupFailed ->
+                    discardSession(message, isNotice = !cleanupFailed, knownCleanupFailed = cleanupFailed)
                 },
-                onUnauthorized = ::discardSession,
+                onProfileUpdated = { updatedProfile ->
+                    val latestRoles = (learningDataState as? LearningDataState.Ready)?.roles ?: currentLearning.roles
+                    learningDataState = LearningDataState.Ready(updatedProfile, latestRoles)
+                },
+                onRolesUpdated = { updatedRoles ->
+                    val latestProfile = (learningDataState as? LearningDataState.Ready)?.profile ?: currentLearning.profile
+                    learningDataState = LearningDataState.Ready(latestProfile, updatedRoles)
+                },
+                onOpenSwitchAccount = { showSwitchAccount = true },
+                onRequestLogout = { triggerSafeLogout(activeToken) },
+                onUnauthorized = { msg -> discardSession(msg) },
             )
         }
         return
     }
 
-    if (activeToken != null && onboardingCatalog && availableRoles != null) {
+    // Priority 5: Onboarding / Failed-state Account Management overlay (preserves onboardingDraft!)
+    if (activeToken != null && activeAccount != null && showOnboardingAccountManager) {
+        BackHandler(enabled = !busy) { showOnboardingAccountManager = false }
+        AppScreenBackdrop {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                ScreenHeader(
+                    title = "管理账号",
+                    subtitle = "可随时编辑昵称、修改密码、切换账号或退出登录",
+                    onBack = { showOnboardingAccountManager = false },
+                    backEnabled = !busy,
+                )
+                overlayBanner?.let { msg ->
+                    SurfaceCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = CpTheme.colors.successContainer,
+                        borderColor = CpTheme.colors.success.copy(alpha = 0.30f),
+                        cornerRadius = 14.dp,
+                    ) {
+                        Text(
+                            msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CpTheme.colors.onSuccessContainer,
+                            modifier = Modifier.padding(14.dp),
+                        )
+                    }
+                }
+                AccountManagementCard(
+                    account = activeAccount,
+                    busy = busy,
+                    subtitle = "尚未完成学习建档",
+                    onEditNickname = {
+                        overlayBanner = null
+                        showOverlayNicknameDialog = true
+                    },
+                    onChangePassword = {
+                        overlayBanner = null
+                        showOverlayPasswordDialog = true
+                    },
+                    onSwitchAccount = {
+                        if (onboardingDirty) {
+                            pendingUnsavedAction = "switch"
+                        } else {
+                            showOnboardingAccountManager = false
+                            showSwitchAccount = true
+                        }
+                    },
+                    onLogout = {
+                        if (onboardingDirty) {
+                            pendingUnsavedAction = "logout"
+                        } else {
+                            showOverlayLogoutDialog = true
+                        }
+                    },
+                )
+                OutlinedButton(
+                    enabled = !busy,
+                    shape = RoundedCornerShape(12.dp),
+                    onClick = { showOnboardingAccountManager = false },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text("返回继续建档")
+                }
+            }
+        }
+    } else if (activeToken != null && onboardingCatalog && currentLearning is LearningDataState.OnboardingRequired) {
         AppScreenBackdrop {
             Column(
                 modifier = Modifier
@@ -176,227 +538,453 @@ internal fun AccountScreen() {
                 RoleCatalogScreen(
                     api = api,
                     token = activeToken,
-                    initialRoleId = availableRoles.firstOrNull { it.id == PRIMARY_ROLE_ID }?.id,
+                    initialRoleId = currentLearning.roles.firstOrNull { it.id == PRIMARY_ROLE_ID }?.id,
                     onBack = { onboardingCatalog = false },
                 )
             }
         }
         return
-    }
-
-    AppScreenBackdrop {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+    } else {
+        AppScreenBackdrop {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                BrandLogoMark(size = 40.dp)
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        "CareerPilot",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        "AI 岗位实战训练平台",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-        if (!api.isConfigured) {
-            ErrorBanner("尚未配置服务地址，请检查构建配置")
-            return@Column
-        }
-
-        when {
-            !sessionLoaded -> {
-                SurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (error == null) {
-                            Text("正在恢复本地登录状态…", style = MaterialTheme.typography.bodyMedium)
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        } else {
-                            Button(
-                                onClick = { error = null; storageAttempt++ },
-                                shape = RoundedCornerShape(12.dp),
-                            ) { Text("重试") }
-                        }
-                    }
-                }
-            }
-
-            activeToken == null -> {
-                val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-                if (!imeVisible) {
-                    AccountEditorialHero(
-                        badgeText = "AI 岗位能力驾驶舱",
-                        headline = "精准诊断短板，实战进阶更快",
-                    )
-                }
-                authNotice?.let { noticeText ->
-                    SurfaceCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        containerColor = CpTheme.colors.subtleSurface,
-                        borderColor = CpTheme.colors.cardBorder,
-                        cornerRadius = 14.dp,
-                    ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    BrandLogoMark(size = 40.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            noticeText,
+                            "CareerPilot",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "AI 岗位实战训练平台",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(14.dp),
                         )
                     }
                 }
-                SurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        SignInForm(
-                            busy = busy,
-                            recentAccounts = recentAccounts,
-                            onModeChange = {
-                                error = null
-                                authNotice = null
+
+                if (!api.isConfigured) {
+                    ErrorBanner("尚未配置服务地址，请检查构建配置")
+                    return@Column
+                }
+
+                when {
+                    !sessionLoaded -> {
+                        SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (error == null) {
+                                    Text("正在恢复本地登录状态…", style = MaterialTheme.typography.bodyMedium)
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                } else {
+                                    Button(
+                                        onClick = { error = null; storageAttempt++ },
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) { Text("重试") }
+                                }
+                            }
+                        }
+                    }
+
+                    activeToken == null -> {
+                        val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                        if (!imeVisible) {
+                            AccountEditorialHero(
+                                badgeText = "AI 岗位能力驾驶舱",
+                                headline = "精准诊断短板，实战进阶更快",
+                            )
+                        }
+                        authNotice?.let { noticeText ->
+                            SurfaceCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                containerColor = CpTheme.colors.subtleSurface,
+                                borderColor = CpTheme.colors.cardBorder,
+                                cornerRadius = 14.dp,
+                            ) {
+                                Text(
+                                    noticeText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp),
+                                )
+                            }
+                        }
+                        SurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                SignInForm(
+                                    busy = busy,
+                                    recentAccounts = recentAccounts,
+                                    onRemoveRecentAccount = { entry ->
+                                        sessions.removeRecentAccount(entry.email)
+                                        recentAccounts = sessions.readRecentAccounts()
+                                    },
+                                    onModeChange = {
+                                        error = null
+                                        authNotice = null
+                                    },
+                                ) { email, password, register, displayName ->
+                                    busy = true
+                                    error = null
+                                    authNotice = null
+                                    val attemptEpoch = sessionEpoch
+                                    scope.launch {
+                                        try {
+                                            val newToken = api.authenticate(email, password, register, displayName)
+                                            sessions.save(newToken)
+                                            if (sessionEpoch == attemptEpoch) {
+                                                token = newToken
+                                                accountLoadAttempt += 1
+                                            }
+                                        } catch (failure: CareerPilotApiException) {
+                                            if (sessionEpoch == attemptEpoch) error = failure.message
+                                        } catch (failure: Exception) {
+                                            if (failure is CancellationException) throw failure
+                                            if (sessionEpoch == attemptEpoch) error = "无法在本机保存登录记录"
+                                        } finally {
+                                            busy = false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        ConnectionCheck(api)
+                    }
+
+                    activeAccount == null -> {
+                        SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text("正在同步账号信息…", style = MaterialTheme.typography.titleMedium)
+                                if (error == null) {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                } else {
+                                    Button(
+                                        enabled = !busy,
+                                        onClick = { error = null; accountLoadAttempt++ },
+                                        shape = RoundedCornerShape(12.dp),
+                                    ) { Text("重新加载") }
+                                }
+                                TextButton(
+                                    enabled = !busy,
+                                    onClick = { triggerSafeLogout(activeToken) },
+                                ) { Text("退出登录") }
+                            }
+                        }
+                    }
+
+                    currentLearning is LearningDataState.Loading -> {
+                        CompactAccountStrip(
+                            account = activeAccount,
+                            onManageAccount = {
+                                overlayBanner = null
+                                showOnboardingAccountManager = true
                             },
-                        ) { email, password, register, displayName ->
-                            busy = true
-                            error = null
-                            authNotice = null
-                            scope.launch {
-                                try {
-                                    val newToken = api.authenticate(email, password, register, displayName)
-                                    sessions.save(newToken)
-                                    token = newToken
-                                } catch (failure: CareerPilotApiException) {
-                                    error = failure.message
-                                } catch (failure: Exception) {
-                                    if (failure is CancellationException) throw failure
-                                    error = "无法在本机保存登录记录"
-                                } finally {
-                                    busy = false
-                                }
+                        )
+                        SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text("正在加载学习资料…", style = MaterialTheme.typography.titleMedium)
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                             }
                         }
                     }
-                }
-                ConnectionCheck(api)
-            }
 
-            !profileLoaded || availableRoles == null -> {
-                SurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text("正在同步账号信息…", style = MaterialTheme.typography.titleMedium)
-                        if (error == null) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        } else {
-                            Button(
-                                enabled = !busy,
-                                onClick = { error = null; requestAttempt++ },
-                                shape = RoundedCornerShape(12.dp),
-                            ) { Text("重新加载") }
+                    currentLearning is LearningDataState.Failed -> {
+                        overlayBanner?.let { msg ->
+                            SurfaceCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                containerColor = CpTheme.colors.successContainer,
+                                borderColor = CpTheme.colors.success.copy(alpha = 0.30f),
+                                cornerRadius = 14.dp,
+                            ) {
+                                Text(
+                                    msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CpTheme.colors.onSuccessContainer,
+                                    modifier = Modifier.padding(14.dp),
+                                )
+                            }
                         }
-                        TextButton(
-                            enabled = !busy,
-                            onClick = { scope.launch { discardSession(null) } },
-                        ) { Text("切换账号") }
-                    }
-                }
-            }
-
-            else -> {
-                AccountEditorialHero(
-                    badgeText = "个性化训练配置",
-                    headline = "定制七天岗位实战路径",
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "建立学习画像",
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        "选择目标岗位与每日投入时间后，即可开启诊断、实战训练与 AI 助教。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                SurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
-                    Column(modifier = Modifier.padding(18.dp)) {
-                        ProfileForm(
-                            roles = availableRoles,
-                            profile = null,
+                        AccountManagementCard(
+                            account = activeAccount,
                             busy = busy,
-                            submitLabel = "保存画像并开始训练",
-                            onEdit = { error = null },
-                        ) { updated ->
-                            busy = true
-                            error = null
-                            scope.launch {
-                                try {
-                                    profile = api.saveProfile(activeToken, updated)
-                                } catch (failure: CareerPilotApiException) {
-                                    if (failure.status == 401) discardSession(failure.message) else error = failure.message
-                                } finally {
-                                    busy = false
+                            subtitle = "学习数据加载异常",
+                            onEditNickname = {
+                                overlayBanner = null
+                                showOverlayNicknameDialog = true
+                            },
+                            onChangePassword = {
+                                overlayBanner = null
+                                showOverlayPasswordDialog = true
+                            },
+                            onSwitchAccount = { showSwitchAccount = true },
+                            onLogout = { showOverlayLogoutDialog = true },
+                        )
+                        SurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    "学习数据加载失败",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    currentLearning.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                Button(
+                                    enabled = !busy,
+                                    shape = RoundedCornerShape(12.dp),
+                                    onClick = { learningLoadAttempt++ },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("重试加载学习数据")
                                 }
                             }
                         }
                     }
-                }
 
-                OutlinedButton(
-                    enabled = !busy,
-                    onClick = { onboardingCatalog = true },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
-                ) {
-                    Text("查看岗位与能力目录")
-                }
-
-                TextButton(
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        busy = true
-                        error = null
-                        scope.launch {
-                            try {
-                                api.logout(activeToken)
-                                discardSession(null)
-                            } catch (failure: CareerPilotApiException) {
-                                if (failure.status == 401) discardSession(null) else error = failure.message
-                            } finally {
-                                busy = false
+                    currentLearning is LearningDataState.OnboardingRequired -> {
+                        CompactAccountStrip(
+                            account = activeAccount,
+                            onManageAccount = {
+                                overlayBanner = null
+                                showOnboardingAccountManager = true
+                            },
+                        )
+                        overlayBanner?.let { msg ->
+                            SurfaceCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                containerColor = CpTheme.colors.successContainer,
+                                borderColor = CpTheme.colors.success.copy(alpha = 0.30f),
+                                cornerRadius = 14.dp,
+                            ) {
+                                Text(
+                                    msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CpTheme.colors.onSuccessContainer,
+                                    modifier = Modifier.padding(14.dp),
+                                )
                             }
                         }
-                    },
-                ) {
-                    Text("退出登录", color = MaterialTheme.colorScheme.error)
+                        AccountEditorialHero(
+                            badgeText = "个性化训练配置",
+                            headline = "定制七天岗位实战路径",
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "建立学习画像",
+                                style = MaterialTheme.typography.headlineLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                "选择目标岗位与每日投入时间后，即可开启诊断、实战训练与 AI 助教。",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        SurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
+                            Column(modifier = Modifier.padding(18.dp)) {
+                                ProfileForm(
+                                    roles = currentLearning.roles,
+                                    profile = null,
+                                    busy = busy,
+                                    submitLabel = "保存画像并开始训练",
+                                    draft = onboardingDraft,
+                                    onDraftChange = { onboardingDraft = it },
+                                    onDirtyChanged = { onboardingDirty = it },
+                                    onEdit = { error = null },
+                                ) { updated ->
+                                    busy = true
+                                    error = null
+                                    val saveEpoch = sessionEpoch
+                                    scope.launch {
+                                        try {
+                                            val savedProfile = api.saveProfile(activeToken, updated)
+                                            if (sessionEpoch != saveEpoch) return@launch
+                                            onboardingDraft = null
+                                            onboardingDirty = false
+                                            learningDataState = LearningDataState.Ready(
+                                                savedProfile,
+                                                currentLearning.roles,
+                                            )
+                                        } catch (failure: CareerPilotApiException) {
+                                            if (sessionEpoch != saveEpoch) return@launch
+                                            if (failure.status == 401) {
+                                                discardSession("登录已过期，请重新登录")
+                                            } else {
+                                                error = failure.message
+                                            }
+                                        } finally {
+                                            busy = false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = { onboardingCatalog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Text("查看岗位与能力目录")
+                        }
+                    }
                 }
+                error?.let { ErrorBanner(it, onDismiss = { error = null }) }
             }
         }
-        error?.let { ErrorBanner(it, onDismiss = { error = null }) }
+    }
+
+    // Shared dialogs for onboarding / failed-state account management
+    if (activeToken != null && activeAccount != null) {
+        if (showOverlayNicknameDialog) {
+            NicknameEditDialog(
+                api = api,
+                sessions = sessions,
+                token = activeToken,
+                account = activeAccount,
+                onDismiss = { showOverlayNicknameDialog = false },
+                onBusyChanged = { busy = it },
+                onUpdated = { updated, message ->
+                    account = updated
+                    recentAccounts = sessions.readRecentAccounts()
+                    showOverlayNicknameDialog = false
+                    overlayBanner = message
+                },
+                onUnauthorized = { msg -> discardSession(msg) },
+            )
+        }
+        if (showOverlayPasswordDialog) {
+            PasswordChangeDialog(
+                api = api,
+                sessions = sessions,
+                token = activeToken,
+                account = activeAccount,
+                onDismiss = { showOverlayPasswordDialog = false },
+                onBusyChanged = { busy = it },
+                onPasswordRotated = { newToken, message ->
+                    showOverlayPasswordDialog = false
+                    loadedForToken = newToken
+                    token = newToken
+                    overlayBanner = message
+                },
+                onPasswordRecoveryToLogin = { message, cleanupFailed ->
+                    showOverlayPasswordDialog = false
+                    discardSession(message, isNotice = !cleanupFailed, knownCleanupFailed = cleanupFailed)
+                },
+                onUnauthorized = { msg ->
+                    showOverlayPasswordDialog = false
+                    discardSession(msg)
+                },
+            )
+        }
+        if (showOverlayLogoutDialog) {
+            LogoutConfirmDialog(
+                account = activeAccount,
+                busy = busy,
+                onDismiss = { showOverlayLogoutDialog = false },
+                onConfirm = { triggerSafeLogout(activeToken) },
+            )
+        }
+        pendingUnsavedAction?.let { action ->
+            val label = if (action == "switch") "切换账号" else "退出登录"
+            UnsavedProfileConfirmDialog(
+                actionLabel = label,
+                onContinueEditing = { pendingUnsavedAction = null },
+                onDiscardAndProceed = {
+                    pendingUnsavedAction = null
+                    onboardingDraft = null
+                    onboardingDirty = false
+                    if (action == "switch") {
+                        showOnboardingAccountManager = false
+                        showSwitchAccount = true
+                    } else {
+                        showOverlayLogoutDialog = true
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactAccountStrip(
+    account: LearnerAccount,
+    onManageAccount: () -> Unit,
+) {
+    val cp = CpTheme.colors
+    val scheme = MaterialTheme.colorScheme
+    val initialChar = account.displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C"
+    SurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = cp.primaryGradientStart,
+                contentColor = scheme.background,
+                modifier = Modifier.size(34.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        initialChar,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    account.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    account.email,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TextButton(onClick = onManageAccount) {
+                Text("管理账号", style = MaterialTheme.typography.labelMedium)
+            }
         }
     }
 }

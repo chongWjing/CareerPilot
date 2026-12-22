@@ -47,7 +47,10 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 
-internal fun customRoleUserScope(token: String): String =
+internal fun customRoleAccountScope(serverUrl: String, accountId: String): String =
+    sha256Hex("custom_role|${normalizeServerScope(serverUrl)}|${accountId.trim()}")
+
+internal fun legacyCustomRoleTokenScope(token: String): String =
     sha256Hex(token.trim())
 
 internal fun customRoleCreatePayloadSignature(
@@ -214,7 +217,10 @@ internal data class JdMatchUiState(
     }
 }
 
-internal fun jdMatchScopeKey(token: String, roleId: String): String =
+internal fun jdMatchScopeKey(serverUrl: String, accountId: String, roleId: String): String =
+    sha256Hex("jd_match|${normalizeServerScope(serverUrl)}|${accountId.trim()}|${roleId.trim()}")
+
+internal fun legacyJdMatchTokenScopeKey(token: String, roleId: String): String =
     sha256Hex("${token.trim()}|${roleId.trim()}")
 
 internal fun encodeJdMatchUiState(
@@ -320,25 +326,6 @@ internal interface PendingKeyValueStore {
     fun remove(key: String)
 }
 
-private class SharedPreferencesPendingStore(
-    context: Context,
-    prefsName: String,
-) : PendingKeyValueStore {
-    private val prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-
-    override fun contains(key: String): Boolean = prefs.contains(key)
-
-    override fun getString(key: String): String? = prefs.getString(key, null)
-
-    override fun putString(key: String, value: String) {
-        prefs.edit().putString(key, value).commit()
-    }
-
-    override fun remove(key: String) {
-        prefs.edit().remove(key).commit()
-    }
-}
-
 internal class JdMatchPendingStore(private val storage: PendingKeyValueStore) {
     constructor(context: Context) : this(
         SharedPreferencesPendingStore(context, "careerpilot_jd_match_pending"),
@@ -346,8 +333,27 @@ internal class JdMatchPendingStore(private val storage: PendingKeyValueStore) {
 
     private fun keyFor(scopeKey: String): String = "$KEY_PREFIX$scopeKey"
 
-    fun read(expectedScopeKey: String): JdMatchUiState =
-        decodeJdMatchUiState(storage.getString(keyFor(expectedScopeKey)), expectedScopeKey)
+    fun read(expectedScopeKey: String, legacyScopeKey: String? = null): JdMatchUiState {
+        val primary = decodeJdMatchUiState(storage.getString(keyFor(expectedScopeKey)), expectedScopeKey)
+        if (!primary.pendingReplanIdempotencyKey.isNullOrBlank()) {
+            return primary
+        }
+        if (!legacyScopeKey.isNullOrBlank() && legacyScopeKey != expectedScopeKey) {
+            val legacyKey = keyFor(legacyScopeKey)
+            val legacyRaw = storage.getString(legacyKey)
+            if (!legacyRaw.isNullOrBlank()) {
+                val migrated = decodeJdMatchUiState(legacyRaw, legacyScopeKey)
+                if (!migrated.pendingReplanIdempotencyKey.isNullOrBlank()) {
+                    storage.putString(keyFor(expectedScopeKey), encodeJdMatchUiState(migrated, expectedScopeKey))
+                    if (storage.contains(legacyKey)) {
+                        storage.remove(legacyKey)
+                    }
+                    return migrated
+                }
+            }
+        }
+        return primary
+    }
 
     fun write(scopeKey: String, state: JdMatchUiState) {
         if (state.pendingReplanIdempotencyKey.isNullOrBlank()) {
@@ -884,27 +890,87 @@ internal fun decodeCustomRoleCreatorState(
     }
 }
 
-private class CustomRolePendingStore(context: Context) {
-    private val prefs = context.getSharedPreferences("careerpilot_custom_role_pending", Context.MODE_PRIVATE)
+internal class CustomRolePendingStore(private val storage: PendingKeyValueStore) {
+    constructor(context: Context) : this(
+        SharedPreferencesPendingStore(context, "careerpilot_custom_role_pending"),
+    )
 
-    fun read(expectedUserScope: String): CustomRoleCreatorState =
-        decodeCustomRoleCreatorState(prefs.getString(KEY_SNAPSHOT, null), expectedUserScope)
+    private fun keyFor(accountScope: String): String = "$KEY_PREFIX$accountScope"
 
-    fun write(userScope: String, state: CustomRoleCreatorState) {
-        val hasRecoveryState = !state.pendingCreateIdempotencyKey.isNullOrBlank() || state.pendingSyncResult != null
-        if (!hasRecoveryState) {
-            clear()
-            return
+    fun read(accountScope: String, legacyTokenScope: String? = null): CustomRoleCreatorState {
+        val primary = decodeCustomRoleCreatorState(storage.getString(keyFor(accountScope)), accountScope)
+        if (hasRecoveryState(primary)) {
+            return primary
         }
-        prefs.edit().putString(KEY_SNAPSHOT, encodeCustomRoleCreatorState(state, userScope)).commit()
+        if (!legacyTokenScope.isNullOrBlank()) {
+            val legacyRaw = storage.getString(LEGACY_KEY_SNAPSHOT)
+            if (!legacyRaw.isNullOrBlank()) {
+                val decodedLegacy = decodeCustomRoleCreatorState(legacyRaw, legacyTokenScope)
+                if (hasRecoveryState(decodedLegacy)) {
+                    val migratedSignature = computeMigratedSignature(decodedLegacy, accountScope)
+                    val migrated = if (migratedSignature != null) {
+                        decodedLegacy.copy(pendingCreatePayloadSignature = migratedSignature)
+                    } else {
+                        decodedLegacy
+                    }
+                    storage.putString(keyFor(accountScope), encodeCustomRoleCreatorState(migrated, accountScope))
+                    if (storage.contains(LEGACY_KEY_SNAPSHOT)) {
+                        storage.remove(LEGACY_KEY_SNAPSHOT)
+                    }
+                    return migrated
+                }
+            }
+        }
+        return primary
     }
 
-    fun clear() {
-        prefs.edit().remove(KEY_SNAPSHOT).commit()
+    fun write(accountScope: String, state: CustomRoleCreatorState) {
+        if (!hasRecoveryState(state)) {
+            clear(accountScope)
+            return
+        }
+        storage.putString(keyFor(accountScope), encodeCustomRoleCreatorState(state, accountScope))
+    }
+
+    fun clear(accountScope: String) {
+        val key = keyFor(accountScope)
+        if (storage.contains(key)) {
+            storage.remove(key)
+        }
+    }
+
+    private fun hasRecoveryState(state: CustomRoleCreatorState): Boolean =
+        !state.pendingCreateIdempotencyKey.isNullOrBlank() || state.pendingSyncResult != null
+
+    private fun computeMigratedSignature(
+        state: CustomRoleCreatorState,
+        targetAccountScope: String,
+    ): String? {
+        val snap = state.pendingCreateSnapshot
+        return if (snap != null) {
+            customRoleCreatePayloadSignature(
+                userScope = targetAccountScope,
+                roleName = snap.editableRoleName.trim(),
+                jdText = snap.previewedJdInput,
+                skills = snap.editableSkills.map { it.copy(name = it.name.trim()) },
+                switchProfile = true,
+            )
+        } else if (state.preview != null && state.editableSkills.isNotEmpty()) {
+            customRoleCreatePayloadSignature(
+                userScope = targetAccountScope,
+                roleName = state.editableRoleName.trim(),
+                jdText = state.previewedJdInput.orEmpty(),
+                skills = state.editableSkills.map { it.copy(name = it.name.trim()) },
+                switchProfile = true,
+            )
+        } else {
+            null
+        }
     }
 
     private companion object {
-        const val KEY_SNAPSHOT = "snapshot"
+        const val KEY_PREFIX = "snapshot_"
+        const val LEGACY_KEY_SNAPSHOT = "snapshot"
     }
 }
 
@@ -927,6 +993,7 @@ internal fun mergeCreatedRole(existing: List<RoleSummary>, created: RoleSummary)
 internal fun CustomRoleCreatorScreen(
     api: CareerPilotApi,
     token: String,
+    accountId: String,
     roles: List<RoleSummary>,
     currentRoleId: String,
     onRolesUpdated: (List<RoleSummary>) -> Unit,
@@ -936,10 +1003,10 @@ internal fun CustomRoleCreatorScreen(
 ) {
     val context = LocalContext.current
     val pendingStore = remember(context) { CustomRolePendingStore(context.applicationContext) }
-    val userScope = remember(token) { customRoleUserScope(token) }
+    val userScope = remember(api.serverUrl, accountId) { customRoleAccountScope(api.serverUrl, accountId) }
     val scope = rememberCoroutineScope()
     var state by rememberSaveable(userScope, stateSaver = customRoleCreatorStateSaver(userScope)) {
-        mutableStateOf(pendingStore.read(userScope))
+        mutableStateOf(pendingStore.read(userScope, legacyTokenScope = legacyCustomRoleTokenScope(token)))
     }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -1605,6 +1672,7 @@ internal fun CustomRoleCreatorScreen(
 internal fun JdMatchScreen(
     api: CareerPilotApi,
     token: String,
+    accountId: String,
     profile: LearningProfile,
     roleName: String,
     onPlanReplanned: () -> Unit,
@@ -1613,10 +1681,12 @@ internal fun JdMatchScreen(
 ) {
     val context = LocalContext.current
     val pendingStore = remember(context) { JdMatchPendingStore(context.applicationContext) }
-    val scopeKey = remember(token, profile.roleId) { jdMatchScopeKey(token, profile.roleId) }
+    val scopeKey = remember(api.serverUrl, accountId, profile.roleId) {
+        jdMatchScopeKey(api.serverUrl, accountId, profile.roleId)
+    }
     val scope = rememberCoroutineScope()
     var uiState by rememberSaveable(scopeKey, stateSaver = jdMatchUiStateSaver(scopeKey)) {
-        mutableStateOf(pendingStore.read(scopeKey))
+        mutableStateOf(pendingStore.read(scopeKey, legacyScopeKey = legacyJdMatchTokenScopeKey(token, profile.roleId)))
     }
     var busy by remember { mutableStateOf(false) }
 

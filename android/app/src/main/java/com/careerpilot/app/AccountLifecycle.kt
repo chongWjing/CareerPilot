@@ -1,0 +1,431 @@
+package com.careerpilot.app
+
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+
+internal interface AccountGateway {
+    suspend fun authenticate(
+        email: String,
+        password: String,
+        register: Boolean,
+        displayName: String? = null,
+    ): String
+
+    suspend fun account(token: String): LearnerAccount
+
+    suspend fun updateDisplayName(token: String, displayName: String): LearnerAccount
+
+    suspend fun changePassword(
+        token: String,
+        currentPassword: String,
+        newPassword: String,
+    ): ChangePasswordResult
+
+    suspend fun logout(token: String)
+}
+
+internal interface SessionPersistence {
+    suspend fun read(): String?
+    suspend fun save(token: String)
+    suspend fun clear()
+    fun readRecentAccounts(): List<RecentAccountEntry>
+    fun recordRecentAccount(email: String, displayName: String)
+    fun removeRecentAccount(email: String)
+}
+
+internal fun normalizeServerScope(serverUrl: String): String =
+    serverUrl.trim().trimEnd('/').lowercase(Locale.US)
+
+internal class RecentAccountStore(
+    private val storage: PendingKeyValueStore,
+    private val server: String,
+) {
+    private val normalizedKey = "recent_${normalizeServerScope(server)}"
+    private val legacyKey = "recent_$server"
+
+    fun read(): List<RecentAccountEntry> {
+        val raw = storage.getString(normalizedKey)
+            ?: (if (legacyKey != normalizedKey) storage.getString(legacyKey) else null)
+            ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { idx ->
+                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val email = obj.optString("email").trim()
+                if (email.isBlank()) return@mapNotNull null
+                val name = obj.optString("display_name").trim().ifBlank { email.substringBefore("@") }
+                RecentAccountEntry(email = email, displayName = name)
+            }.take(MAX_RECENT_ACCOUNTS)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun record(email: String, displayName: String) {
+        val normalizedEmail = email.trim().lowercase(Locale.US)
+        if (normalizedEmail.isBlank()) return
+        val normalizedName = displayName.trim().ifBlank { normalizedEmail.substringBefore("@") }
+        val updated = buildList {
+            add(RecentAccountEntry(email = normalizedEmail, displayName = normalizedName))
+            read()
+                .filterNot { it.email.equals(normalizedEmail, ignoreCase = true) }
+                .forEach { add(it) }
+        }.take(MAX_RECENT_ACCOUNTS)
+        persist(updated)
+    }
+
+    fun remove(email: String) {
+        val target = email.trim()
+        if (target.isBlank()) return
+        val remaining = read().filterNot { it.email.equals(target, ignoreCase = true) }
+        if (remaining.isEmpty()) {
+            if (storage.contains(normalizedKey)) storage.remove(normalizedKey)
+        } else {
+            persist(remaining)
+        }
+        if (legacyKey != normalizedKey && storage.contains(legacyKey)) {
+            storage.remove(legacyKey)
+        }
+    }
+
+    private fun persist(entries: List<RecentAccountEntry>) {
+        val arr = JSONArray()
+        entries.forEach { entry ->
+            arr.put(JSONObject().put("email", entry.email).put("display_name", entry.displayName))
+        }
+        storage.putString(normalizedKey, arr.toString())
+        if (legacyKey != normalizedKey && storage.contains(legacyKey)) {
+            storage.remove(legacyKey)
+        }
+    }
+
+    private companion object {
+        const val MAX_RECENT_ACCOUNTS = 4
+    }
+}
+
+internal fun maskEmailAddress(email: String): String {
+    val clean = email.trim()
+    val at = clean.indexOf('@')
+    if (at <= 0 || at == clean.lastIndex) return clean
+    val local = clean.substring(0, at)
+    val domain = clean.substring(at + 1)
+    val maskedLocal = when (local.length) {
+        1 -> "*"
+        2 -> "${local[0]}*"
+        in 3..4 -> "${local.first()}**${local.last()}"
+        else -> "${local.take(2)}***${local.takeLast(2)}"
+    }
+    return "$maskedLocal@$domain"
+}
+
+internal data class NicknameValidation(
+    val trimmed: String,
+    val error: String?,
+    val canSubmit: Boolean,
+)
+
+internal fun validateNicknameInput(
+    rawInput: String,
+    currentDisplayName: String,
+): NicknameValidation {
+    val trimmed = rawInput.trim()
+    return when {
+        trimmed.isEmpty() -> NicknameValidation(
+            trimmed = trimmed,
+            error = "昵称不能为空",
+            canSubmit = false,
+        )
+        trimmed.length > MAX_DISPLAY_NAME_LENGTH -> NicknameValidation(
+            trimmed = trimmed,
+            error = "昵称不能超过 $MAX_DISPLAY_NAME_LENGTH 个字符",
+            canSubmit = false,
+        )
+        trimmed == currentDisplayName.trim() -> NicknameValidation(
+            trimmed = trimmed,
+            error = null,
+            canSubmit = false,
+        )
+        else -> NicknameValidation(
+            trimmed = trimmed,
+            error = null,
+            canSubmit = true,
+        )
+    }
+}
+
+internal const val MAX_DISPLAY_NAME_LENGTH = 40
+
+internal fun validatePasswordChangeInput(
+    currentPassword: String,
+    newPassword: String,
+    confirmPassword: String,
+): String? = when {
+    currentPassword.isEmpty() -> "请输入当前密码"
+    newPassword.length < 12 -> "新密码长度至少为 12 个字符"
+    newPassword.length > 128 -> "新密码长度不能超过 128 个字符"
+    newPassword != confirmPassword -> "两次输入的新密码不一致"
+    newPassword == currentPassword -> "新密码不能与当前密码相同"
+    else -> null
+}
+
+internal sealed interface NicknameUpdateOutcome {
+    data class Updated(val account: LearnerAccount) : NicknameUpdateOutcome
+    data class ReconciledAlreadyUpdated(val account: LearnerAccount) : NicknameUpdateOutcome
+    data class ReconciledUnchanged(val message: String) : NicknameUpdateOutcome
+    data class Unauthorized(val message: String) : NicknameUpdateOutcome
+    data class Failed(val message: String) : NicknameUpdateOutcome
+}
+
+internal suspend fun executeNicknameUpdate(
+    gateway: AccountGateway,
+    sessions: SessionPersistence,
+    token: String,
+    rawNickname: String,
+    currentDisplayName: String,
+): NicknameUpdateOutcome {
+    val validation = validateNicknameInput(rawNickname, currentDisplayName)
+    if (!validation.canSubmit) {
+        return NicknameUpdateOutcome.Failed(validation.error ?: "昵称未发生变化")
+    }
+    val trimmed = validation.trimmed
+    return try {
+        val updated = gateway.updateDisplayName(token, trimmed)
+        safeRecordRecentAccount(sessions, updated.email, updated.displayName)
+        NicknameUpdateOutcome.Updated(updated)
+    } catch (failure: CareerPilotApiException) {
+        when {
+            failure.status == 401 -> NicknameUpdateOutcome.Unauthorized(failure.message)
+            failure.status == null && failure.errorCode == API_ERROR_NETWORK_TIMEOUT ->
+                reconcileNicknameAfterTimeout(gateway, sessions, token, trimmed)
+            else -> NicknameUpdateOutcome.Failed(failure.message)
+        }
+    }
+}
+
+private suspend fun reconcileNicknameAfterTimeout(
+    gateway: AccountGateway,
+    sessions: SessionPersistence,
+    token: String,
+    expectedDisplayName: String,
+): NicknameUpdateOutcome = try {
+    val refreshed = gateway.account(token)
+    if (refreshed.displayName.trim() == expectedDisplayName) {
+        safeRecordRecentAccount(sessions, refreshed.email, refreshed.displayName)
+        NicknameUpdateOutcome.ReconciledAlreadyUpdated(refreshed)
+    } else {
+        NicknameUpdateOutcome.ReconciledUnchanged("请求超时，经核对昵称尚未修改，可重试保存。")
+    }
+} catch (failure: CareerPilotApiException) {
+    if (failure.status == 401) {
+        NicknameUpdateOutcome.Unauthorized(failure.message)
+    } else {
+        NicknameUpdateOutcome.Failed("提交超时，暂无法确认昵称是否保存成功，请稍后重试。")
+    }
+}
+
+internal sealed interface PasswordChangeOutcome {
+    data class Rotated(val newToken: String, val message: String) : PasswordChangeOutcome
+    data class InvalidCurrentPassword(val message: String) : PasswordChangeOutcome
+    data class Unauthorized(val message: String) : PasswordChangeOutcome
+    data class LocalSaveFailed(val message: String, val cleanupFailed: Boolean) : PasswordChangeOutcome
+    data class TimeoutUnknown(val message: String, val cleanupFailed: Boolean) : PasswordChangeOutcome
+    data class Failed(val message: String) : PasswordChangeOutcome
+}
+
+internal suspend fun executePasswordChange(
+    gateway: AccountGateway,
+    sessions: SessionPersistence,
+    token: String,
+    currentPassword: String,
+    newPassword: String,
+): PasswordChangeOutcome {
+    val result = try {
+        gateway.changePassword(token, currentPassword, newPassword)
+    } catch (failure: CareerPilotApiException) {
+        return when {
+            failure.status == 401 && failure.message.contains("当前密码") ->
+                PasswordChangeOutcome.InvalidCurrentPassword(failure.message)
+            failure.status == 401 ->
+                PasswordChangeOutcome.Unauthorized("登录已过期，请重新登录")
+            failure.status == null && failure.errorCode == API_ERROR_NETWORK_TIMEOUT -> {
+                val cleared = clearLocalTokenSafely(sessions)
+                PasswordChangeOutcome.TimeoutUnknown(
+                    message = "未能确认密码是否修改，请重新登录核对",
+                    cleanupFailed = !cleared,
+                )
+            }
+            else -> PasswordChangeOutcome.Failed(failure.message)
+        }
+    }
+
+    return try {
+        sessions.save(result.accessToken)
+        PasswordChangeOutcome.Rotated(
+            newToken = result.accessToken,
+            message = "密码已修改，其他设备需重新登录",
+        )
+    } catch (failure: Exception) {
+        if (failure is CancellationException) throw failure
+        val cleared = clearLocalTokenSafely(sessions)
+        PasswordChangeOutcome.LocalSaveFailed(
+            message = "密码已修改，请使用新密码重新登录",
+            cleanupFailed = !cleared,
+        )
+    }
+}
+
+internal sealed interface AccountSwitchOutcome {
+    data class Switched(val newToken: String, val newAccount: LearnerAccount) : AccountSwitchOutcome
+    data class SameAccount(val message: String) : AccountSwitchOutcome
+    data class VerifyFailed(val message: String) : AccountSwitchOutcome
+    data class SaveTargetFailed(val message: String) : AccountSwitchOutcome
+    data object Cancelled : AccountSwitchOutcome
+    data class OldLogoutNetworkPaused(
+        val oldToken: String,
+        val oldAccount: LearnerAccount,
+        val targetToken: String,
+        val targetAccount: LearnerAccount,
+        val message: String,
+    ) : AccountSwitchOutcome
+}
+
+internal suspend fun executeAccountSwitch(
+    gateway: AccountGateway,
+    sessions: SessionPersistence,
+    currentToken: String,
+    currentAccount: LearnerAccount,
+    targetEmail: String,
+    targetPassword: String,
+    isStillActive: () -> Boolean,
+): AccountSwitchOutcome {
+    val cleanEmail = targetEmail.trim()
+    if (cleanEmail.equals(currentAccount.email, ignoreCase = true)) {
+        return AccountSwitchOutcome.SameAccount("正在使用此账号")
+    }
+
+    val tokenB = try {
+        gateway.authenticate(cleanEmail, targetPassword, register = false)
+    } catch (failure: CareerPilotApiException) {
+        return AccountSwitchOutcome.VerifyFailed(failure.message)
+    }
+
+    if (!isStillActive()) {
+        bestEffortLogout(gateway, tokenB)
+        return AccountSwitchOutcome.Cancelled
+    }
+
+    val accountB = try {
+        gateway.account(tokenB)
+    } catch (failure: CareerPilotApiException) {
+        bestEffortLogout(gateway, tokenB)
+        return AccountSwitchOutcome.VerifyFailed(failure.message)
+    }
+
+    if (!isStillActive()) {
+        bestEffortLogout(gateway, tokenB)
+        return AccountSwitchOutcome.Cancelled
+    }
+
+    if (accountB.id == currentAccount.id) {
+        bestEffortLogout(gateway, tokenB)
+        return AccountSwitchOutcome.SameAccount("正在使用此账号")
+    }
+
+    try {
+        sessions.save(tokenB)
+    } catch (failure: Exception) {
+        if (failure is CancellationException) throw failure
+        bestEffortLogout(gateway, tokenB)
+        return AccountSwitchOutcome.SaveTargetFailed("无法在本机保存目标账号登录状态，已保留当前账号。")
+    }
+
+    try {
+        gateway.logout(currentToken)
+    } catch (failure: CareerPilotApiException) {
+        if (failure.status != 401) {
+            return AccountSwitchOutcome.OldLogoutNetworkPaused(
+                oldToken = currentToken,
+                oldAccount = currentAccount,
+                targetToken = tokenB,
+                targetAccount = accountB,
+                message = failure.message,
+            )
+        }
+    }
+
+    safeRecordRecentAccount(sessions, accountB.email, accountB.displayName)
+    return AccountSwitchOutcome.Switched(tokenB, accountB)
+}
+
+internal sealed interface LogoutOutcome {
+    data object LoggedOut : LogoutOutcome
+    data class NetworkPaused(val message: String) : LogoutOutcome
+    data class LocalCleanupFailed(val message: String) : LogoutOutcome
+}
+
+internal suspend fun executeLogout(
+    gateway: AccountGateway,
+    sessions: SessionPersistence,
+    token: String,
+): LogoutOutcome {
+    try {
+        gateway.logout(token)
+    } catch (failure: CareerPilotApiException) {
+        if (failure.status != 401) {
+            return LogoutOutcome.NetworkPaused(failure.message)
+        }
+    }
+    return when (val cleared = executeLocalOnlyLogout(sessions)) {
+        LocalOnlyLogoutOutcome.Cleared -> LogoutOutcome.LoggedOut
+        is LocalOnlyLogoutOutcome.LocalCleanupFailed ->
+            LogoutOutcome.LocalCleanupFailed("服务端会话已结束，但无法清理本机登录状态，请重试清理。")
+    }
+}
+
+internal sealed interface LocalOnlyLogoutOutcome {
+    data object Cleared : LocalOnlyLogoutOutcome
+    data class LocalCleanupFailed(val message: String) : LocalOnlyLogoutOutcome
+}
+
+internal suspend fun executeLocalOnlyLogout(
+    sessions: SessionPersistence,
+): LocalOnlyLogoutOutcome = try {
+    sessions.clear()
+    LocalOnlyLogoutOutcome.Cleared
+} catch (failure: Exception) {
+    if (failure is CancellationException) throw failure
+    LocalOnlyLogoutOutcome.LocalCleanupFailed("无法清理本机登录状态，请重试清理。")
+}
+
+private suspend fun clearLocalTokenSafely(sessions: SessionPersistence): Boolean = try {
+    sessions.clear()
+    true
+} catch (failure: Exception) {
+    if (failure is CancellationException) throw failure
+    false
+}
+
+private suspend fun bestEffortLogout(gateway: AccountGateway, token: String) {
+    try {
+        gateway.logout(token)
+    } catch (failure: Exception) {
+        if (failure is CancellationException) throw failure
+    }
+}
+
+private fun safeRecordRecentAccount(
+    sessions: SessionPersistence,
+    email: String,
+    displayName: String,
+) {
+    try {
+        sessions.recordRecentAccount(email, displayName)
+    } catch (_: Exception) {
+    }
+}
+
+internal const val API_ERROR_NETWORK_TIMEOUT = "network_timeout"
+internal const val API_ERROR_NETWORK = "network_error"

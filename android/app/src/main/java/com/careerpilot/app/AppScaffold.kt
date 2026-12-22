@@ -135,16 +135,18 @@ private enum class ProfileSubRoute {
 @Composable
 internal fun AppScaffold(
     api: CareerPilotApi,
+    sessions: SessionPersistence,
     token: String,
     account: LearnerAccount,
     roles: List<RoleSummary>,
     profile: LearningProfile,
     onAccountUpdated: (LearnerAccount) -> Unit,
     onTokenRotated: suspend (String) -> Unit,
+    onPasswordRecoveryToLogin: suspend (String, Boolean) -> Unit,
     onProfileUpdated: (LearningProfile) -> Unit,
     onRolesUpdated: (List<RoleSummary>) -> Unit,
-    onLogout: suspend () -> Unit,
-    onSwitchAccount: suspend () -> Unit,
+    onOpenSwitchAccount: () -> Unit,
+    onRequestLogout: () -> Unit,
     onUnauthorized: suspend (String) -> Unit,
 ) {
     var currentTabName by rememberSaveable { mutableStateOf(MainTab.TODAY.name) }
@@ -366,6 +368,7 @@ internal fun AppScaffold(
                     ProfileSubRoute.CUSTOM_ROLE -> CustomRoleCreatorScreen(
                         api = api,
                         token = token,
+                        accountId = account.id,
                         roles = roles,
                         currentRoleId = profile.roleId,
                         onRolesUpdated = onRolesUpdated,
@@ -379,6 +382,7 @@ internal fun AppScaffold(
                     ProfileSubRoute.JD_MATCH -> JdMatchScreen(
                         api = api,
                         token = token,
+                        accountId = account.id,
                         profile = profile,
                         roleName = roleName,
                         onPlanReplanned = {
@@ -391,12 +395,14 @@ internal fun AppScaffold(
                     )
                     ProfileSubRoute.MAIN -> ProfileTabScreen(
                         api = api,
+                        sessions = sessions,
                         token = token,
                         account = account,
                         roles = roles,
                         profile = profile,
                         onAccountUpdated = onAccountUpdated,
                         onTokenRotated = onTokenRotated,
+                        onPasswordRecoveryToLogin = onPasswordRecoveryToLogin,
                         onProfileUpdated = { updated ->
                             onProfileUpdated(updated)
                             dataVersion++
@@ -404,8 +410,8 @@ internal fun AppScaffold(
                         onOpenCatalog = { profileSubRouteName = ProfileSubRoute.CATALOG.name },
                         onOpenCustomRole = { profileSubRouteName = ProfileSubRoute.CUSTOM_ROLE.name },
                         onOpenJdMatch = { profileSubRouteName = ProfileSubRoute.JD_MATCH.name },
-                        onLogout = onLogout,
-                        onSwitchAccount = onSwitchAccount,
+                        onOpenSwitchAccount = onOpenSwitchAccount,
+                        onRequestLogout = onRequestLogout,
                         onUnauthorized = onUnauthorized,
                     )
                 }

@@ -18,7 +18,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +41,7 @@ import androidx.compose.ui.unit.dp
 internal fun SignInForm(
     busy: Boolean,
     recentAccounts: List<RecentAccountEntry> = emptyList(),
+    onRemoveRecentAccount: (RecentAccountEntry) -> Unit = {},
     onModeChange: () -> Unit,
     onSubmit: (String, String, Boolean, String?) -> Unit,
 ) {
@@ -46,6 +49,7 @@ internal fun SignInForm(
     var displayName by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var pendingRemove by remember { mutableStateOf<RecentAccountEntry?>(null) }
     val action = if (registering) "注册" else "登录"
     val fieldShape = RoundedCornerShape(14.dp)
     val textColors = cpTextFieldColors()
@@ -101,18 +105,34 @@ internal fun SignInForm(
                             color = if (selected) MaterialTheme.colorScheme.primary else cp.cardBorder,
                         ),
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                            Text(
-                                entry.displayName,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                entry.email,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        Row(
+                            modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Column {
+                                Text(
+                                    entry.displayName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    maskEmailAddress(entry.email),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(
+                                enabled = !busy,
+                                onClick = { pendingRemove = entry },
+                            ) {
+                                Text(
+                                    "移除",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                         }
                     }
                 }
@@ -176,7 +196,30 @@ internal fun SignInForm(
         cornerRadius = 14.dp,
         modifier = Modifier.fillMaxWidth(),
     )
+
+    pendingRemove?.let { target ->
+        RemoveRecentAccountDialog(
+            entry = target,
+            onDismiss = { pendingRemove = null },
+            onConfirmRemove = {
+                pendingRemove = null
+                onRemoveRecentAccount(target)
+                if (email.trim().equals(target.email, ignoreCase = true)) {
+                    email = ""
+                    password = ""
+                }
+            },
+        )
+    }
 }
+
+internal data class ProfileDraft(
+    val roleId: String,
+    val level: String,
+    val goal: String,
+    val minutes: String,
+    val preferences: String,
+)
 
 private val learningLevels = listOf("beginner" to "入门", "intermediate" to "进阶", "advanced" to "熟练")
 
@@ -187,17 +230,67 @@ internal fun ProfileForm(
     profile: LearningProfile?,
     busy: Boolean,
     submitLabel: String = "保存画像",
+    draft: ProfileDraft? = null,
+    onDraftChange: ((ProfileDraft) -> Unit)? = null,
+    onDirtyChanged: (Boolean) -> Unit = {},
     onEdit: () -> Unit,
     onSave: (LearningProfile) -> Unit,
 ) {
     val defaultRole = roles.firstOrNull { it.id == PRIMARY_ROLE_ID } ?: roles.firstOrNull()
-    var roleId by rememberSaveable(profile?.roleId) { mutableStateOf(profile?.roleId ?: defaultRole?.id.orEmpty()) }
-    var level by rememberSaveable(profile?.level) { mutableStateOf(profile?.level ?: "beginner") }
-    var goal by rememberSaveable(profile?.goal) { mutableStateOf(profile?.goal.orEmpty()) }
-    var minutes by rememberSaveable(profile?.dailyMinutes) {
-        mutableStateOf(profile?.dailyMinutes?.toString() ?: "45")
+    val baseRoleId = profile?.roleId ?: defaultRole?.id.orEmpty()
+    val baseLevel = profile?.level ?: "beginner"
+    val baseGoal = profile?.goal.orEmpty()
+    val baseMinutes = profile?.dailyMinutes?.toString() ?: "45"
+    val basePreferences = profile?.preferences.orEmpty()
+
+    var localRoleId by rememberSaveable(profile?.roleId) { mutableStateOf(baseRoleId) }
+    var localLevel by rememberSaveable(profile?.level) { mutableStateOf(baseLevel) }
+    var localGoal by rememberSaveable(profile?.goal) { mutableStateOf(baseGoal) }
+    var localMinutes by rememberSaveable(profile?.dailyMinutes) { mutableStateOf(baseMinutes) }
+    var localPreferences by rememberSaveable(profile?.preferences) { mutableStateOf(basePreferences) }
+
+    val roleId = draft?.roleId ?: localRoleId
+    val level = draft?.level ?: localLevel
+    val goal = draft?.goal ?: localGoal
+    val minutes = draft?.minutes ?: localMinutes
+    val preferences = draft?.preferences ?: localPreferences
+
+    fun updateDraft(
+        nextRoleId: String = roleId,
+        nextLevel: String = level,
+        nextGoal: String = goal,
+        nextMinutes: String = minutes,
+        nextPreferences: String = preferences,
+    ) {
+        if (onDraftChange != null) {
+            onDraftChange(ProfileDraft(nextRoleId, nextLevel, nextGoal, nextMinutes, nextPreferences))
+        } else {
+            localRoleId = nextRoleId
+            localLevel = nextLevel
+            localGoal = nextGoal
+            localMinutes = nextMinutes
+            localPreferences = nextPreferences
+        }
+        onEdit()
     }
-    var preferences by rememberSaveable(profile?.preferences) { mutableStateOf(profile?.preferences.orEmpty()) }
+
+    val isDirty = if (profile != null) {
+        roleId != baseRoleId ||
+            level != baseLevel ||
+            goal != baseGoal ||
+            minutes != baseMinutes ||
+            preferences != basePreferences
+    } else {
+        goal.isNotBlank() ||
+            preferences.isNotBlank() ||
+            minutes != "45" ||
+            level != "beginner" ||
+            roleId != defaultRole?.id.orEmpty()
+    }
+    LaunchedEffect(isDirty) {
+        onDirtyChanged(isDirty)
+    }
+
     val fieldShape = RoundedCornerShape(14.dp)
     val textColors = cpTextFieldColors()
 
@@ -207,14 +300,10 @@ internal fun ProfileForm(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             roles.forEach { role ->
                 VisualRoleOptionCard(
-                    roleId = role.id,
-                    label = role.name,
+                    role = role,
                     selected = roleId == role.id,
                     enabled = !busy,
-                    onClick = {
-                        roleId = role.id
-                        onEdit()
-                    },
+                    onClick = { updateDraft(nextRoleId = role.id) },
                 )
             }
         }
@@ -225,14 +314,13 @@ internal fun ProfileForm(
         ) {
             learningLevels.forEach { (value, label) ->
                 SelectOption(label, level == value, !busy) {
-                    level = value
-                    onEdit()
+                    updateDraft(nextLevel = value)
                 }
             }
         }
         OutlinedTextField(
             value = goal,
-            onValueChange = { goal = it.take(500); onEdit() },
+            onValueChange = { updateDraft(nextGoal = it.take(500)) },
             label = { Text("学习目标") },
             placeholder = { Text("例如：2 周内掌握 AI 产品需求拆解与上线指标设计") },
             shape = fieldShape,
@@ -243,7 +331,7 @@ internal fun ProfileForm(
         )
         OutlinedTextField(
             value = minutes,
-            onValueChange = { minutes = it.filter { c -> c in '0'..'9' }.take(3); onEdit() },
+            onValueChange = { updateDraft(nextMinutes = it.filter { c -> c in '0'..'9' }.take(3)) },
             label = { Text("每天可投入的分钟数") },
             supportingText = { Text("5–480 分钟") },
             shape = fieldShape,
@@ -255,7 +343,7 @@ internal fun ProfileForm(
         )
         OutlinedTextField(
             value = preferences,
-            onValueChange = { preferences = it.take(500); onEdit() },
+            onValueChange = { updateDraft(nextPreferences = it.take(500)) },
             label = { Text("学习偏好（选填）") },
             placeholder = { Text("例如：偏实战案例、多给反例") },
             shape = fieldShape,
@@ -283,21 +371,25 @@ internal fun ProfileForm(
 
 @Composable
 private fun VisualRoleOptionCard(
-    roleId: String,
-    label: String,
+    role: RoleSummary,
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val cp = CpTheme.colors
-    val roleIcon = remember(roleId, label) {
-        val lower = "${roleId.lowercase()} ${label.lowercase()}"
+    val roleIcon = remember(role.id, role.name) {
+        val lower = "${role.id.lowercase()} ${role.name.lowercase()}"
         when {
             "eval" in lower || "评测" in lower -> CareerPilotIcons.BarChart
             "app" in lower || "开发" in lower -> CareerPilotIcons.Sparkles
             else -> CareerPilotIcons.Compass
         }
+    }
+    val roleSubtitle = when {
+        !role.isCustom -> "官方岗位"
+        role.sourceType == "jd_import" -> "私有岗位 · JD 定制"
+        else -> "私有岗位"
     }
     Surface(
         onClick = onClick,
@@ -333,13 +425,13 @@ private fun VisualRoleOptionCard(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = label,
+                    text = role.name,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                     color = scheme.onSurface,
                 )
                 Text(
-                    text = roleId,
+                    text = roleSubtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                 )

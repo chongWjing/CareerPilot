@@ -23,18 +23,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,8 +47,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -60,34 +54,32 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun ProfileTabScreen(
     api: CareerPilotApi,
+    sessions: SessionPersistence,
     token: String,
     account: LearnerAccount,
     roles: List<RoleSummary>,
     profile: LearningProfile,
     onAccountUpdated: (LearnerAccount) -> Unit,
     onTokenRotated: suspend (String) -> Unit,
+    onPasswordRecoveryToLogin: suspend (String, Boolean) -> Unit,
     onProfileUpdated: (LearningProfile) -> Unit,
     onOpenCatalog: () -> Unit,
     onOpenCustomRole: () -> Unit,
     onOpenJdMatch: () -> Unit,
-    onLogout: suspend () -> Unit,
-    onSwitchAccount: suspend () -> Unit,
+    onOpenSwitchAccount: () -> Unit,
+    onRequestLogout: () -> Unit,
     onUnauthorized: suspend (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var savedBanner by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var profileDirty by remember { mutableStateOf(false) }
 
     var showNicknameDialog by rememberSaveable { mutableStateOf(false) }
-    var nicknameInput by rememberSaveable { mutableStateOf(account.displayName) }
-    var nicknameError by remember { mutableStateOf<String?>(null) }
-
     var showPasswordDialog by rememberSaveable { mutableStateOf(false) }
-    var currentPassword by remember { mutableStateOf("") }
-    var newPassword by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
-    var passwordError by remember { mutableStateOf<String?>(null) }
+    var showLogoutDialog by remember { mutableStateOf(false) }
+    var pendingUnsavedAction by remember { mutableStateOf<String?>(null) } // "switch" or "logout"
 
     val roleName = roles.firstOrNull { it.id == profile.roleId }?.name ?: profile.roleId
     val levelLabel = when (profile.level.lowercase()) {
@@ -95,7 +87,6 @@ internal fun ProfileTabScreen(
         "advanced" -> "熟练"
         else -> "入门"
     }
-    val initialChar = account.displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C"
     val cp = CpTheme.colors
     val scheme = MaterialTheme.colorScheme
 
@@ -116,12 +107,60 @@ internal fun ProfileTabScreen(
             StatusBadge(roleName, BadgeTone.PRIMARY, showDot = true)
         }
 
+        // Section 1: Learner Account Card (independent from learning settings)
+        AccountManagementCard(
+            account = account,
+            busy = busy,
+            onEditNickname = {
+                savedBanner = null
+                error = null
+                showNicknameDialog = true
+            },
+            onChangePassword = {
+                savedBanner = null
+                error = null
+                showPasswordDialog = true
+            },
+            onSwitchAccount = {
+                if (profileDirty) {
+                    pendingUnsavedAction = "switch"
+                } else {
+                    onOpenSwitchAccount()
+                }
+            },
+            onLogout = {
+                if (profileDirty) {
+                    pendingUnsavedAction = "logout"
+                } else {
+                    showLogoutDialog = true
+                }
+            },
+        )
+
+        error?.let { ErrorBanner(it, onDismiss = { error = null }) }
+        savedBanner?.let { msg ->
+            SurfaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = cp.successContainer,
+                borderColor = cp.success.copy(alpha = 0.30f),
+                cornerRadius = 14.dp,
+            ) {
+                Text(
+                    msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cp.onSuccessContainer,
+                    modifier = Modifier.padding(14.dp),
+                )
+            }
+        }
+
+        // Section 2: Learning Settings Card (independent from account identity)
         SurfaceCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
             Column {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(116.dp),
+                        .height(104.dp),
                 ) {
                     Image(
                         painter = painterResource(roleCoverDrawableRes(profile.roleId)),
@@ -164,167 +203,52 @@ internal fun ProfileTabScreen(
                     }
                 }
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
+                    modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = cp.primaryGradientStart,
-                            contentColor = scheme.background,
-                            modifier = Modifier.size(44.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    initialChar,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                account.displayName,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                account.email,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        BrandLogoMark(size = 28.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "学习设置与目标岗位",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "$roleName · ${profile.goal}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                    Text(
-                        "$roleName · ${profile.goal}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedButton(
-                            enabled = !busy,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, cp.cardBorder),
-                            onClick = {
-                                nicknameInput = account.displayName
-                                nicknameError = null
-                                showNicknameDialog = true
-                            },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("改昵称", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                        }
-                        OutlinedButton(
-                            enabled = !busy,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, cp.cardBorder),
-                            onClick = {
-                                currentPassword = ""
-                                newPassword = ""
-                                confirmPassword = ""
-                                passwordError = null
-                                showPasswordDialog = true
-                            },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("改密码", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                        }
-                        OutlinedButton(
-                            enabled = !busy,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, cp.cardBorder),
-                            onClick = {
-                                busy = true
-                                error = null
-                                savedBanner = null
-                                scope.launch {
-                                    try {
-                                        api.logout(token)
-                                        onSwitchAccount()
-                                    } catch (failure: CareerPilotApiException) {
-                                        if (failure.status == 401) onSwitchAccount() else error = failure.message
-                                    } finally {
-                                        busy = false
-                                    }
+                    ProfileForm(
+                        roles = roles,
+                        profile = profile,
+                        busy = busy,
+                        submitLabel = "保存学习设置",
+                        onDirtyChanged = { profileDirty = it },
+                        onEdit = {
+                            savedBanner = null
+                            error = null
+                        },
+                        onSave = { updated ->
+                            busy = true
+                            savedBanner = null
+                            error = null
+                            scope.launch {
+                                try {
+                                    val nextProfile = api.saveProfile(token, updated)
+                                    onProfileUpdated(nextProfile)
+                                    profileDirty = false
+                                    savedBanner = "学习设置已保存。如切换了目标岗位，建议前往「训练 → 能力诊断」重新生成计划。"
+                                } catch (failure: CareerPilotApiException) {
+                                    if (failure.status == 401) onUnauthorized(failure.message) else error = failure.message
+                                } finally {
+                                    busy = false
                                 }
-                            },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text("切账号", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                        }
-                    }
-                }
-            }
-        }
-
-        error?.let { ErrorBanner(it, onDismiss = { error = null }) }
-        savedBanner?.let { msg ->
-            SurfaceCard(
-                modifier = Modifier.fillMaxWidth(),
-                containerColor = cp.successContainer,
-                borderColor = cp.success.copy(alpha = 0.30f),
-                cornerRadius = 14.dp,
-            ) {
-                Text(
-                    msg,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cp.onSuccessContainer,
-                    modifier = Modifier.padding(14.dp),
-                )
-            }
-        }
-
-        SurfaceCard(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text("编辑学习画像与切换岗位", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                ProfileForm(
-                    roles = roles,
-                    profile = profile,
-                    busy = busy,
-                    submitLabel = "保存画像设置",
-                    onEdit = {
-                        savedBanner = null
-                        error = null
-                    },
-                    onSave = { updated ->
-                        busy = true
-                        savedBanner = null
-                        error = null
-                        scope.launch {
-                            try {
-                                val nextProfile = api.saveProfile(token, updated)
-                                onProfileUpdated(nextProfile)
-                                savedBanner = "学习画像已保存。如切换了目标岗位，建议前往「训练 → 能力诊断」重新生成计划。"
-                            } catch (failure: CareerPilotApiException) {
-                                if (failure.status == 401) onUnauthorized(failure.message) else error = failure.message
-                            } finally {
-                                busy = false
                             }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
         }
 
@@ -372,217 +296,70 @@ internal fun ProfileTabScreen(
         }
 
         ConnectionCheck(api)
-
-        OutlinedButton(
-            enabled = !busy,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.35f)),
-            onClick = {
-                busy = true
-                error = null
-                scope.launch {
-                    try {
-                        api.logout(token)
-                        onLogout()
-                    } catch (failure: CareerPilotApiException) {
-                        if (failure.status == 401) onLogout() else error = failure.message
-                    } finally {
-                        busy = false
-                    }
-                }
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-        ) {
-            Icon(
-                imageVector = CareerPilotIcons.LogOut,
-                contentDescription = null,
-                tint = scheme.error,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text("退出登录", color = scheme.error, style = MaterialTheme.typography.labelLarge)
-        }
     }
 
     if (showNicknameDialog) {
-        AlertDialog(
-            onDismissRequest = { if (!busy) showNicknameDialog = false },
-            title = { Text("修改昵称", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = nicknameInput,
-                        onValueChange = {
-                            nicknameInput = it.take(40)
-                            nicknameError = null
-                        },
-                        label = { Text("昵称（1–40 字）") },
-                        singleLine = true,
-                        enabled = !busy,
-                        colors = cpTextFieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    nicknameError?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.error)
-                    }
-                }
+        NicknameEditDialog(
+            api = api,
+            sessions = sessions,
+            token = token,
+            account = account,
+            onDismiss = { showNicknameDialog = false },
+            onBusyChanged = { busy = it },
+            onUpdated = { updated, message ->
+                onAccountUpdated(updated)
+                showNicknameDialog = false
+                savedBanner = message
             },
-            confirmButton = {
-                Button(
-                    enabled = !busy,
-                    shape = RoundedCornerShape(10.dp),
-                    onClick = {
-                        val trimmed = nicknameInput.trim()
-                        if (trimmed.isEmpty()) {
-                            nicknameError = "昵称不能为空"
-                            return@Button
-                        }
-                        busy = true
-                        nicknameError = null
-                        savedBanner = null
-                        error = null
-                        scope.launch {
-                            try {
-                                val updated = api.updateDisplayName(token, trimmed)
-                                onAccountUpdated(updated)
-                                showNicknameDialog = false
-                                savedBanner = "昵称已更新为「${updated.displayName}」。"
-                            } catch (failure: CareerPilotApiException) {
-                                if (failure.status == 401) {
-                                    showNicknameDialog = false
-                                    onUnauthorized(failure.message)
-                                } else {
-                                    nicknameError = failure.message
-                                }
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    },
-                ) {
-                    Text(if (busy) "保存中…" else "保存")
-                }
-            },
-            dismissButton = {
-                TextButton(enabled = !busy, onClick = { showNicknameDialog = false }) { Text("取消") }
-            },
+            onUnauthorized = onUnauthorized,
         )
     }
 
     if (showPasswordDialog) {
-        AlertDialog(
-            onDismissRequest = { if (!busy) showPasswordDialog = false },
-            title = { Text("修改密码", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "修改成功后，当前及其他设备的旧登录会话将立即失效，本机自动切换至新会话。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = currentPassword,
-                        onValueChange = {
-                            currentPassword = it.take(128)
-                            passwordError = null
-                        },
-                        label = { Text("当前密码") },
-                        singleLine = true,
-                        enabled = !busy,
-                        colors = cpTextFieldColors(),
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = newPassword,
-                        onValueChange = {
-                            newPassword = it.take(128)
-                            passwordError = null
-                        },
-                        label = { Text("新密码（12–128 位）") },
-                        singleLine = true,
-                        enabled = !busy,
-                        colors = cpTextFieldColors(),
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = confirmPassword,
-                        onValueChange = {
-                            confirmPassword = it.take(128)
-                            passwordError = null
-                        },
-                        label = { Text("确认新密码") },
-                        singleLine = true,
-                        enabled = !busy,
-                        colors = cpTextFieldColors(),
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    passwordError?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.error)
-                    }
-                }
+        PasswordChangeDialog(
+            api = api,
+            sessions = sessions,
+            token = token,
+            account = account,
+            onDismiss = { showPasswordDialog = false },
+            onBusyChanged = { busy = it },
+            onPasswordRotated = { newToken, message ->
+                onTokenRotated(newToken)
+                showPasswordDialog = false
+                savedBanner = message
             },
-            confirmButton = {
-                Button(
-                    enabled = !busy,
-                    shape = RoundedCornerShape(10.dp),
-                    onClick = {
-                        when {
-                            currentPassword.isEmpty() -> {
-                                passwordError = "请输入当前密码"
-                                return@Button
-                            }
-                            newPassword.length < 12 -> {
-                                passwordError = "新密码长度至少为 12 个字符"
-                                return@Button
-                            }
-                            newPassword != confirmPassword -> {
-                                passwordError = "两次输入的新密码不一致"
-                                return@Button
-                            }
-                            newPassword == currentPassword -> {
-                                passwordError = "新密码不能与当前密码相同"
-                                return@Button
-                            }
-                        }
-                        busy = true
-                        passwordError = null
-                        savedBanner = null
-                        error = null
-                        scope.launch {
-                            try {
-                                val result = api.changePassword(token, currentPassword, newPassword)
-                                onTokenRotated(result.accessToken)
-                                showPasswordDialog = false
-                                currentPassword = ""
-                                newPassword = ""
-                                confirmPassword = ""
-                                savedBanner = "密码已修改，已吊销 ${result.revokedSessions} 个旧登录会话。"
-                            } catch (failure: CareerPilotApiException) {
-                                if (failure.status == 401 && !failure.message.contains("当前密码")) {
-                                    showPasswordDialog = false
-                                    onUnauthorized(failure.message)
-                                } else {
-                                    passwordError = failure.message
-                                }
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    },
-                ) {
-                    Text(if (busy) "提交中…" else "确认修改")
-                }
+            onPasswordRecoveryToLogin = { message, cleanupFailed ->
+                showPasswordDialog = false
+                onPasswordRecoveryToLogin(message, cleanupFailed)
             },
-            dismissButton = {
-                TextButton(enabled = !busy, onClick = { showPasswordDialog = false }) { Text("取消") }
+            onUnauthorized = onUnauthorized,
+        )
+    }
+
+    if (showLogoutDialog) {
+        LogoutConfirmDialog(
+            account = account,
+            busy = busy,
+            onDismiss = { showLogoutDialog = false },
+            onConfirm = {
+                showLogoutDialog = false
+                onRequestLogout()
+            },
+        )
+    }
+
+    pendingUnsavedAction?.let { action ->
+        val label = if (action == "switch") "切换账号" else "退出登录"
+        UnsavedProfileConfirmDialog(
+            actionLabel = label,
+            onContinueEditing = { pendingUnsavedAction = null },
+            onDiscardAndProceed = {
+                pendingUnsavedAction = null
+                if (action == "switch") {
+                    onOpenSwitchAccount()
+                } else {
+                    showLogoutDialog = true
+                }
             },
         )
     }
@@ -675,7 +452,10 @@ internal fun RoleCatalogScreen(
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.weight(1f),
                                 )
-                                StatusBadge(role.id, BadgeTone.PRIMARY)
+                                StatusBadge(
+                                    text = if (role.isCustom) "私有岗位" else "官方岗位",
+                                    tone = BadgeTone.PRIMARY,
+                                )
                             }
                         }
                     }

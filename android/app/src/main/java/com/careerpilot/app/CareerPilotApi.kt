@@ -11,12 +11,14 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.ProtocolException
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLSocket
@@ -36,7 +38,8 @@ internal data class ApiErrorPayload(
     val messageId: String? = null,
 )
 
-internal class CareerPilotApi(private val baseUrl: String) {
+internal class CareerPilotApi(private val baseUrl: String) : AccountGateway {
+    internal val serverUrl: String get() = baseUrl
     val isConfigured: Boolean get() = baseUrl.isNotBlank()
 
     suspend fun roles(token: String? = null): List<RoleSummary> =
@@ -139,11 +142,11 @@ internal class CareerPilotApi(private val baseUrl: String) {
         JSONObject(body).getString("status") == "ok"
     }
 
-    suspend fun authenticate(
+    override suspend fun authenticate(
         email: String,
         password: String,
         register: Boolean,
-        displayName: String? = null,
+        displayName: String?,
     ): String {
         val path = if (register) "/auth/register" else "/auth/login"
         val payload = JSONObject().put("email", email).put("password", password)
@@ -157,10 +160,10 @@ internal class CareerPilotApi(private val baseUrl: String) {
         }
     }
 
-    suspend fun account(token: String): LearnerAccount =
+    override suspend fun account(token: String): LearnerAccount =
         request("/me/account", token = token, decode = ::decodeLearnerAccount)
 
-    suspend fun updateDisplayName(token: String, displayName: String): LearnerAccount = request(
+    override suspend fun updateDisplayName(token: String, displayName: String): LearnerAccount = request(
         "/me/account",
         method = "PATCH",
         token = token,
@@ -168,7 +171,7 @@ internal class CareerPilotApi(private val baseUrl: String) {
         decode = ::decodeLearnerAccount,
     )
 
-    suspend fun changePassword(
+    override suspend fun changePassword(
         token: String,
         currentPassword: String,
         newPassword: String,
@@ -182,7 +185,7 @@ internal class CareerPilotApi(private val baseUrl: String) {
         decode = ::decodeChangePasswordResult,
     )
 
-    suspend fun logout(token: String) = request("/auth/logout", method = "POST", token = token) { Unit }
+    override suspend fun logout(token: String) = request("/auth/logout", method = "POST", token = token) { Unit }
 
     suspend fun profile(token: String): LearningProfile? =
         request("/me/profile", token = token, decode = ::decodeProfile)
@@ -594,8 +597,32 @@ internal class CareerPilotApi(private val baseUrl: String) {
             decode(body)
         } catch (apiError: CareerPilotApiException) {
             throw apiError
-        } catch (_: IOException) {
-            throw CareerPilotApiException("无法连接服务，请检查网络和 API 地址")
+        } catch (_: SocketTimeoutException) {
+            throw CareerPilotApiException(
+                message = "请求超时，暂未收到服务端响应",
+                status = null,
+                errorCode = API_ERROR_NETWORK_TIMEOUT,
+            )
+        } catch (_: EOFException) {
+            throw CareerPilotApiException(
+                message = "请求超时，暂未收到服务端响应",
+                status = null,
+                errorCode = API_ERROR_NETWORK_TIMEOUT,
+            )
+        } catch (ioError: IOException) {
+            val isTimeoutLike = ioError.message?.let { msg ->
+                msg.contains("unexpected end of file", ignoreCase = true) ||
+                    msg.contains("connection reset", ignoreCase = true)
+            } == true
+            throw CareerPilotApiException(
+                message = if (isTimeoutLike) {
+                    "请求超时，暂未收到服务端响应"
+                } else {
+                    "无法连接服务，请检查网络和 API 地址"
+                },
+                status = null,
+                errorCode = if (isTimeoutLike) API_ERROR_NETWORK_TIMEOUT else API_ERROR_NETWORK,
+            )
         } catch (_: JSONException) {
             throw CareerPilotApiException("服务返回了无法读取的数据")
         } finally {

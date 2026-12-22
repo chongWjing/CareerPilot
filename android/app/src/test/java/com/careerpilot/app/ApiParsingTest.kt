@@ -841,7 +841,7 @@ class ApiParsingTest {
 
         var state = CustomRoleCreatorState(roleNameInput = "测试架构师", jdInput = "JD 内容")
             .onPreviewSucceeded(parsed, "测试架构师", "JD 内容")
-        val userScope = customRoleUserScope("tok-user-a")
+        val userScope = customRoleAccountScope("http://127.0.0.1:8012/api/v1", "user-a")
         val sig1 = customRoleCreatePayloadSignature(
             userScope = userScope,
             roleName = state.editableRoleName,
@@ -920,8 +920,8 @@ class ApiParsingTest {
         )
         var counter = 0
         val nextKey = { "idem-rec-${++counter}" }
-        val userA = customRoleUserScope("tok-user-a")
-        val userB = customRoleUserScope("tok-user-b")
+        val userA = customRoleAccountScope("http://127.0.0.1:8012/api/v1", "user-a")
+        val userB = customRoleAccountScope("http://127.0.0.1:8012/api/v1", "user-b")
 
         var initial = CustomRoleCreatorState(roleNameInput = "恢复测试岗", jdInput = "JD-A")
             .onPreviewSucceeded(parsed, "恢复测试岗", "JD-A")
@@ -1178,7 +1178,7 @@ class ApiParsingTest {
 
     @Test
     fun customRoleCreatorState_cp58FullQuotaOnlyAllowsExactPendingRetryAndPreservesSnapshot() {
-        val userScope = customRoleUserScope("tok-user-cp58")
+        val userScope = customRoleAccountScope("http://127.0.0.1:8012/api/v1", "user-cp58")
         val initialSkills = listOf(
             CustomSkillDraft("分布式事务", 1.2, 0.85, "核心能力"),
             CustomSkillDraft("限流降级", 1.0, 0.80, "稳定性"),
@@ -1365,9 +1365,9 @@ class ApiParsingTest {
             plan = null,
             analysisId = "ana-cp60-1",
         )
-        val scopeUserARole1 = jdMatchScopeKey("tok-a", "ai-product-manager")
-        val scopeUserBRole1 = jdMatchScopeKey("tok-b", "ai-product-manager")
-        val scopeUserARole2 = jdMatchScopeKey("tok-a", "llm-evaluation-engineer")
+        val scopeUserARole1 = jdMatchScopeKey("http://127.0.0.1:8012/api/v1", "user-a", "ai-product-manager")
+        val scopeUserBRole1 = jdMatchScopeKey("http://127.0.0.1:8012/api/v1", "user-b", "ai-product-manager")
+        val scopeUserARole2 = jdMatchScopeKey("http://127.0.0.1:8012/api/v1", "user-a", "llm-evaluation-engineer")
         val sig = jdReplanPayloadSignature("ai-product-manager", "ana-cp60-1", 50, sampleJd)
 
         val (pending, key) = JdMatchUiState()
@@ -1418,9 +1418,9 @@ class ApiParsingTest {
         }
         val store = JdMatchPendingStore(countingStorage)
 
-        val scopeUser1RoleA = jdMatchScopeKey("tok-user-1", "ai-product-manager")
-        val scopeUser1RoleB = jdMatchScopeKey("tok-user-1", "llm-evaluation-engineer")
-        val scopeUser2RoleA = jdMatchScopeKey("tok-user-2", "ai-product-manager")
+        val scopeUser1RoleA = jdMatchScopeKey("http://127.0.0.1:8012/api/v1", "user-1", "ai-product-manager")
+        val scopeUser1RoleB = jdMatchScopeKey("http://127.0.0.1:8012/api/v1", "user-1", "llm-evaluation-engineer")
+        val scopeUser2RoleA = jdMatchScopeKey("http://127.0.0.1:8012/api/v1", "user-2", "ai-product-manager")
 
         val jdA = "岗位 A 职责：负责企业级 AI 产品需求拆解与评测门禁建设。"
         val jdB = "岗位 B 职责：负责大模型离线基准评测、幻觉监控与自动化回归。"
