@@ -56,6 +56,8 @@ class RecalculatePlanRequest(BaseModel):
 class StartNextRoundRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    role_id: str | None = None
+    source_plan_id: UUID | None = None
     daily_minutes: Annotated[int | None, Field(strict=True, ge=5, le=480)] = None
     reason: str | None = None
 
@@ -846,23 +848,34 @@ def start_next_round_plan(
     if profile is None:
         raise HTTPException(409, "请先保存学习画像")
 
-    daily_minutes = (
-        payload.daily_minutes
-        if payload is not None and payload.daily_minutes is not None
-        else profile.daily_minutes
+    requested_role_id = (
+        payload.role_id.strip()
+        if payload is not None and payload.role_id and payload.role_id.strip()
+        else None
     )
-    reason = (
+    requested_source_plan_id = (
+        str(payload.source_plan_id)
+        if payload is not None and payload.source_plan_id is not None
+        else None
+    )
+    requested_daily_minutes = (
+        int(payload.daily_minutes)
+        if payload is not None and payload.daily_minutes is not None
+        else None
+    )
+    requested_reason = (
         payload.reason.strip()
         if payload is not None and payload.reason and payload.reason.strip()
-        else "开启新一轮七天训练（按最新掌握度与到期错题编排）"
+        else None
     )
     idem_key_str = str(idempotency_key)
     digest_payload = json.dumps(
         {
             "op": "next_round",
-            "role_id": profile.role_id,
-            "daily_minutes": int(daily_minutes),
-            "reason": reason,
+            "role_id": requested_role_id,
+            "source_plan_id": requested_source_plan_id,
+            "daily_minutes": requested_daily_minutes,
+            "reason": requested_reason,
         },
         ensure_ascii=False,
         sort_keys=True,
@@ -884,6 +897,15 @@ def start_next_round_plan(
             {"code": "idempotency_conflict", "message": "幂等键已被其他计划操作使用"},
         )
 
+    if requested_role_id is not None and requested_role_id != profile.role_id:
+        raise HTTPException(
+            409,
+            {
+                "code": "role_changed",
+                "message": "当前目标岗位已变更，请刷新后再开始下一轮",
+            },
+        )
+
     active_plan = session.scalar(
         select(TrainingPlan)
         .where(
@@ -899,6 +921,15 @@ def start_next_round_plan(
         raise HTTPException(
             409,
             {"code": "no_active_plan", "message": "当前岗位尚未生成训练计划，请先完成能力诊断"},
+        )
+
+    if requested_source_plan_id is not None and str(active_plan.id) != requested_source_plan_id:
+        raise HTTPException(
+            409,
+            {
+                "code": "plan_version_changed",
+                "message": "当前训练计划已更新，请刷新后再开始下一轮",
+            },
         )
 
     pending_count = int(
@@ -919,6 +950,16 @@ def start_next_round_plan(
             },
         )
 
+    daily_minutes = (
+        requested_daily_minutes
+        if requested_daily_minutes is not None
+        else profile.daily_minutes
+    )
+    reason = (
+        requested_reason
+        if requested_reason is not None
+        else "开启新一轮七天训练（按最新掌握度与到期错题编排）"
+    )
     profile.daily_minutes = daily_minutes
     due_boosts = _due_mistake_priority_boosts(session, login.user_id, profile.role_id)
     new_plan = recalculate_plan(

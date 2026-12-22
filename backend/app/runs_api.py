@@ -43,6 +43,35 @@ from app.rag_hybrid import search_role_knowledge
 
 logger = logging.getLogger(__name__)
 _TERMINAL_STATUSES = {"published", "failed", "interrupted", "rejected"}
+_ADMIN_ONLY_AUDIT_KEYS = {"reviewer", "reviewer_email", "admin_email"}
+
+
+def _sanitize_event_data(data: dict[str, Any], *, include_admin_audit: bool) -> dict[str, Any]:
+    if include_admin_audit or not isinstance(data, dict):
+        return dict(data) if isinstance(data, dict) else {}
+    return {k: v for k, v in data.items() if k not in _ADMIN_ONLY_AUDIT_KEYS}
+
+
+def _sanitize_result_summary(
+    summary: Any,
+    *,
+    visible_resource_id: str | None,
+    include_admin_audit: bool,
+) -> Any:
+    if not isinstance(summary, dict):
+        return summary
+    clean = dict(summary)
+    if visible_resource_id is None:
+        clean.pop("resource_id", None)
+    if not include_admin_audit:
+        for key in _ADMIN_ONLY_AUDIT_KEYS:
+            clean.pop(key, None)
+        manual_review = clean.get("manual_review")
+        if isinstance(manual_review, dict):
+            clean["manual_review"] = {
+                k: v for k, v in manual_review.items() if k not in _ADMIN_ONLY_AUDIT_KEYS
+            }
+    return clean
 
 
 @asynccontextmanager
@@ -109,7 +138,12 @@ def _parse_last_event_id(raw: str | None) -> int:
     return value
 
 
-def _fetch_events_snapshot(run_id: UUID, cursor: int) -> tuple[str, list[dict[str, Any]]]:
+def _fetch_events_snapshot(
+    run_id: UUID,
+    cursor: int,
+    *,
+    include_admin_audit: bool = False,
+) -> tuple[str, list[dict[str, Any]]]:
     with Session(engine) as session:
         run = session.get(AgentRun, run_id)
         if run is None:
@@ -125,7 +159,11 @@ def _fetch_events_snapshot(run_id: UUID, cursor: int) -> tuple[str, list[dict[st
             {
                 "seq": ev.seq,
                 "kind": ev.kind,
-                "data": {"run_id": str(run_id), "seq": ev.seq, **ev.data},
+                "data": {
+                    "run_id": str(run_id),
+                    "seq": ev.seq,
+                    **_sanitize_event_data(ev.data, include_admin_audit=include_admin_audit),
+                },
             }
             for ev in rows
         ]
@@ -136,13 +174,19 @@ async def _stream_run_events(
     run_id: UUID,
     cursor: int,
     *,
+    include_admin_audit: bool = False,
     keepalive_seconds: float = 10.0,
     max_wait_seconds: float = 300.0,
 ) -> AsyncIterator[str]:
     deadline = monotonic() + max_wait_seconds
     keepalive_at = monotonic() + keepalive_seconds
     while monotonic() < deadline:
-        status, events = await asyncio.to_thread(_fetch_events_snapshot, run_id, cursor)
+        status, events = await asyncio.to_thread(
+            _fetch_events_snapshot,
+            run_id,
+            cursor,
+            include_admin_audit=include_admin_audit,
+        )
         for ev in events:
             cursor = ev["seq"]
             payload = json.dumps(ev["data"], ensure_ascii=False)
@@ -261,9 +305,11 @@ def get_run(run_id: UUID, session: DatabaseSession, login: CurrentSession) -> di
         if resource is not None and (resource.published or is_admin)
         else None
     )
-    visible_summary = dict(run.result_summary) if isinstance(run.result_summary, dict) else run.result_summary
-    if visible_resource_id is None and isinstance(visible_summary, dict):
-        visible_summary.pop("resource_id", None)
+    visible_summary = _sanitize_result_summary(
+        run.result_summary,
+        visible_resource_id=visible_resource_id,
+        include_admin_audit=is_admin,
+    )
     return {
         "run_id": str(run.id),
         "task_id": str(run.task_id),
@@ -282,7 +328,7 @@ def get_run(run_id: UUID, session: DatabaseSession, login: CurrentSession) -> di
                 "seq": ev.seq,
                 "kind": ev.kind,
                 "stage": ev.stage,
-                "data": ev.data,
+                "data": _sanitize_event_data(ev.data, include_admin_audit=is_admin),
                 "created_at": ev.created_at.isoformat(),
             }
             for ev in events
@@ -298,6 +344,7 @@ def stream_run_events(
     last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
 ) -> Response:
     run = _owned_run(session, login.user_id, run_id)
+    is_admin = _is_admin(session, login.user_id)
     cursor = _parse_last_event_id(last_event_id)
     latest_seq = int(
         session.scalar(select(func.max(AgentEvent.seq)).where(AgentEvent.run_id == run.id)) or 0
@@ -309,7 +356,7 @@ def stream_run_events(
 
     session.close()
     return StreamingResponse(
-        _stream_run_events(run.id, cursor),
+        _stream_run_events(run.id, cursor, include_admin_audit=is_admin),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

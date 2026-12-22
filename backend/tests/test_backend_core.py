@@ -4314,11 +4314,21 @@ def test_cp66_run_review_guard_and_rejected_sse_stream() -> None:
         assert rejected.json()["run"]["status"] == "rejected"
         assert rejected.json()["resource"]["published"] is False
 
+        # CP-72: Admin audit retains reviewer email, while learner detail & SSE never leak admin login email
+        admin_detail = client.get(f"/api/v1/admin/runs/{run_with_res_id}", headers=admin_headers)
+        assert admin_detail.status_code == 200, admin_detail.text
+        assert admin_detail.json()["run"]["result_summary"]["manual_review"]["reviewer"] == admin_email
+        assert any(ev["data"].get("reviewer") == admin_email for ev in admin_detail.json()["events"])
+
         learner_run = client.get(f"/api/v1/runs/{run_with_res_id}", headers=learner_headers)
         assert learner_run.status_code == 200, learner_run.text
         assert learner_run.json()["status"] == "rejected"
         assert learner_run.json()["resource_id"] is None
         assert "resource_id" not in (learner_run.json().get("result_summary") or {})
+        assert admin_email not in learner_run.text
+        assert "reviewer" not in ((learner_run.json().get("result_summary") or {}).get("manual_review") or {})
+        assert all("reviewer" not in (ev.get("data") or {}) for ev in learner_run.json()["events"])
+        assert learner_run.json()["error_message"] == "证据不足需重新生成"
         assert client.get(f"/api/v1/resources/{resource_id}", headers=learner_headers).status_code == 409
 
         with client.stream(
@@ -4331,6 +4341,8 @@ def test_cp66_run_review_guard_and_rejected_sse_stream() -> None:
         assert "id: 1" in raw_sse and "id: 2" in raw_sse and "id: 3" in raw_sse
         assert '"status": "rejected"' in raw_sse
         assert "证据不足需重新生成" in raw_sse
+        assert admin_email not in raw_sse
+        assert '"reviewer"' not in raw_sse
 
         with client.stream(
             "GET",
@@ -4340,6 +4352,9 @@ def test_cp66_run_review_guard_and_rejected_sse_stream() -> None:
             assert tail_resp.status_code == 200
             tail_sse = "".join(tail_resp.iter_text())
         assert "id: 3" in tail_sse and "id: 2" not in tail_sse
+        assert "证据不足需重新生成" in tail_sse
+        assert admin_email not in tail_sse
+        assert '"reviewer"' not in tail_sse
 
         at_head = client.get(
             f"/api/v1/runs/{run_with_res_id}/events",
@@ -4512,6 +4527,237 @@ def test_cp65_next_round_plan_idempotency_and_old_case_review() -> None:
         assert len(active_plans) == 1
         assert active_plans[0]["version"] == expected_version + 1
         assert next(p for p in history if p["id"] == round1_id)["active"] is False
+    finally:
+        with Session(engine) as session:
+            session.execute(delete(User).where(User.email.in_(created_emails)))
+            session.commit()
+
+
+def test_cp68_cp69_cp71_next_round_guards_omitted_idempotency_and_cross_role_review_budget() -> None:
+    learner_api.attempts_by_client.clear()
+    learner_api.attempt_count = 0
+    learner_api.window_ends = 0.0
+    app = FastAPI()
+    app.include_router(learner_router)
+    app.include_router(plan_api.router)
+    app.include_router(admin_api.router)
+    client = TestClient(app)
+
+    tag = uuid4().hex[:8]
+    learner_email = f"cp68-learner-{tag}@example.com"
+    admin_email = f"cp68-admin-{tag}@example.com"
+    pwd = "StrongCp68Password123!"
+    role_a = "ai-product-manager"
+    role_b = "llm-evaluation-engineer"
+    skill_a = "ai-pm-requirements-discovery"
+    created_emails = [learner_email, admin_email]
+
+    try:
+        reg = client.post("/api/v1/auth/register", json={"email": learner_email, "password": pwd})
+        assert reg.status_code == 201, reg.text
+        headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+        learner_id = UUID(client.get("/api/v1/me/account", headers=headers).json()["id"])
+
+        prof_a = client.put(
+            "/api/v1/me/profile",
+            headers=headers,
+            json={"role_id": role_a, "level": "beginner", "goal": "CP-68/69/71", "daily_minutes": 45, "preferences": ""},
+        )
+        assert prof_a.status_code == 200, prof_a.text
+
+        with Session(engine) as session:
+            session.add(
+                User(
+                    id=uuid4(),
+                    email=admin_email,
+                    password_hash=learner_api.passwords.hash(pwd),
+                    account_role="admin",
+                )
+            )
+            now = datetime.now(UTC)
+            plan_a1 = plan_api.recalculate_plan(
+                session,
+                user_id=learner_id,
+                role_id=role_a,
+                daily_minutes=45,
+                reason="A 第 1 轮",
+            )
+            plan_b1 = plan_api.recalculate_plan(
+                session,
+                user_id=learner_id,
+                role_id=role_b,
+                daily_minutes=24,
+                reason="B 第 1 轮",
+            )
+            old_case = DiagnosticAttempt(
+                id=uuid4(),
+                user_id=learner_id,
+                role_id=role_a,
+                kind="practical_case",
+                task_id=None,
+                start_key=uuid4(),
+                questions=[{"id": "case-cp69", "skill_id": skill_a, "prompt": "案例题", "rubric": [{"criterion": "拆解", "max_score": 10, "guidance": ""}]}],
+                submit_key=uuid4(),
+                answers={"case-cp69": "作答内容"},
+                result={
+                    "skill_id": skill_a,
+                    "skill_name": "场景与需求拆解",
+                    "total_score": 6,
+                    "max_score": 10,
+                    "grading_mode": "rule_pending_review",
+                    "mastery_pending": True,
+                    "daily_minutes_at_submission": 45,
+                    "rubric_breakdown": [{"criterion": "拆解", "score": 6, "max_score": 10, "comment": "初评"}],
+                },
+                submitted_at=now,
+            )
+            session.add(old_case)
+            session.commit()
+            plan_a1_id = str(plan_a1.id)
+            plan_b1_id = str(plan_b1.id)
+            old_case_id = str(old_case.id)
+
+        def _finish_role_current() -> dict:
+            cur = client.get("/api/v1/plans/current", headers=headers).json()["plan"]
+            for idx, task in enumerate(cur["tasks"]):
+                if task["status"] == "pending":
+                    target_status = "completed" if idx % 2 == 0 else "skipped"
+                    res = client.patch(f"/api/v1/tasks/{task['id']}", headers=headers, json={"status": target_status})
+                    assert res.status_code == 200, res.text
+            return client.get("/api/v1/plans/current", headers=headers).json()["plan"]
+
+        # Finish Role A v1 and Role B v1
+        _finish_role_current()
+        assert client.put(
+            "/api/v1/me/profile",
+            headers=headers,
+            json={"role_id": role_b, "level": "beginner", "goal": "切到 B", "daily_minutes": 24, "preferences": ""},
+        ).status_code == 200
+        _finish_role_current()
+
+        # CP-68 (cross-role): stale Role A page confirms next-round while profile is on Role B -> 409 role_changed
+        stale_cross = client.post(
+            "/api/v1/plans/next-round",
+            headers={**headers, "Idempotency-Key": str(uuid4())},
+            json={"role_id": role_a, "source_plan_id": plan_a1_id, "daily_minutes": 45, "reason": "旧页确认"},
+        )
+        assert stale_cross.status_code == 409, stale_cross.text
+        assert stale_cross.json()["detail"]["code"] == "role_changed"
+        b_after_stale = client.get("/api/v1/plans/current", headers=headers).json()["plan"]
+        assert b_after_stale["id"] == plan_b1_id
+        assert b_after_stale["version"] == 1
+        assert b_after_stale["daily_minutes"] == 24
+        assert client.get("/api/v1/me/profile", headers=headers).json()["profile"]["daily_minutes"] == 24
+
+        # Switch back to Role A (45m) and test CP-71 omitted daily_minutes replay after profile budget changes
+        assert client.put(
+            "/api/v1/me/profile",
+            headers=headers,
+            json={"role_id": role_a, "level": "beginner", "goal": "回到 A", "daily_minutes": 45, "preferences": ""},
+        ).status_code == 200
+        omitted_key = str(uuid4())
+        r_omit_1 = client.post(
+            "/api/v1/plans/next-round",
+            headers={**headers, "Idempotency-Key": omitted_key},
+            json={},
+        )
+        assert r_omit_1.status_code == 200, r_omit_1.text
+        plan_a2 = r_omit_1.json()["plan"]
+        assert plan_a2["version"] == 2
+        assert plan_a2["daily_minutes"] == 45
+
+        # Change profile daily_minutes 45 -> 24 without replanning, then replay exact same omitted {} + omitted_key
+        assert client.put(
+            "/api/v1/me/profile",
+            headers=headers,
+            json={"role_id": role_a, "level": "beginner", "goal": "改预算", "daily_minutes": 24, "preferences": ""},
+        ).status_code == 200
+        r_omit_replay = client.post(
+            "/api/v1/plans/next-round",
+            headers={**headers, "Idempotency-Key": omitted_key},
+            json={},
+        )
+        assert r_omit_replay.status_code == 200, r_omit_replay.text
+        assert r_omit_replay.json()["plan"]["id"] == plan_a2["id"]
+        assert r_omit_replay.json()["plan"]["version"] == 2
+        # Replay must NOT rewrite profile budget back to 45
+        assert client.get("/api/v1/me/profile", headers=headers).json()["profile"]["daily_minutes"] == 24
+
+        # Explicit daily_minutes with same omitted_key MUST still conflict (409)
+        r_omit_conflict = client.post(
+            "/api/v1/plans/next-round",
+            headers={**headers, "Idempotency-Key": omitted_key},
+            json={"daily_minutes": 24},
+        )
+        assert r_omit_conflict.status_code == 409, r_omit_conflict.text
+        assert r_omit_conflict.json()["detail"]["code"] == "idempotency_conflict"
+
+        # Finish Role A v2, then test CP-68 (same-role stale source_plan_id v1 with new key -> 409 plan_version_changed)
+        _finish_role_current()
+        stale_same_role = client.post(
+            "/api/v1/plans/next-round",
+            headers={**headers, "Idempotency-Key": str(uuid4())},
+            json={"role_id": role_a, "source_plan_id": plan_a1_id, "daily_minutes": 45},
+        )
+        assert stale_same_role.status_code == 409, stale_same_role.text
+        assert stale_same_role.json()["detail"]["code"] == "plan_version_changed"
+
+        # Start Role A v3 with 24 min using correct source_plan_id (plan_a2.id)
+        r_a3 = client.post(
+            "/api/v1/plans/next-round",
+            headers={**headers, "Idempotency-Key": str(uuid4())},
+            json={"role_id": role_a, "source_plan_id": plan_a2["id"], "daily_minutes": 24, "reason": "A 第 3 轮"},
+        )
+        assert r_a3.status_code == 200, r_a3.text
+        plan_a3 = r_a3.json()["plan"]
+        assert plan_a3["version"] == 3
+        assert plan_a3["daily_minutes"] == 24
+        # Mark Day 1 task completed on Role A v3 so we verify preserved tasks after cross-role review
+        day1_task_id = plan_a3["tasks"][0]["id"]
+        assert client.patch(f"/api/v1/tasks/{day1_task_id}", headers=headers, json={"status": "completed"}).status_code == 200
+
+        # CP-69: Switch to Role B, then admin reviews Role A's old 45m case submission
+        assert client.put(
+            "/api/v1/me/profile",
+            headers=headers,
+            json={"role_id": role_b, "level": "beginner", "goal": "复核前切到 B", "daily_minutes": 24, "preferences": ""},
+        ).status_code == 200
+        admin_login = client.post("/api/v1/admin/auth/login", json={"email": admin_email, "password": pwd})
+        assert admin_login.status_code == 200, admin_login.text
+        admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+        reviewed = client.post(
+            f"/api/v1/admin/case-submissions/{old_case_id}/review",
+            headers=admin_headers,
+            json={"scores": [{"score": 9, "feedback": "拆解清晰"}], "note": "跨岗复核保留新预算"},
+        )
+        assert reviewed.status_code == 200, reviewed.text
+        # Duplicate review blocked (counted once)
+        dup_review = client.post(
+            f"/api/v1/admin/case-submissions/{old_case_id}/review",
+            headers=admin_headers,
+            json={"scores": [{"score": 8, "feedback": "重复"}], "note": "重复"},
+        )
+        assert dup_review.status_code == 409
+
+        # Role B stays completely untouched (v1, 24m)
+        b_after_review = client.get("/api/v1/plans/current", headers=headers).json()["plan"]
+        assert b_after_review["id"] == plan_b1_id
+        assert b_after_review["version"] == 1
+        assert b_after_review["daily_minutes"] == 24
+
+        # Switch back to Role A -> active plan must preserve 24m budget (NOT revert to 45m), keep completed task, and advance to v4
+        assert client.put(
+            "/api/v1/me/profile",
+            headers=headers,
+            json={"role_id": role_a, "level": "beginner", "goal": "复核后回 A", "daily_minutes": 24, "preferences": ""},
+        ).status_code == 200
+        a_after_review = client.get("/api/v1/plans/current", headers=headers).json()["plan"]
+        assert a_after_review["version"] == 4
+        assert a_after_review["daily_minutes"] == 24
+        assert any(t["day"] == 1 and t["status"] == "completed" for t in a_after_review["tasks"])
+        report_a = client.get("/api/v1/me/report", headers=headers).json()
+        assert len([c for c in report_a["changes"] if c["source_type"] == "practical_case"]) == 1
+        assert [p["version"] for p in report_a["plan_history"] if p["active"]] == [4]
     finally:
         with Session(engine) as session:
             session.execute(delete(User).where(User.email.in_(created_emails)))

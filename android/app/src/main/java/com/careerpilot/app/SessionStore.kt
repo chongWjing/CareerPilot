@@ -1,6 +1,7 @@
 package com.careerpilot.app
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -15,21 +16,26 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 internal class SharedPreferencesPendingStore(
-    context: Context,
-    prefsName: String,
+    private val prefs: SharedPreferences,
 ) : PendingKeyValueStore {
-    private val prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+    constructor(context: Context, prefsName: String) : this(
+        context.getSharedPreferences(prefsName, Context.MODE_PRIVATE),
+    )
 
     override fun contains(key: String): Boolean = prefs.contains(key)
 
     override fun getString(key: String): String? = prefs.getString(key, null)
 
     override fun putString(key: String, value: String) {
-        prefs.edit().putString(key, value).commit()
+        if (!prefs.edit().putString(key, value).commit()) {
+            throw IOException("Failed to persist preference key: $key")
+        }
     }
 
     override fun remove(key: String) {
-        prefs.edit().remove(key).commit()
+        if (!prefs.edit().remove(key).commit()) {
+            throw IOException("Failed to remove preference key: $key")
+        }
     }
 }
 

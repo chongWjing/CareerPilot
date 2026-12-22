@@ -3,6 +3,7 @@ package com.careerpilot.app
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.util.Locale
 
 internal interface AccountGateway {
@@ -41,6 +42,10 @@ internal sealed interface PendingRecoveryMarker {
         val targetAccountMaskedEmail: String,
         val errorMessage: String,
     ) : PendingRecoveryMarker
+
+    data class Corrupted(
+        val errorMessage: String = "本机恢复记录已损坏，无法确认上次退出或切换结果。",
+    ) : PendingRecoveryMarker
 }
 
 internal class PendingRecoveryStore(
@@ -50,8 +55,10 @@ internal class PendingRecoveryStore(
     private val storageKey = "pending_recovery_${normalizeServerScope(server)}"
 
     fun read(): PendingRecoveryMarker? {
-        val raw = storage.getString(storageKey) ?: return null
         return try {
+            if (!storage.contains(storageKey)) return null
+            val raw = storage.getString(storageKey)
+            if (raw.isNullOrBlank()) return PendingRecoveryMarker.Corrupted()
             val obj = JSONObject(raw)
             when (obj.optString("kind")) {
                 "active_logout" -> PendingRecoveryMarker.ActiveLogout(
@@ -67,10 +74,10 @@ internal class PendingRecoveryStore(
                     targetAccountMaskedEmail = obj.optString("target_account_masked_email", ""),
                     errorMessage = obj.optString("error_message", "网络异常，暂未确认原账号退出"),
                 )
-                else -> null
+                else -> PendingRecoveryMarker.Corrupted()
             }
         } catch (_: Exception) {
-            null
+            PendingRecoveryMarker.Corrupted()
         }
     }
 
@@ -89,6 +96,8 @@ internal class PendingRecoveryStore(
                 .put("target_account_name", marker.targetAccountName)
                 .put("target_account_masked_email", marker.targetAccountMaskedEmail)
                 .put("error_message", marker.errorMessage)
+            is PendingRecoveryMarker.Corrupted ->
+                throw IllegalArgumentException("Cannot persist Corrupted recovery marker")
         }
         storage.putString(storageKey, obj.toString())
     }
@@ -149,8 +158,16 @@ internal fun resolveStartupRecovery(
     if (hasLiveRecoveryInMemory) {
         return StartupRecoveryDecision.RestoreInMemoryRecovery
     }
-    val marker = sessions.readPendingRecovery() ?: return StartupRecoveryDecision.Normal
-    return StartupRecoveryDecision.RequireReloginAfterRestart(marker)
+    val marker = try {
+        sessions.readPendingRecovery()
+    } catch (_: Exception) {
+        PendingRecoveryMarker.Corrupted()
+    }
+    return if (marker != null) {
+        StartupRecoveryDecision.RequireReloginAfterRestart(marker)
+    } else {
+        StartupRecoveryDecision.Normal
+    }
 }
 
 internal interface SessionPersistence {
@@ -210,13 +227,16 @@ internal class RecentAccountStore(
         val target = email.trim()
         if (target.isBlank()) return
         val remaining = read().filterNot { it.email.equals(target, ignoreCase = true) }
-        if (remaining.isEmpty()) {
-            if (storage.contains(normalizedKey)) storage.remove(normalizedKey)
-        } else {
-            persist(remaining)
-        }
-        if (legacyKey != normalizedKey && storage.contains(legacyKey)) {
-            storage.remove(legacyKey)
+        try {
+            if (remaining.isEmpty()) {
+                if (storage.contains(normalizedKey)) storage.remove(normalizedKey)
+            } else {
+                persist(remaining)
+            }
+            if (legacyKey != normalizedKey && storage.contains(legacyKey)) {
+                storage.remove(legacyKey)
+            }
+        } catch (_: IOException) {
         }
     }
 
@@ -225,9 +245,12 @@ internal class RecentAccountStore(
         entries.forEach { entry ->
             arr.put(JSONObject().put("email", entry.email).put("display_name", entry.displayName))
         }
-        storage.putString(normalizedKey, arr.toString())
-        if (legacyKey != normalizedKey && storage.contains(legacyKey)) {
-            storage.remove(legacyKey)
+        try {
+            storage.putString(normalizedKey, arr.toString())
+            if (legacyKey != normalizedKey && storage.contains(legacyKey)) {
+                storage.remove(legacyKey)
+            }
+        } catch (_: IOException) {
         }
     }
 
@@ -504,7 +527,18 @@ internal suspend fun executeAccountSwitch(
         }
     }
 
-    safeClearPendingRecovery(sessions)
+    try {
+        sessions.clearPendingRecovery()
+    } catch (failure: Exception) {
+        if (failure is CancellationException) throw failure
+        return AccountSwitchOutcome.OldLogoutNetworkPaused(
+            oldToken = currentToken,
+            oldAccount = currentAccount,
+            targetToken = tokenB,
+            targetAccount = accountB,
+            message = "原账号已退出，但无法清理本机交接记录，请重试确认。",
+        )
+    }
     safeRecordRecentAccount(sessions, accountB.email, accountB.displayName)
     return AccountSwitchOutcome.Switched(tokenB, accountB)
 }
@@ -552,7 +586,7 @@ internal suspend fun executeLocalOnlyLogout(
     sessions: SessionPersistence,
 ): LocalOnlyLogoutOutcome = try {
     sessions.clear()
-    safeClearPendingRecovery(sessions)
+    sessions.clearPendingRecovery()
     LocalOnlyLogoutOutcome.Cleared
 } catch (failure: Exception) {
     if (failure is CancellationException) throw failure
@@ -561,7 +595,7 @@ internal suspend fun executeLocalOnlyLogout(
 
 private suspend fun clearLocalTokenSafely(sessions: SessionPersistence): Boolean = try {
     sessions.clear()
-    safeClearPendingRecovery(sessions)
+    sessions.clearPendingRecovery()
     true
 } catch (failure: Exception) {
     if (failure is CancellationException) throw failure

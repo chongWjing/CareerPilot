@@ -172,7 +172,10 @@ internal fun AccountScreen() {
 
     fun applyAccountSwitchSuccess(newToken: String, newAccount: LearnerAccount) {
         sessionEpoch += 1L
-        sessions.clearPendingRecovery()
+        try {
+            sessions.clearPendingRecovery()
+        } catch (_: Exception) {
+        }
         resetAccountUiMemory()
         error = null
         authNotice = null
@@ -341,6 +344,8 @@ internal fun AccountScreen() {
                                             "已清理本机登录状态，请重新登录。原账号在服务端的退出结果未知。"
                                         is PendingRecoveryMarker.SwitchHandoff ->
                                             "已清理本机登录状态，请重新登录。原账号「${restartMarker.oldAccountName}」在服务端的退出结果未知。"
+                                        is PendingRecoveryMarker.Corrupted ->
+                                            "已清理本机登录状态，请重新登录。原账号在服务端的退出结果未知。"
                                     },
                                     isNotice = true,
                                 )
@@ -410,16 +415,19 @@ internal fun AccountScreen() {
                             try {
                                 try {
                                     api.logout(recovery.oldToken)
-                                    try {
-                                        sessions.recordRecentAccount(
-                                            recovery.targetAccount.email,
-                                            recovery.targetAccount.displayName,
-                                        )
+                                    val cleared = try {
+                                        sessions.clearPendingRecovery()
+                                        true
                                     } catch (_: Exception) {
+                                        false
                                     }
-                                    applyAccountSwitchSuccess(recovery.targetToken, recovery.targetAccount)
-                                } catch (failure: CareerPilotApiException) {
-                                    if (failure.status == 401) {
+                                    if (!cleared) {
+                                        setLogoutRecoveryState(
+                                            recovery.copy(
+                                                errorMessage = "已处理原账号，但无法清理本机交接记录，请重试或选择「清理本机并重新登录」。",
+                                            ),
+                                        )
+                                    } else {
                                         try {
                                             sessions.recordRecentAccount(
                                                 recovery.targetAccount.email,
@@ -428,6 +436,31 @@ internal fun AccountScreen() {
                                         } catch (_: Exception) {
                                         }
                                         applyAccountSwitchSuccess(recovery.targetToken, recovery.targetAccount)
+                                    }
+                                } catch (failure: CareerPilotApiException) {
+                                    if (failure.status == 401) {
+                                        val cleared = try {
+                                            sessions.clearPendingRecovery()
+                                            true
+                                        } catch (_: Exception) {
+                                            false
+                                        }
+                                        if (!cleared) {
+                                            setLogoutRecoveryState(
+                                                recovery.copy(
+                                                    errorMessage = "已处理原账号，但无法清理本机交接记录，请重试或选择「清理本机并重新登录」。",
+                                                ),
+                                            )
+                                        } else {
+                                            try {
+                                                sessions.recordRecentAccount(
+                                                    recovery.targetAccount.email,
+                                                    recovery.targetAccount.displayName,
+                                                )
+                                            } catch (_: Exception) {
+                                            }
+                                            applyAccountSwitchSuccess(recovery.targetToken, recovery.targetAccount)
+                                        }
                                     } else {
                                         val updated = recovery.copy(errorMessage = failure.message)
                                         try {
@@ -452,15 +485,29 @@ internal fun AccountScreen() {
                         }
                     },
                     onSecondaryAction = {
-                        try {
-                            sessions.recordRecentAccount(
-                                recovery.targetAccount.email,
-                                recovery.targetAccount.displayName,
-                            )
+                        val cleared = try {
+                            sessions.clearPendingRecovery()
+                            true
                         } catch (_: Exception) {
+                            false
                         }
-                        applyAccountSwitchSuccess(recovery.targetToken, recovery.targetAccount)
-                        overlayBanner = "已进入「${recovery.targetAccount.displayName}」（原账号服务端会话可能仍有效）。"
+                        if (!cleared) {
+                            setLogoutRecoveryState(
+                                recovery.copy(
+                                    errorMessage = "已处理原账号，但无法清理本机交接记录，请重试或选择「清理本机并重新登录」。",
+                                ),
+                            )
+                        } else {
+                            try {
+                                sessions.recordRecentAccount(
+                                    recovery.targetAccount.email,
+                                    recovery.targetAccount.displayName,
+                                )
+                            } catch (_: Exception) {
+                            }
+                            applyAccountSwitchSuccess(recovery.targetToken, recovery.targetAccount)
+                            overlayBanner = "已进入「${recovery.targetAccount.displayName}」（原账号服务端会话可能仍有效）。"
+                        }
                     },
                     onTertiaryAction = {
                         busy = true

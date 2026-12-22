@@ -985,6 +985,11 @@ internal fun RestartedRecoveryGateScreen(
             "应用重启前，从「${marker.oldAccountName}」${marker.oldAccountMaskedEmail.ifBlank { "" }.let { if (it.isNotEmpty()) "（$it）" else "" }}切换到「${marker.targetAccountName}」${marker.targetAccountMaskedEmail.ifBlank { "" }.let { if (it.isNotEmpty()) "（$it）" else "" }}时，原账号的服务端退出结果尚未确认。",
             "重启后无法自动重试退出原账号，也不能在未确认前直接进入任一账号。请清理本机登录状态后重新登录；原账号在服务端的会话可能仍有效。",
         )
+        is PendingRecoveryMarker.Corrupted -> Triple(
+            "无法确认上次账号操作结果",
+            marker.errorMessage,
+            "为避免误用旧会话或串号，当前不会直接进入业务页面。请清理本机登录状态后重新登录；原账号在服务端的会话可能仍有效。",
+        )
     }
 
     AppScreenBackdrop {

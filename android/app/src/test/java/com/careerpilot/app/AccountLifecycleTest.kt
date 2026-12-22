@@ -1,5 +1,6 @@
 package com.careerpilot.app
 
+import android.content.SharedPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -560,5 +561,114 @@ class AccountLifecycleTest {
         assertEquals("tok-a", failingMarkerSessions.token)
         assertTrue(loggedOutTokens.contains("tok-b"))
         assertFalse(loggedOutTokens.contains("tok-a"))
+    }
+
+    @Test
+    fun cp70_sharedPreferencesCommitFailureAndCorruptedRecoveryMarkerFailClosed() = runBlocking {
+        val backing = mutableMapOf<String, String>()
+        var commitResult = true
+        val fakePrefs = object : SharedPreferences {
+            override fun getAll(): MutableMap<String, *> = backing.toMutableMap()
+            override fun getString(key: String?, defValue: String?): String? =
+                if (key != null && backing.containsKey(key)) backing[key] else defValue
+            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = null
+            override fun getInt(key: String?, defValue: Int): Int = defValue
+            override fun getLong(key: String?, defValue: Long): Long = defValue
+            override fun getFloat(key: String?, defValue: Float): Float = defValue
+            override fun getBoolean(key: String?, defValue: Boolean): Boolean = defValue
+            override fun contains(key: String?): Boolean = key != null && backing.containsKey(key)
+            override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+            override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+            override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+                private val pendingPuts = mutableMapOf<String, String>()
+                private val pendingRemoves = mutableSetOf<String>()
+                private var clearAll = false
+
+                override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply {
+                    if (key != null) {
+                        if (value == null) pendingRemoves += key else pendingPuts[key] = value
+                    }
+                }
+                override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = this
+                override fun putInt(key: String?, value: Int): SharedPreferences.Editor = this
+                override fun putLong(key: String?, value: Long): SharedPreferences.Editor = this
+                override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = this
+                override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = this
+                override fun remove(key: String?): SharedPreferences.Editor = apply {
+                    if (key != null) pendingRemoves += key
+                }
+                override fun clear(): SharedPreferences.Editor = apply { clearAll = true }
+                override fun commit(): Boolean {
+                    if (!commitResult) return false
+                    if (clearAll) backing.clear()
+                    pendingRemoves.forEach { backing.remove(it) }
+                    backing.putAll(pendingPuts)
+                    return true
+                }
+                override fun apply() {
+                    commit()
+                }
+            }
+        }
+
+        val server = "http://127.0.0.1:8012/api/v1"
+        val realPrefsStore = SharedPreferencesPendingStore(fakePrefs)
+        val recoveryStore = PendingRecoveryStore(realPrefsStore, server)
+        val markerKey = "pending_recovery_${normalizeServerScope(server)}"
+        val sessions = object : SessionPersistence {
+            var token: String? = "tok-a"
+            override suspend fun read(): String? = token
+            override suspend fun save(token: String) {
+                this.token = token
+            }
+            override suspend fun clear() {
+                this.token = null
+            }
+            override fun readRecentAccounts(): List<RecentAccountEntry> = emptyList()
+            override fun recordRecentAccount(email: String, displayName: String) {}
+            override fun removeRecentAccount(email: String) {}
+            override fun readPendingRecovery(): PendingRecoveryMarker? = recoveryStore.read()
+            override fun savePendingRecovery(marker: PendingRecoveryMarker) = recoveryStore.save(marker)
+            override fun clearPendingRecovery() = recoveryStore.clear()
+        }
+
+        val accountA = LearnerAccount("u-a", "a@example.com", "学员A", "learner")
+        val accountB = LearnerAccount("u-b", "b@example.com", "学员B", "learner")
+        val gateway = FakeAccountGateway()
+        val loggedOutTokens = mutableListOf<String>()
+        gateway.authenticateHandler = { _, _, _, _ -> "tok-b" }
+        gateway.accountHandler = { accountB }
+        gateway.logoutHandler = { tok -> loggedOutTokens += tok }
+
+        // 1. commit() == false while persisting SwitchHandoff must block saving tokenB and logging out A
+        commitResult = false
+        val aborted = executeAccountSwitch(gateway, sessions, "tok-a", accountA, "b@example.com", "password123456") { true }
+        assertTrue(aborted is AccountSwitchOutcome.SaveTargetFailed)
+        assertEquals("tok-a", sessions.token)
+        assertTrue(loggedOutTokens.contains("tok-b"))
+        assertFalse(loggedOutTokens.contains("tok-a"))
+
+        // 2. Corrupted, empty, or unknown-kind recovery markers must NEVER pass as Normal
+        commitResult = true
+        for (badRaw in listOf("{bad", "", """{"kind":"weird"}""")) {
+            backing[markerKey] = badRaw
+            val marker = recoveryStore.read()
+            assertTrue("Expected Corrupted for raw='$badRaw'", marker is PendingRecoveryMarker.Corrupted)
+            val decision = resolveStartupRecovery(sessions, hasLiveRecoveryInMemory = false)
+            assertTrue(decision is StartupRecoveryDecision.RequireReloginAfterRestart)
+            assertTrue((decision as StartupRecoveryDecision.RequireReloginAfterRestart).marker is PendingRecoveryMarker.Corrupted)
+        }
+
+        // 3. commit() == false on clearPendingRecovery must keep local cleanup failing until retry succeeds
+        commitResult = false
+        val failedCleanup = executeLocalOnlyLogout(sessions)
+        assertTrue(failedCleanup is LocalOnlyLogoutOutcome.LocalCleanupFailed)
+        assertTrue(backing.containsKey(markerKey))
+
+        commitResult = true
+        val okCleanup = executeLocalOnlyLogout(sessions)
+        assertTrue(okCleanup is LocalOnlyLogoutOutcome.Cleared)
+        assertFalse(backing.containsKey(markerKey))
+        assertTrue(resolveStartupRecovery(sessions, hasLiveRecoveryInMemory = false) is StartupRecoveryDecision.Normal)
     }
 }

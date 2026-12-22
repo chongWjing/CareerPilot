@@ -1691,9 +1691,10 @@ class ApiParsingTest {
         assertEquals("plan-v2", nextCompletedRound.sourcePlanId)
         assertEquals("nr-k4", nextCompletedRound.idempotencyKey)
 
-        // Wire check: POST /plans/next-round sends Idempotency-Key
+        // Wire check: POST /plans/next-round sends Idempotency-Key, role_id, and source_plan_id
         var seenKey: String? = null
         var seenPath: String? = null
+        var seenBody = ""
         val serverSocket = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
         val serverThread = thread(isDaemon = true) {
             serverSocket.accept().use { sock ->
@@ -1708,7 +1709,9 @@ class ApiParsingTest {
                     if (idx > 0) headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
                 }
                 val contentLen = headers["content-length"]?.toIntOrNull() ?: 0
-                if (contentLen > 0) readExact(input, contentLen)
+                if (contentLen > 0) {
+                    seenBody = readExact(input, contentLen).toString(Charsets.UTF_8)
+                }
                 seenKey = headers["idempotency-key"]
                 val body = """{"plan":{"id":"p-r2","role_id":"ai-product-manager","version":2,"daily_minutes":45,"replan_reason":"next","tasks":[]}}""".toByteArray(Charsets.UTF_8)
                 val head = (
@@ -1726,9 +1729,18 @@ class ApiParsingTest {
         }
         try {
             val api = CareerPilotApi("http://127.0.0.1:${serverSocket.localPort}/api/v1")
-            val plan = api.startNextRoundPlan("tok", "nr-wire-1", dailyMinutes = 45, reason = "第二轮")
+            val plan = api.startNextRoundPlan(
+                token = "tok",
+                idempotencyKey = "nr-wire-1",
+                dailyMinutes = 45,
+                reason = "第二轮",
+                roleId = "ai-product-manager",
+                sourcePlanId = "plan-v1",
+            )
             assertEquals("/api/v1/plans/next-round", seenPath)
             assertEquals("nr-wire-1", seenKey)
+            assertTrue(seenBody.contains(""""role_id":"ai-product-manager""""))
+            assertTrue(seenBody.contains(""""source_plan_id":"plan-v1""""))
             assertEquals("p-r2", plan?.id)
             assertEquals(2, plan?.version)
         } finally {

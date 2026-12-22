@@ -18,6 +18,7 @@ from app.models import (
     LearningResource,
     ResourceCitation,
     Role,
+    TrainingPlan,
     TrainingTask,
     User,
 )
@@ -375,11 +376,22 @@ def admin_review_case(
     apply_mastery = original.get("mastery_pending") is True and bool(skill_id)
     plan_data = original.get("plan")
     if apply_mastery:
-        minutes = (
-            profile.daily_minutes
-            if profile and profile.role_id == attempt.role_id
-            else int(original.get("daily_minutes_at_submission") or 30)
+        role_active_plan = session.scalar(
+            select(TrainingPlan)
+            .where(
+                TrainingPlan.user_id == attempt.user_id,
+                TrainingPlan.role_id == attempt.role_id,
+                TrainingPlan.active.is_(True),
+            )
+            .order_by(TrainingPlan.version.desc(), TrainingPlan.created_at.desc())
+            .limit(1)
         )
+        if role_active_plan is not None:
+            minutes = int(role_active_plan.daily_minutes)
+        elif profile and profile.role_id == attempt.role_id:
+            minutes = int(profile.daily_minutes)
+        else:
+            minutes = int(original.get("daily_minutes_at_submission") or 30)
         plan = sync_mastery_and_plan(
             session,
             user_id=attempt.user_id,

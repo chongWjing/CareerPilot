@@ -127,13 +127,19 @@ internal class NextRoundPendingStore(private val storage: PendingKeyValueStore) 
             .put("daily_minutes", request.dailyMinutes)
             .put("reason", request.reason)
             .toString()
-        storage.putString(keyFor(scopeKey), json)
+        try {
+            storage.putString(keyFor(scopeKey), json)
+        } catch (_: Exception) {
+        }
     }
 
     fun clear(scopeKey: String) {
         val key = keyFor(scopeKey)
-        if (storage.contains(key)) {
-            storage.remove(key)
+        try {
+            if (storage.contains(key)) {
+                storage.remove(key)
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -399,13 +405,22 @@ internal fun TodayScreen(
                 }
             },
             onConfirm = { newMinutes, reason ->
+                val activePlan = loadedPlan
+                if (activePlan == null || activePlan.roleId != profile.roleId) {
+                    nextRoundError = null
+                    showNextRoundDialog = false
+                    actionError = "当前目标岗位或计划已变化，正在刷新。"
+                    reloadKey++
+                    onDataChanged()
+                    return@StartNextRoundDialog
+                }
                 nextRoundBusy = true
                 nextRoundError = null
                 actionError = null
                 val request = nextRoundStore.resolveIdempotencyKey(
                     scopeKey = nextRoundScope,
-                    sourcePlanId = loadedPlan?.id.orEmpty(),
-                    roleId = profile.roleId,
+                    sourcePlanId = activePlan.id,
+                    roleId = activePlan.roleId,
                     dailyMinutes = newMinutes,
                     reason = reason,
                 )
@@ -416,6 +431,8 @@ internal fun TodayScreen(
                             idempotencyKey = request.idempotencyKey,
                             dailyMinutes = request.dailyMinutes,
                             reason = request.reason.ifBlank { null },
+                            roleId = activePlan.roleId,
+                            sourcePlanId = activePlan.id,
                         )
                         nextRoundStore.clear(nextRoundScope)
                         loadedRoleId = profile.roleId
@@ -427,11 +444,13 @@ internal fun TodayScreen(
                         onSelectDay(1)
                         onDataChanged()
                     } catch (failure: CareerPilotApiException) {
-                        if (failure.errorCode == "current_round_has_pending_tasks") {
+                        if (failure.errorCode in setOf("current_round_has_pending_tasks", "plan_version_changed", "role_changed")) {
                             nextRoundStore.clear(nextRoundScope)
                             nextRoundError = null
                             showNextRoundDialog = false
+                            actionError = if (failure.errorCode == "current_round_has_pending_tasks") null else failure.message
                             reloadKey++
+                            onDataChanged()
                             return@launch
                         }
                         if (failure.status != null && failure.status < 500) {

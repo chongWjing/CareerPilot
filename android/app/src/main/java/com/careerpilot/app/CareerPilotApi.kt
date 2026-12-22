@@ -255,8 +255,12 @@ internal class CareerPilotApi(private val baseUrl: String) : AccountGateway {
         idempotencyKey: String,
         dailyMinutes: Int? = null,
         reason: String? = null,
+        roleId: String? = null,
+        sourcePlanId: String? = null,
     ): TrainingPlan? {
         val payload = JSONObject()
+        if (!roleId.isNullOrBlank()) payload.put("role_id", roleId.trim())
+        if (!sourcePlanId.isNullOrBlank()) payload.put("source_plan_id", sourcePlanId.trim())
         if (dailyMinutes != null) payload.put("daily_minutes", dailyMinutes)
         if (!reason.isNullOrBlank()) payload.put("reason", reason.trim())
         return request(
