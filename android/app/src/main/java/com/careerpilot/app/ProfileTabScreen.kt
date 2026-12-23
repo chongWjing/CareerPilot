@@ -51,6 +51,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
+private data class PendingProfileReplan(
+    val roleId: String,
+    val sourcePlanId: String,
+    val targetMinutes: Int,
+)
+
 @Composable
 internal fun ProfileTabScreen(
     api: CareerPilotApi,
@@ -73,9 +79,15 @@ internal fun ProfileTabScreen(
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var savedBanner by remember { mutableStateOf<String?>(null) }
-    var pendingReplanMinutes by remember { mutableStateOf<Int?>(null) }
+    var pendingReplan by remember { mutableStateOf<PendingProfileReplan?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var profileDirty by remember { mutableStateOf(false) }
+
+    LaunchedEffect(profile.roleId) {
+        if (pendingReplan?.roleId != profile.roleId) {
+            pendingReplan = null
+        }
+    }
 
     var showNicknameDialog by rememberSaveable { mutableStateOf(false) }
     var showPasswordDialog by rememberSaveable { mutableStateOf(false) }
@@ -155,7 +167,7 @@ internal fun ProfileTabScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = cp.onSuccessContainer,
                     )
-                    pendingReplanMinutes?.let { targetMinutes ->
+                    pendingReplan?.let { target ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 enabled = !busy,
@@ -165,16 +177,33 @@ internal fun ProfileTabScreen(
                                     error = null
                                     scope.launch {
                                         try {
-                                            api.recalculatePlan(
+                                            val updated = api.recalculatePlan(
                                                 token = token,
-                                                dailyMinutes = targetMinutes,
+                                                dailyMinutes = target.targetMinutes,
                                                 reason = "按学习设置的新时长重排当前计划",
+                                                roleId = target.roleId,
+                                                sourcePlanId = target.sourcePlanId,
                                             )
-                                            pendingReplanMinutes = null
-                                            onProfileUpdated(profile.copy(dailyMinutes = targetMinutes))
-                                            savedBanner = "已按每天 $targetMinutes 分钟重排当前计划。"
+                                            pendingReplan = null
+                                            val appliedMinutes = updated?.dailyMinutes ?: target.targetMinutes
+                                            onProfileUpdated(profile.copy(dailyMinutes = appliedMinutes))
+                                            savedBanner = "已按每天 $appliedMinutes 分钟重排当前计划。"
                                         } catch (failure: CareerPilotApiException) {
-                                            if (failure.status == 401) onUnauthorized(failure.message) else error = failure.message
+                                            if (failure.errorCode in setOf("role_changed", "plan_version_changed")) {
+                                                pendingReplan = null
+                                                savedBanner = null
+                                                error = failure.message
+                                                try {
+                                                    api.profile(token)?.let { latest ->
+                                                        onProfileUpdated(latest)
+                                                    }
+                                                } catch (_: CareerPilotApiException) {
+                                                }
+                                            } else if (failure.status == 401) {
+                                                onUnauthorized(failure.message)
+                                            } else {
+                                                error = failure.message
+                                            }
                                         } finally {
                                             busy = false
                                         }
@@ -187,7 +216,7 @@ internal fun ProfileTabScreen(
                                 enabled = !busy,
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.dp, cp.cardBorder),
-                                onClick = { pendingReplanMinutes = null },
+                                onClick = { pendingReplan = null },
                             ) {
                                 Text("稍后", style = MaterialTheme.typography.labelMedium)
                             }
@@ -276,16 +305,28 @@ internal fun ProfileTabScreen(
                         onSave = { updated ->
                             busy = true
                             savedBanner = null
-                            pendingReplanMinutes = null
+                            pendingReplan = null
                             error = null
                             scope.launch {
                                 try {
                                     val nextProfile = api.saveProfile(token, updated)
                                     onProfileUpdated(nextProfile)
                                     profileDirty = false
-                                    val currentPlan = runCatching { api.currentPlan(token) }.getOrNull()
-                                    if (currentPlan != null && currentPlan.dailyMinutes != nextProfile.dailyMinutes) {
-                                        pendingReplanMinutes = nextProfile.dailyMinutes
+                                    val currentPlan = try {
+                                        api.currentPlan(token)
+                                    } catch (_: CareerPilotApiException) {
+                                        null
+                                    }
+                                    if (
+                                        currentPlan != null &&
+                                        currentPlan.roleId == nextProfile.roleId &&
+                                        currentPlan.dailyMinutes != nextProfile.dailyMinutes
+                                    ) {
+                                        pendingReplan = PendingProfileReplan(
+                                            roleId = currentPlan.roleId,
+                                            sourcePlanId = currentPlan.id,
+                                            targetMinutes = nextProfile.dailyMinutes,
+                                        )
                                         savedBanner = "学习设置已保存，当前计划仍为每天 ${currentPlan.dailyMinutes} 分钟。"
                                     } else {
                                         savedBanner = "学习设置已保存。如切换了目标岗位，建议前往「训练 → 能力诊断」重新生成计划。"

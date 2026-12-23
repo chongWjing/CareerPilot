@@ -43,6 +43,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
@@ -123,6 +124,40 @@ internal data class CustomRolePendingSnapshot(
     val editableSkills: List<CustomSkillDraft>,
 )
 
+internal sealed interface PendingPersistResult {
+    data object Saved : PendingPersistResult
+    data class Failed(val message: String) : PendingPersistResult
+}
+
+internal fun persistCustomRoleBeforeCreate(
+    store: CustomRolePendingStore,
+    userScope: String,
+    nextState: CustomRoleCreatorState,
+): PendingPersistResult = try {
+    store.write(userScope, nextState)
+    PendingPersistResult.Saved
+} catch (_: IOException) {
+    PendingPersistResult.Failed("无法在本机保存创建操作标识，暂未发起请求，请检查存储空间后重试。")
+}
+
+internal fun persistJdReplanBeforeSubmit(
+    store: JdMatchPendingStore,
+    scopeKey: String,
+    nextState: JdMatchUiState,
+): PendingPersistResult = try {
+    store.write(scopeKey, nextState)
+    PendingPersistResult.Saved
+} catch (_: IOException) {
+    PendingPersistResult.Failed("无法在本机保存重排操作标识，暂未发起请求，请检查存储空间后重试。")
+}
+
+internal fun clearPendingAfterSuccess(clearAction: () -> Unit): PendingPersistResult = try {
+    clearAction()
+    PendingPersistResult.Saved
+} catch (_: IOException) {
+    PendingPersistResult.Failed("本机临时记录清理失败，请点击重试清理（请勿重复提交）。")
+}
+
 internal data class JdMatchUiState(
     val jdInput: String = "",
     val analyzedJdText: String? = null,
@@ -133,13 +168,18 @@ internal data class JdMatchUiState(
     val pendingReplanIdempotencyKey: String? = null,
     val pendingReplanPayloadSignature: String? = null,
     val pendingReplanDailyMinutes: Int? = null,
+    val pendingCleanupAfterSuccess: Boolean = false,
 ) {
-    fun canAnalyze(): Boolean = jdInput.trim().length >= 20
+    fun canAnalyze(): Boolean = !pendingCleanupAfterSuccess && jdInput.trim().length >= 20
 
     fun canReplan(): Boolean =
-        result != null && jdInput.trim().length >= 20 && jdInput.trim() == analyzedJdText
+        !pendingCleanupAfterSuccess &&
+            result != null &&
+            jdInput.trim().length >= 20 &&
+            jdInput.trim() == analyzedJdText
 
     fun onJdChanged(raw: String): JdMatchUiState {
+        if (pendingCleanupAfterSuccess) return this
         val truncated = raw.length > MAX_JD_LENGTH
         val next = raw.take(MAX_JD_LENGTH)
         val changed = result != null && next.trim() != analyzedJdText
@@ -182,12 +222,17 @@ internal data class JdMatchUiState(
         ) to created
     }
 
-    fun onReplanSucceeded(): JdMatchUiState = copy(
+    fun onReplanSucceeded(cleanupFailed: Boolean = false): JdMatchUiState = copy(
         error = null,
-        expiredNotice = null,
+        expiredNotice = if (cleanupFailed) {
+            "计划已按 JD 重排成功，但本机暂存记录清理失败。请先核对新版计划，切勿重复提交重排。"
+        } else {
+            null
+        },
         pendingReplanIdempotencyKey = null,
         pendingReplanPayloadSignature = null,
         pendingReplanDailyMinutes = null,
+        pendingCleanupAfterSuccess = cleanupFailed,
     )
 
     fun onReplanFailed(status: Int?, errorCode: String?, message: String): JdMatchUiState {
@@ -235,6 +280,7 @@ internal fun encodeJdMatchUiState(
         .put("pending_replan_idempotency_key", state.pendingReplanIdempotencyKey ?: JSONObject.NULL)
         .put("pending_replan_payload_signature", state.pendingReplanPayloadSignature ?: JSONObject.NULL)
         .put("pending_replan_daily_minutes", state.pendingReplanDailyMinutes ?: JSONObject.NULL)
+        .put("pending_cleanup_after_success", state.pendingCleanupAfterSuccess)
 
     state.result?.let { r ->
         val gapsJson = JSONArray()
@@ -313,6 +359,7 @@ internal fun decodeJdMatchUiState(
             pendingReplanIdempotencyKey = root.optNonBlankString("pending_replan_idempotency_key"),
             pendingReplanPayloadSignature = root.optNonBlankString("pending_replan_payload_signature"),
             pendingReplanDailyMinutes = pendingMinutes,
+            pendingCleanupAfterSuccess = root.optBoolean("pending_cleanup_after_success", false),
         )
     } catch (_: JSONException) {
         JdMatchUiState()
@@ -334,19 +381,38 @@ internal class JdMatchPendingStore(private val storage: PendingKeyValueStore) {
     private fun keyFor(scopeKey: String): String = "$KEY_PREFIX$scopeKey"
 
     fun read(expectedScopeKey: String, legacyScopeKey: String? = null): JdMatchUiState {
-        val primary = decodeJdMatchUiState(storage.getString(keyFor(expectedScopeKey)), expectedScopeKey)
+        val rawPrimary = try {
+            storage.getString(keyFor(expectedScopeKey))
+        } catch (_: Exception) {
+            null
+        }
+        val primary = decodeJdMatchUiState(rawPrimary, expectedScopeKey)
         if (!primary.pendingReplanIdempotencyKey.isNullOrBlank()) {
             return primary
         }
         if (!legacyScopeKey.isNullOrBlank() && legacyScopeKey != expectedScopeKey) {
             val legacyKey = keyFor(legacyScopeKey)
-            val legacyRaw = storage.getString(legacyKey)
+            val legacyRaw = try {
+                storage.getString(legacyKey)
+            } catch (_: Exception) {
+                null
+            }
             if (!legacyRaw.isNullOrBlank()) {
                 val migrated = decodeJdMatchUiState(legacyRaw, legacyScopeKey)
                 if (!migrated.pendingReplanIdempotencyKey.isNullOrBlank()) {
-                    storage.putString(keyFor(expectedScopeKey), encodeJdMatchUiState(migrated, expectedScopeKey))
-                    if (storage.contains(legacyKey)) {
-                        storage.remove(legacyKey)
+                    val savedNew = try {
+                        storage.putString(keyFor(expectedScopeKey), encodeJdMatchUiState(migrated, expectedScopeKey))
+                        true
+                    } catch (_: IOException) {
+                        false
+                    }
+                    if (savedNew) {
+                        try {
+                            if (storage.contains(legacyKey)) {
+                                storage.remove(legacyKey)
+                            }
+                        } catch (_: IOException) {
+                        }
                     }
                     return migrated
                 }
@@ -898,12 +964,21 @@ internal class CustomRolePendingStore(private val storage: PendingKeyValueStore)
     private fun keyFor(accountScope: String): String = "$KEY_PREFIX$accountScope"
 
     fun read(accountScope: String, legacyTokenScope: String? = null): CustomRoleCreatorState {
-        val primary = decodeCustomRoleCreatorState(storage.getString(keyFor(accountScope)), accountScope)
+        val rawPrimary = try {
+            storage.getString(keyFor(accountScope))
+        } catch (_: Exception) {
+            null
+        }
+        val primary = decodeCustomRoleCreatorState(rawPrimary, accountScope)
         if (hasRecoveryState(primary)) {
             return primary
         }
         if (!legacyTokenScope.isNullOrBlank()) {
-            val legacyRaw = storage.getString(LEGACY_KEY_SNAPSHOT)
+            val legacyRaw = try {
+                storage.getString(LEGACY_KEY_SNAPSHOT)
+            } catch (_: Exception) {
+                null
+            }
             if (!legacyRaw.isNullOrBlank()) {
                 val decodedLegacy = decodeCustomRoleCreatorState(legacyRaw, legacyTokenScope)
                 if (hasRecoveryState(decodedLegacy)) {
@@ -913,9 +988,19 @@ internal class CustomRolePendingStore(private val storage: PendingKeyValueStore)
                     } else {
                         decodedLegacy
                     }
-                    storage.putString(keyFor(accountScope), encodeCustomRoleCreatorState(migrated, accountScope))
-                    if (storage.contains(LEGACY_KEY_SNAPSHOT)) {
-                        storage.remove(LEGACY_KEY_SNAPSHOT)
+                    val savedNew = try {
+                        storage.putString(keyFor(accountScope), encodeCustomRoleCreatorState(migrated, accountScope))
+                        true
+                    } catch (_: IOException) {
+                        false
+                    }
+                    if (savedNew) {
+                        try {
+                            if (storage.contains(LEGACY_KEY_SNAPSHOT)) {
+                                storage.remove(LEGACY_KEY_SNAPSHOT)
+                            }
+                        } catch (_: IOException) {
+                        }
                     }
                     return migrated
                 }
@@ -1011,6 +1096,8 @@ internal fun CustomRoleCreatorScreen(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
+    var pendingCleanupNotice by rememberSaveable(userScope) { mutableStateOf<String?>(null) }
+    var pendingCleanupSwitchedBack by rememberSaveable(userScope) { mutableStateOf(false) }
     var deleteSyncState by remember { mutableStateOf<DeleteSyncState?>(null) }
     var pendingDeleteRole by remember { mutableStateOf<RoleSummary?>(null) }
 
@@ -1029,11 +1116,20 @@ internal fun CustomRoleCreatorScreen(
             onRolesUpdated(updatedRoles)
             val synced = state.onRoleListSyncSucceeded()
             state = synced
-            pendingStore.write(userScope, synced)
-            if (created.switchedProfile) {
-                onBack()
-            } else {
-                statusNotice = "已创建「${created.role.name}」，生成 ${created.questionCount} 道初始题与学习大纲。"
+            when (clearPendingAfterSuccess { pendingStore.write(userScope, synced) }) {
+                PendingPersistResult.Saved -> {
+                    pendingCleanupNotice = null
+                    if (created.switchedProfile) {
+                        onBack()
+                    } else {
+                        statusNotice = "已创建「${created.role.name}」，生成 ${created.questionCount} 道初始题与学习大纲。"
+                    }
+                }
+                is PendingPersistResult.Failed -> {
+                    pendingCleanupSwitchedBack = created.switchedProfile
+                    pendingCleanupNotice =
+                        "岗位「${created.role.name}」已创建并核对到岗位列表，但本机临时记录清理失败；请勿重复创建，可点击重试清理。"
+                }
             }
         } catch (failure: CareerPilotApiException) {
             if (failure.status == 401) {
@@ -1041,7 +1137,10 @@ internal fun CustomRoleCreatorScreen(
             } else {
                 val failedSync = state.onRoleListSyncFailed(failure.message)
                 state = failedSync
-                pendingStore.write(userScope, failedSync)
+                try {
+                    pendingStore.write(userScope, failedSync)
+                } catch (_: IOException) {
+                }
             }
         }
     }
@@ -1062,6 +1161,57 @@ internal fun CustomRoleCreatorScreen(
         )
 
         error?.let { ErrorBanner(it, onDismiss = { error = null }) }
+        pendingCleanupNotice?.let { cleanupMsg ->
+            SurfaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = cp.warningContainer,
+                borderColor = cp.warning.copy(alpha = 0.35f),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = cleanupMsg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cp.onWarningContainer,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            enabled = !busy,
+                            onClick = {
+                                when (clearPendingAfterSuccess { pendingStore.clear(userScope) }) {
+                                    PendingPersistResult.Saved -> {
+                                        pendingCleanupNotice = null
+                                        if (pendingCleanupSwitchedBack) {
+                                            onBack()
+                                        } else {
+                                            statusNotice = "本机临时记录已清理完成。"
+                                        }
+                                    }
+                                    is PendingPersistResult.Failed -> {
+                                        pendingCleanupNotice =
+                                            "本机临时记录仍未能清理，请检查存储空间后重试（请勿重复创建岗位）。"
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("重试清理本机记录")
+                        }
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = onBack,
+                        ) {
+                            Text("返回")
+                        }
+                    }
+                }
+            }
+        }
         state.invalidationNotice?.let { notice ->
             SurfaceCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -1149,7 +1299,10 @@ internal fun CustomRoleCreatorScreen(
                             onClick = {
                                 val cleared = state.onRoleListSyncSucceeded()
                                 state = cleared
-                                pendingStore.write(userScope, cleared)
+                                try {
+                                    pendingStore.write(userScope, cleared)
+                                } catch (_: IOException) {
+                                }
                                 onBack()
                             },
                         ) {
@@ -1278,7 +1431,10 @@ internal fun CustomRoleCreatorScreen(
                             onClick = {
                                 val restored = state.restorePendingCreateSnapshot()
                                 state = restored
-                                pendingStore.write(userScope, restored)
+                                try {
+                                    pendingStore.write(userScope, restored)
+                                } catch (_: IOException) {
+                                }
                                 error = null
                             },
                             modifier = Modifier.padding(top = 6.dp),
@@ -1338,7 +1494,7 @@ internal fun CustomRoleCreatorScreen(
                     } else {
                         "AI 解析能力模型"
                     },
-                    enabled = !busy && state.canStartNewParse(customRoles.size),
+                    enabled = !busy && pendingCleanupNotice == null && state.canStartNewParse(customRoles.size),
                     onClick = {
                         val submittedRoleName = state.roleNameInput.trim()
                         val submittedJd = state.jdInput.trim()
@@ -1487,7 +1643,7 @@ internal fun CustomRoleCreatorScreen(
                                 "已达 5 个上限，仅支持原样重试"
                             else -> "确认创建并切换"
                         },
-                        enabled = !busy && canSubmitNow,
+                        enabled = !busy && pendingCleanupNotice == null && canSubmitNow,
                         onClick = {
                             val prepared = state.prepareCreateSubmit(
                                 customRoleCount = customRoles.size,
@@ -1498,8 +1654,14 @@ internal fun CustomRoleCreatorScreen(
                             val submittedRoleName = nextState.editableRoleName.trim()
                             val submittedJd = nextState.previewedJdInput.orEmpty()
                             val submittedSkills = nextState.editableSkills.map { it.copy(name = it.name.trim()) }
+                            when (val persisted = persistCustomRoleBeforeCreate(pendingStore, userScope, nextState)) {
+                                is PendingPersistResult.Failed -> {
+                                    error = persisted.message
+                                    return@PrimaryGradientButton
+                                }
+                                PendingPersistResult.Saved -> Unit
+                            }
                             state = nextState
-                            pendingStore.write(userScope, nextState)
                             busy = true
                             error = null
                             statusNotice = null
@@ -1519,12 +1681,21 @@ internal fun CustomRoleCreatorScreen(
                                     }
                                     val succeeded = state.onCreateSucceeded(created)
                                     state = succeeded
-                                    pendingStore.write(userScope, succeeded)
+                                    try {
+                                        pendingStore.write(userScope, succeeded)
+                                    } catch (_: IOException) {
+                                        pendingCleanupSwitchedBack = created.switchedProfile
+                                        pendingCleanupNotice =
+                                            "岗位「${created.role.name}」已创建成功，但本机临时记录更新失败；请勿重复创建，正在核对岗位列表。"
+                                    }
                                     syncRoleListAfterCreate(created)
                                 } catch (failure: CareerPilotApiException) {
                                     val failed = state.onCreateFailed(failure.status)
                                     state = failed
-                                    pendingStore.write(userScope, failed)
+                                    try {
+                                        pendingStore.write(userScope, failed)
+                                    } catch (_: IOException) {
+                                    }
                                     if (failure.status == 401) onUnauthorized(failure.message) else error = failure.message
                                 } finally {
                                     busy = false
@@ -1711,18 +1882,68 @@ internal fun JdMatchScreen(
         )
 
         uiState.error?.let { ErrorBanner(it, onDismiss = { uiState = uiState.copy(error = null) }) }
-        uiState.expiredNotice?.let { notice ->
+        if (uiState.pendingCleanupAfterSuccess) {
             SurfaceCard(
                 modifier = Modifier.fillMaxWidth(),
                 containerColor = cp.warningContainer,
                 borderColor = cp.warning.copy(alpha = 0.35f),
             ) {
-                Text(
-                    text = notice,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cp.onWarningContainer,
+                Column(
                     modifier = Modifier.padding(14.dp),
-                )
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = uiState.expiredNotice
+                            ?: "计划已按 JD 重排成功，但本机暂存记录清理失败。请先核对新版计划，切勿重复提交重排。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cp.onWarningContainer,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            enabled = !busy,
+                            onClick = {
+                                when (clearPendingAfterSuccess { pendingStore.clear(scopeKey) }) {
+                                    PendingPersistResult.Saved -> {
+                                        uiState = uiState.copy(pendingCleanupAfterSuccess = false, expiredNotice = null)
+                                        onPlanReplanned()
+                                    }
+                                    is PendingPersistResult.Failed -> {
+                                        uiState = uiState.copy(
+                                            expiredNotice = "本机暂存记录仍未能清理，请检查存储空间后重试（请勿重复重排）。",
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("重试清理本机记录")
+                        }
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = onPlanReplanned,
+                        ) {
+                            Text("前往核对计划")
+                        }
+                    }
+                }
+            }
+        } else {
+            uiState.expiredNotice?.let { notice ->
+                SurfaceCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = cp.warningContainer,
+                    borderColor = cp.warning.copy(alpha = 0.35f),
+                ) {
+                    Text(
+                        text = notice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cp.onWarningContainer,
+                        modifier = Modifier.padding(14.dp),
+                    )
+                }
             }
         }
 
@@ -1738,7 +1959,10 @@ internal fun JdMatchScreen(
                         val next = uiState.onJdChanged(raw)
                         uiState = next
                         if (hadPending) {
-                            pendingStore.write(scopeKey, next)
+                            try {
+                                pendingStore.write(scopeKey, next)
+                            } catch (_: IOException) {
+                            }
                         }
                     },
                     label = { Text("粘贴招聘 JD（至少 20 字）") },
@@ -1755,7 +1979,7 @@ internal fun JdMatchScreen(
                     },
                     minLines = 5,
                     maxLines = 10,
-                    enabled = !busy,
+                    enabled = !busy && !uiState.pendingCleanupAfterSuccess,
                     shape = RoundedCornerShape(14.dp),
                     colors = cpTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
@@ -1778,7 +2002,10 @@ internal fun JdMatchScreen(
                                 )
                                 val next = uiState.onAnalyzeSucceeded(parsed, trimmedJd)
                                 uiState = next
-                                pendingStore.write(scopeKey, next)
+                                try {
+                                    pendingStore.write(scopeKey, next)
+                                } catch (_: IOException) {
+                                }
                             } catch (failure: CareerPilotApiException) {
                                 if (failure.status == 401) {
                                     onUnauthorized(failure.message)
@@ -1896,8 +2123,14 @@ internal fun JdMatchScreen(
                                 dailyMinutes = effectiveMinutes,
                             )
                             val persisted = nextState.copy(error = null, expiredNotice = null)
+                            when (val saveResult = persistJdReplanBeforeSubmit(pendingStore, scopeKey, persisted)) {
+                                is PendingPersistResult.Failed -> {
+                                    uiState = uiState.copy(error = saveResult.message)
+                                    return@PrimaryGradientButton
+                                }
+                                PendingPersistResult.Saved -> Unit
+                            }
                             uiState = persisted
-                            pendingStore.write(scopeKey, persisted)
                             busy = true
                             scope.launch {
                                 try {
@@ -1910,10 +2143,16 @@ internal fun JdMatchScreen(
                                         analysisId = match.analysisId,
                                         idempotencyKey = replanIdemKey,
                                     )
-                                    val cleared = uiState.onReplanSucceeded()
-                                    uiState = cleared
-                                    pendingStore.write(scopeKey, cleared)
-                                    onPlanReplanned()
+                                    val cleared = uiState.onReplanSucceeded(cleanupFailed = false)
+                                    when (clearPendingAfterSuccess { pendingStore.write(scopeKey, cleared) }) {
+                                        PendingPersistResult.Saved -> {
+                                            uiState = cleared
+                                            onPlanReplanned()
+                                        }
+                                        is PendingPersistResult.Failed -> {
+                                            uiState = uiState.onReplanSucceeded(cleanupFailed = true)
+                                        }
+                                    }
                                 } catch (failure: CareerPilotApiException) {
                                     if (failure.status == 401) {
                                         onUnauthorized(failure.message)
@@ -1924,7 +2163,10 @@ internal fun JdMatchScreen(
                                             message = failure.message,
                                         )
                                         uiState = failed
-                                        pendingStore.write(scopeKey, failed)
+                                        try {
+                                            pendingStore.write(scopeKey, failed)
+                                        } catch (_: IOException) {
+                                        }
                                     }
                                 } finally {
                                     busy = false

@@ -1749,6 +1749,75 @@ class ApiParsingTest {
         }
     }
 
+    @Test
+    fun cp73_recalculatePlanWireBindsRoleAndSourcePlan_andSyncHelperPrefersServerRole() = runBlocking {
+        // 1. Sync helper prefers fetchedPlan.roleId over stale profile.roleId
+        val staleProfile = LearningProfile("ai-product-manager", "beginner", "g", 45, "")
+        val serverPlanB = TrainingPlan("plan-b2", "llm-evaluation-engineer", 2, 24, "r", emptyList())
+        assertEquals(
+            "llm-evaluation-engineer",
+            resolveSyncedRoleId("ai-product-manager", staleProfile, serverPlanB),
+        )
+        val syncedProfileB = LearningProfile("llm-evaluation-engineer", "beginner", "g", 24, "")
+        assertEquals(
+            "llm-evaluation-engineer",
+            resolveSyncedRoleId("ai-product-manager", syncedProfileB, null),
+        )
+
+        // 2. Wire check: POST /plans/recalculate sends role_id and source_plan_id
+        var seenPath: String? = null
+        var seenBody = ""
+        val serverSocket = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+        val serverThread = thread(isDaemon = true) {
+            serverSocket.accept().use { sock ->
+                val input = BufferedInputStream(sock.getInputStream())
+                val reqLine = readLineAscii(input) ?: return@use
+                seenPath = reqLine.split(' ').getOrNull(1)
+                val headers = mutableMapOf<String, String>()
+                while (true) {
+                    val line = readLineAscii(input) ?: break
+                    if (line.isEmpty()) break
+                    val idx = line.indexOf(':')
+                    if (idx > 0) headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+                }
+                val contentLen = headers["content-length"]?.toIntOrNull() ?: 0
+                if (contentLen > 0) {
+                    seenBody = readExact(input, contentLen).toString(Charsets.UTF_8)
+                }
+                val body = """{"plan":{"id":"plan-a2","role_id":"ai-product-manager","version":2,"daily_minutes":60,"replan_reason":"ok","tasks":[]}}""".toByteArray(Charsets.UTF_8)
+                val head = (
+                    "HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: application/json; charset=utf-8\r\n" +
+                        "Content-Length: ${body.size}\r\n" +
+                        "Connection: close\r\n\r\n"
+                    ).toByteArray(Charsets.US_ASCII)
+                sock.getOutputStream().apply {
+                    write(head)
+                    write(body)
+                    flush()
+                }
+            }
+        }
+        try {
+            val api = CareerPilotApi("http://127.0.0.1:${serverSocket.localPort}/api/v1")
+            val plan = api.recalculatePlan(
+                token = "tok",
+                dailyMinutes = 60,
+                reason = "调整时长",
+                roleId = "ai-product-manager",
+                sourcePlanId = "plan-a1",
+            )
+            assertEquals("/api/v1/plans/recalculate", seenPath)
+            assertTrue(seenBody.contains(""""role_id":"ai-product-manager""""))
+            assertTrue(seenBody.contains(""""source_plan_id":"plan-a1""""))
+            assertEquals("plan-a2", plan?.id)
+            assertEquals(60, plan?.dailyMinutes)
+        } finally {
+            serverSocket.close()
+            serverThread.join(1_000)
+        }
+    }
+
     private fun readLineAscii(input: InputStream): String? {
         val out = ByteArrayOutputStream()
         while (true) {

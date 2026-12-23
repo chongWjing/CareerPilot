@@ -6,6 +6,7 @@ import subprocess
 import sys
 import types
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -364,7 +365,12 @@ def test_full_learner_and_admin_lifecycle(tmp_path: Path, monkeypatch) -> None:
             recalc_resp = client.post(
                 "/api/v1/plans/recalculate",
                 headers=learner_headers,
-                json={"daily_minutes": 40, "reason": "增加每日投入到40分钟"},
+                json={
+                    "role_id": "ai-product-manager",
+                    "source_plan_id": plan_v1["id"],
+                    "daily_minutes": 40,
+                    "reason": "增加每日投入到40分钟",
+                },
             )
             assert recalc_resp.status_code == 200, recalc_resp.text
             plan_v2 = recalc_resp.json()["plan"]
@@ -766,7 +772,7 @@ def test_full_learner_and_admin_lifecycle(tmp_path: Path, monkeypatch) -> None:
             assert eval_ok.json()["status"] == "ok"
             assert eval_ok.json()["experiments"][0]["recall_at_5"] == 0.92
 
-            # 12. Second quiz reaches sample_count>=6 -> confidence == "high", empty recalculate body works
+            # 12. Second quiz reaches sample_count>=6 -> confidence == "high", explicit-context recalculate works
             quiz2 = client.post(
                 "/api/v1/attempts",
                 headers={**learner_headers, "Idempotency-Key": str(uuid4())},
@@ -796,7 +802,12 @@ def test_full_learner_and_admin_lifecycle(tmp_path: Path, monkeypatch) -> None:
             assert req_high["confidence"] == "high"
             assert abs(req_high["score"] - (0.7 * 0.3 + 0.3 * 1.0)) < 1e-6
 
-            assert client.post("/api/v1/plans/recalculate", headers=learner_headers).status_code == 200
+            current_plan_before_recalc = client.get("/api/v1/plans/current", headers=learner_headers).json()["plan"]
+            assert client.post(
+                "/api/v1/plans/recalculate",
+                headers=learner_headers,
+                json={"role_id": "ai-product-manager", "source_plan_id": current_plan_before_recalc["id"]},
+            ).status_code == 200
             assert client.get("/api/v1/me/mistakes?resolved=maybe", headers=learner_headers).status_code == 422
             assert client.patch(f"/api/v1/tasks/{uuid4()}", headers=learner_headers, json={"status": "completed"}).status_code == 404
             assert client.patch(f"/api/v1/me/mistakes/{uuid4()}", headers=learner_headers, json={"resolved": True}).status_code == 404
@@ -4455,7 +4466,7 @@ def test_cp65_next_round_plan_idempotency_and_old_case_review() -> None:
         blocked = client.post(
             "/api/v1/plans/next-round",
             headers={**headers, "Idempotency-Key": str(uuid4())},
-            json={"daily_minutes": 45},
+            json={"role_id": role_id, "source_plan_id": round1_id, "daily_minutes": 45},
         )
         assert blocked.status_code == 409, blocked.text
         assert blocked.json()["detail"]["code"] == "current_round_has_pending_tasks"
@@ -4484,7 +4495,12 @@ def test_cp65_next_round_plan_idempotency_and_old_case_review() -> None:
             r_new = client.post(
                 "/api/v1/plans/next-round",
                 headers={**headers, "Idempotency-Key": idem_key},
-                json={"daily_minutes": budget, "reason": reason_text},
+                json={
+                    "role_id": role_id,
+                    "source_plan_id": last_round_id,
+                    "daily_minutes": budget,
+                    "reason": reason_text,
+                },
             )
             assert r_new.status_code == 200, r_new.text
             new_plan = r_new.json()["plan"]
@@ -4497,7 +4513,12 @@ def test_cp65_next_round_plan_idempotency_and_old_case_review() -> None:
             r_replay = client.post(
                 "/api/v1/plans/next-round",
                 headers={**headers, "Idempotency-Key": idem_key},
-                json={"daily_minutes": budget, "reason": reason_text},
+                json={
+                    "role_id": role_id,
+                    "source_plan_id": last_round_id,
+                    "daily_minutes": budget,
+                    "reason": reason_text,
+                },
             )
             assert r_replay.status_code == 200
             assert r_replay.json()["plan"]["id"] == new_plan["id"]
@@ -4505,7 +4526,12 @@ def test_cp65_next_round_plan_idempotency_and_old_case_review() -> None:
             r_conflict = client.post(
                 "/api/v1/plans/next-round",
                 headers={**headers, "Idempotency-Key": idem_key},
-                json={"daily_minutes": 30 if budget != 30 else 45, "reason": "篡改预算"},
+                json={
+                    "role_id": role_id,
+                    "source_plan_id": last_round_id,
+                    "daily_minutes": 30 if budget != 30 else 45,
+                    "reason": "篡改预算",
+                },
             )
             assert r_conflict.status_code == 409
             last_round_id = new_plan["id"]
@@ -4649,6 +4675,88 @@ def test_cp68_cp69_cp71_next_round_guards_omitted_idempotency_and_cross_role_rev
         assert b_after_stale["daily_minutes"] == 24
         assert client.get("/api/v1/me/profile", headers=headers).json()["profile"]["daily_minutes"] == 24
 
+        # CP-68 compat boundary: NEW legacy request omitting role_id/source_plan_id -> 422 plan_context_required
+        legacy_new = client.post(
+            "/api/v1/plans/next-round",
+            headers={**headers, "Idempotency-Key": str(uuid4())},
+            json={"daily_minutes": 45, "reason": "旧格式"},
+        )
+        assert legacy_new.status_code == 422, legacy_new.text
+        assert legacy_new.json()["detail"]["code"] == "plan_context_required"
+        b_after_legacy = client.get("/api/v1/plans/current", headers=headers).json()["plan"]
+        assert b_after_legacy["id"] == plan_b1_id
+        assert b_after_legacy["version"] == 1
+        assert b_after_legacy["daily_minutes"] == 24
+
+        # CP-68 compat boundary: ALREADY-COMMITTED legacy-key plan still replays 200 even after switching role
+        legacy_committed_key = str(uuid4())
+        legacy_digest = sha256(
+            json.dumps(
+                {
+                    "op": "next_round",
+                    "role_id": None,
+                    "source_plan_id": None,
+                    "daily_minutes": 45,
+                    "reason": None,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        with Session(engine) as session:
+            db_plan_a1 = session.get(TrainingPlan, UUID(plan_a1_id))
+            assert db_plan_a1 is not None
+            db_plan_a1.replan_idempotency_key = legacy_committed_key
+            db_plan_a1.replan_request_digest = legacy_digest
+            session.commit()
+        legacy_replay = client.post(
+            "/api/v1/plans/next-round",
+            headers={**headers, "Idempotency-Key": legacy_committed_key},
+            json={"daily_minutes": 45},
+        )
+        assert legacy_replay.status_code == 200, legacy_replay.text
+        assert legacy_replay.json()["plan"]["id"] == plan_a1_id
+
+        # CP-73: stale cross-role recalculate on Role A while profile is on Role B -> 409 role_changed
+        recalc_cross = client.post(
+            "/api/v1/plans/recalculate",
+            headers=headers,
+            json={"role_id": role_a, "source_plan_id": plan_a1_id, "daily_minutes": 60},
+        )
+        assert recalc_cross.status_code == 409, recalc_cross.text
+        assert recalc_cross.json()["detail"]["code"] == "role_changed"
+
+        # CP-73: active plan exists -> missing role_id and/or source_plan_id MUST return 422 plan_context_required
+        for bad_payload in (
+            {"daily_minutes": 60, "reason": "旧页无上下文"},
+            {"role_id": role_b, "daily_minutes": 60, "reason": "缺源计划"},
+            {"source_plan_id": plan_b1_id, "daily_minutes": 60, "reason": "缺岗位"},
+        ):
+            bad_resp = client.post("/api/v1/plans/recalculate", headers=headers, json=bad_payload)
+            assert bad_resp.status_code == 422, bad_resp.text
+            assert bad_resp.json()["detail"]["code"] == "plan_context_required"
+
+        # Assert BOTH Role B and Role A remain untouched and profile budget stays 24
+        b_after_recalc_cross = client.get("/api/v1/plans/current", headers=headers).json()["plan"]
+        assert b_after_recalc_cross["id"] == plan_b1_id
+        assert b_after_recalc_cross["version"] == 1
+        assert b_after_recalc_cross["daily_minutes"] == 24
+        assert client.get("/api/v1/me/profile", headers=headers).json()["profile"]["daily_minutes"] == 24
+        with Session(engine) as session:
+            a_latest = session.scalar(
+                select(TrainingPlan)
+                .where(
+                    TrainingPlan.user_id == learner_id,
+                    TrainingPlan.role_id == role_a,
+                    TrainingPlan.active.is_(True),
+                )
+            )
+            assert a_latest is not None
+            assert str(a_latest.id) == plan_a1_id
+            assert a_latest.version == 1
+            assert a_latest.daily_minutes == 45
+
         # Switch back to Role A (45m) and test CP-71 omitted daily_minutes replay after profile budget changes
         assert client.put(
             "/api/v1/me/profile",
@@ -4656,17 +4764,18 @@ def test_cp68_cp69_cp71_next_round_guards_omitted_idempotency_and_cross_role_rev
             json={"role_id": role_a, "level": "beginner", "goal": "回到 A", "daily_minutes": 45, "preferences": ""},
         ).status_code == 200
         omitted_key = str(uuid4())
+        omitted_body = {"role_id": role_a, "source_plan_id": plan_a1_id}
         r_omit_1 = client.post(
             "/api/v1/plans/next-round",
             headers={**headers, "Idempotency-Key": omitted_key},
-            json={},
+            json=omitted_body,
         )
         assert r_omit_1.status_code == 200, r_omit_1.text
         plan_a2 = r_omit_1.json()["plan"]
         assert plan_a2["version"] == 2
         assert plan_a2["daily_minutes"] == 45
 
-        # Change profile daily_minutes 45 -> 24 without replanning, then replay exact same omitted {} + omitted_key
+        # Change profile daily_minutes 45 -> 24 without replanning, then replay exact same omitted body + omitted_key
         assert client.put(
             "/api/v1/me/profile",
             headers=headers,
@@ -4675,7 +4784,7 @@ def test_cp68_cp69_cp71_next_round_guards_omitted_idempotency_and_cross_role_rev
         r_omit_replay = client.post(
             "/api/v1/plans/next-round",
             headers={**headers, "Idempotency-Key": omitted_key},
-            json={},
+            json=omitted_body,
         )
         assert r_omit_replay.status_code == 200, r_omit_replay.text
         assert r_omit_replay.json()["plan"]["id"] == plan_a2["id"]
@@ -4687,10 +4796,20 @@ def test_cp68_cp69_cp71_next_round_guards_omitted_idempotency_and_cross_role_rev
         r_omit_conflict = client.post(
             "/api/v1/plans/next-round",
             headers={**headers, "Idempotency-Key": omitted_key},
-            json={"daily_minutes": 24},
+            json={"role_id": role_a, "source_plan_id": plan_a1_id, "daily_minutes": 24},
         )
         assert r_omit_conflict.status_code == 409, r_omit_conflict.text
         assert r_omit_conflict.json()["detail"]["code"] == "idempotency_conflict"
+
+        # CP-73: same-role stale source_plan_id recalculate -> 409 plan_version_changed
+        recalc_stale_ver = client.post(
+            "/api/v1/plans/recalculate",
+            headers=headers,
+            json={"role_id": role_a, "source_plan_id": plan_a1_id, "daily_minutes": 60},
+        )
+        assert recalc_stale_ver.status_code == 409, recalc_stale_ver.text
+        assert recalc_stale_ver.json()["detail"]["code"] == "plan_version_changed"
+        assert client.get("/api/v1/plans/current", headers=headers).json()["plan"]["id"] == plan_a2["id"]
 
         # Finish Role A v2, then test CP-68 (same-role stale source_plan_id v1 with new key -> 409 plan_version_changed)
         _finish_role_current()
@@ -4758,6 +4877,51 @@ def test_cp68_cp69_cp71_next_round_guards_omitted_idempotency_and_cross_role_rev
         report_a = client.get("/api/v1/me/report", headers=headers).json()
         assert len([c for c in report_a["changes"] if c["source_type"] == "practical_case"]) == 1
         assert [p["version"] for p in report_a["plan_history"] if p["active"]] == [4]
+
+        # CP-73: valid recalculate with current role_id and active source_plan_id succeeds (v4 -> v5, 35m)
+        recalc_ok = client.post(
+            "/api/v1/plans/recalculate",
+            headers=headers,
+            json={"role_id": role_a, "source_plan_id": a_after_review["id"], "daily_minutes": 35, "reason": "正常重排"},
+        )
+        assert recalc_ok.status_code == 200, recalc_ok.text
+        assert recalc_ok.json()["plan"]["version"] == 5
+        assert recalc_ok.json()["plan"]["daily_minutes"] == 35
+
+        # CP-73: first-time plan generation when active_plan is None
+        role_c = "ai-application-engineer"
+        assert client.put(
+            "/api/v1/me/profile",
+            headers=headers,
+            json={"role_id": role_c, "level": "beginner", "goal": "首次生成验证", "daily_minutes": 30, "preferences": ""},
+        ).status_code == 200
+        assert client.get("/api/v1/plans/current", headers=headers).json()["plan"] is None
+        init_missing_role = client.post("/api/v1/plans/recalculate", headers=headers, json={"daily_minutes": 30})
+        assert init_missing_role.status_code == 422, init_missing_role.text
+        assert init_missing_role.json()["detail"]["code"] == "plan_context_required"
+        init_wrong_role = client.post(
+            "/api/v1/plans/recalculate",
+            headers=headers,
+            json={"role_id": role_a, "daily_minutes": 30},
+        )
+        assert init_wrong_role.status_code == 409, init_wrong_role.text
+        assert init_wrong_role.json()["detail"]["code"] == "role_changed"
+        init_with_source = client.post(
+            "/api/v1/plans/recalculate",
+            headers=headers,
+            json={"role_id": role_c, "source_plan_id": plan_a1_id, "daily_minutes": 30},
+        )
+        assert init_with_source.status_code == 409, init_with_source.text
+        assert init_with_source.json()["detail"]["code"] == "plan_version_changed"
+        init_ok = client.post(
+            "/api/v1/plans/recalculate",
+            headers=headers,
+            json={"role_id": role_c, "daily_minutes": 30, "reason": "首次生成"},
+        )
+        assert init_ok.status_code == 200, init_ok.text
+        assert init_ok.json()["plan"]["version"] == 1
+        assert init_ok.json()["plan"]["role_id"] == role_c
+        assert init_ok.json()["plan"]["daily_minutes"] == 30
     finally:
         with Session(engine) as session:
             session.execute(delete(User).where(User.email.in_(created_emails)))

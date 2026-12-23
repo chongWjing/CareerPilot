@@ -555,19 +555,56 @@ internal suspend fun executeLogout(
     token: String,
     account: LearnerAccount? = null,
 ): LogoutOutcome {
+    val accountName = account?.displayName ?: "当前账号"
+    val maskedEmail = account?.email?.let(::maskEmailAddress).orEmpty()
+    val preMarker = PendingRecoveryMarker.ActiveLogout(
+        accountName = accountName,
+        accountMaskedEmail = maskedEmail,
+        errorMessage = "正在确认服务端退出…",
+    )
+    val preMarkerPersisted = try {
+        sessions.savePendingRecovery(preMarker)
+        true
+    } catch (failure: Exception) {
+        if (failure is CancellationException) throw failure
+        false
+    }
+    val localClearedBeforeNetwork = if (!preMarkerPersisted) {
+        try {
+            sessions.clear()
+            true
+        } catch (clearFailure: Exception) {
+            if (clearFailure is CancellationException) throw clearFailure
+            false
+        }
+    } else {
+        false
+    }
     try {
         gateway.logout(token)
     } catch (failure: CareerPilotApiException) {
         if (failure.status != 401) {
-            safeSavePendingRecovery(
-                sessions,
-                PendingRecoveryMarker.ActiveLogout(
-                    accountName = account?.displayName ?: "当前账号",
-                    accountMaskedEmail = account?.email?.let(::maskEmailAddress).orEmpty(),
+            if (preMarkerPersisted) {
+                val pausedMarker = PendingRecoveryMarker.ActiveLogout(
+                    accountName = accountName,
+                    accountMaskedEmail = maskedEmail,
                     errorMessage = failure.message,
-                ),
+                )
+                try {
+                    sessions.savePendingRecovery(pausedMarker)
+                } catch (saveFailure: Exception) {
+                    if (saveFailure is CancellationException) throw saveFailure
+                }
+                return LogoutOutcome.NetworkPaused(failure.message)
+            }
+            if (!localClearedBeforeNetwork) {
+                return LogoutOutcome.LocalCleanupFailed(
+                    "网络异常且无法保存退出恢复记录或清理本机登录状态，请重试清理。",
+                )
+            }
+            return LogoutOutcome.NetworkPaused(
+                "${failure.message}（本机无法写入退出恢复标记，已提前清除本机登录凭证；可立即重试服务端退出，重启后需重新登录。）",
             )
-            return LogoutOutcome.NetworkPaused(failure.message)
         }
     }
     return when (executeLocalOnlyLogout(sessions)) {

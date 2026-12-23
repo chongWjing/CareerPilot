@@ -563,53 +563,57 @@ class AccountLifecycleTest {
         assertFalse(loggedOutTokens.contains("tok-a"))
     }
 
-    @Test
-    fun cp70_sharedPreferencesCommitFailureAndCorruptedRecoveryMarkerFailClosed() = runBlocking {
-        val backing = mutableMapOf<String, String>()
-        var commitResult = true
-        val fakePrefs = object : SharedPreferences {
-            override fun getAll(): MutableMap<String, *> = backing.toMutableMap()
-            override fun getString(key: String?, defValue: String?): String? =
-                if (key != null && backing.containsKey(key)) backing[key] else defValue
-            override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = null
-            override fun getInt(key: String?, defValue: Int): Int = defValue
-            override fun getLong(key: String?, defValue: Long): Long = defValue
-            override fun getFloat(key: String?, defValue: Float): Float = defValue
-            override fun getBoolean(key: String?, defValue: Boolean): Boolean = defValue
-            override fun contains(key: String?): Boolean = key != null && backing.containsKey(key)
-            override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
-            override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
-            override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
-                private val pendingPuts = mutableMapOf<String, String>()
-                private val pendingRemoves = mutableSetOf<String>()
-                private var clearAll = false
+    private class FakeToggleCommitSharedPreferences(
+        val backing: MutableMap<String, String> = mutableMapOf(),
+        var commitResult: Boolean = true,
+    ) : SharedPreferences {
+        override fun getAll(): MutableMap<String, *> = backing.toMutableMap()
+        override fun getString(key: String?, defValue: String?): String? =
+            if (key != null && backing.containsKey(key)) backing[key] else defValue
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = null
+        override fun getInt(key: String?, defValue: Int): Int = defValue
+        override fun getLong(key: String?, defValue: Long): Long = defValue
+        override fun getFloat(key: String?, defValue: Float): Float = defValue
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = defValue
+        override fun contains(key: String?): Boolean = key != null && backing.containsKey(key)
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+            private val pendingPuts = mutableMapOf<String, String>()
+            private val pendingRemoves = mutableSetOf<String>()
+            private var clearAll = false
 
-                override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply {
-                    if (key != null) {
-                        if (value == null) pendingRemoves += key else pendingPuts[key] = value
-                    }
-                }
-                override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = this
-                override fun putInt(key: String?, value: Int): SharedPreferences.Editor = this
-                override fun putLong(key: String?, value: Long): SharedPreferences.Editor = this
-                override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = this
-                override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = this
-                override fun remove(key: String?): SharedPreferences.Editor = apply {
-                    if (key != null) pendingRemoves += key
-                }
-                override fun clear(): SharedPreferences.Editor = apply { clearAll = true }
-                override fun commit(): Boolean {
-                    if (!commitResult) return false
-                    if (clearAll) backing.clear()
-                    pendingRemoves.forEach { backing.remove(it) }
-                    backing.putAll(pendingPuts)
-                    return true
-                }
-                override fun apply() {
-                    commit()
+            override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply {
+                if (key != null) {
+                    if (value == null) pendingRemoves += key else pendingPuts[key] = value
                 }
             }
+            override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = this
+            override fun putInt(key: String?, value: Int): SharedPreferences.Editor = this
+            override fun putLong(key: String?, value: Long): SharedPreferences.Editor = this
+            override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = this
+            override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = this
+            override fun remove(key: String?): SharedPreferences.Editor = apply {
+                if (key != null) pendingRemoves += key
+            }
+            override fun clear(): SharedPreferences.Editor = apply { clearAll = true }
+            override fun commit(): Boolean {
+                if (!commitResult) return false
+                if (clearAll) backing.clear()
+                pendingRemoves.forEach { backing.remove(it) }
+                backing.putAll(pendingPuts)
+                return true
+            }
+            override fun apply() {
+                commit()
+            }
         }
+    }
+
+    @Test
+    fun cp70_sharedPreferencesCommitFailureAndCorruptedRecoveryMarkerFailClosed() = runBlocking {
+        val fakePrefs = FakeToggleCommitSharedPreferences()
+        val backing = fakePrefs.backing
 
         val server = "http://127.0.0.1:8012/api/v1"
         val realPrefsStore = SharedPreferencesPendingStore(fakePrefs)
@@ -641,7 +645,7 @@ class AccountLifecycleTest {
         gateway.logoutHandler = { tok -> loggedOutTokens += tok }
 
         // 1. commit() == false while persisting SwitchHandoff must block saving tokenB and logging out A
-        commitResult = false
+        fakePrefs.commitResult = false
         val aborted = executeAccountSwitch(gateway, sessions, "tok-a", accountA, "b@example.com", "password123456") { true }
         assertTrue(aborted is AccountSwitchOutcome.SaveTargetFailed)
         assertEquals("tok-a", sessions.token)
@@ -649,7 +653,7 @@ class AccountLifecycleTest {
         assertFalse(loggedOutTokens.contains("tok-a"))
 
         // 2. Corrupted, empty, or unknown-kind recovery markers must NEVER pass as Normal
-        commitResult = true
+        fakePrefs.commitResult = true
         for (badRaw in listOf("{bad", "", """{"kind":"weird"}""")) {
             backing[markerKey] = badRaw
             val marker = recoveryStore.read()
@@ -660,15 +664,203 @@ class AccountLifecycleTest {
         }
 
         // 3. commit() == false on clearPendingRecovery must keep local cleanup failing until retry succeeds
-        commitResult = false
+        fakePrefs.commitResult = false
         val failedCleanup = executeLocalOnlyLogout(sessions)
         assertTrue(failedCleanup is LocalOnlyLogoutOutcome.LocalCleanupFailed)
         assertTrue(backing.containsKey(markerKey))
 
-        commitResult = true
+        fakePrefs.commitResult = true
         val okCleanup = executeLocalOnlyLogout(sessions)
         assertTrue(okCleanup is LocalOnlyLogoutOutcome.Cleared)
         assertFalse(backing.containsKey(markerKey))
         assertTrue(resolveStartupRecovery(sessions, hasLiveRecoveryInMemory = false) is StartupRecoveryDecision.Normal)
+    }
+
+    @Test
+    fun cp75_activeLogoutFailClosedWhenNetworkDownAndRecoveryCommitFails() = runBlocking {
+        val server = "http://127.0.0.1:8012/api/v1"
+        val accountA = LearnerAccount("u-a", "a@example.com", "学员A", "learner")
+        val fakePrefs = FakeToggleCommitSharedPreferences()
+        val realPrefsStore = SharedPreferencesPendingStore(fakePrefs)
+        val recoveryStore = PendingRecoveryStore(realPrefsStore, server)
+        var clearFailure: Exception? = null
+        val sessions = object : SessionPersistence {
+            var token: String? = "tok-a"
+            override suspend fun read(): String? = token
+            override suspend fun save(token: String) {
+                this.token = token
+            }
+            override suspend fun clear() {
+                clearFailure?.let { throw it }
+                this.token = null
+            }
+            override fun readRecentAccounts(): List<RecentAccountEntry> = emptyList()
+            override fun recordRecentAccount(email: String, displayName: String) {}
+            override fun removeRecentAccount(email: String) {}
+            override fun readPendingRecovery(): PendingRecoveryMarker? = recoveryStore.read()
+            override fun savePendingRecovery(marker: PendingRecoveryMarker) = recoveryStore.save(marker)
+            override fun clearPendingRecovery() = recoveryStore.clear()
+        }
+        val gateway = FakeAccountGateway()
+
+        // 1. Normal disk + network down -> cold restart hits RequireReloginAfterRestart(ActiveLogout), never Normal
+        gateway.logoutHandler = { throw CareerPilotApiException("网络不可用", status = null, errorCode = API_ERROR_NETWORK) }
+        fakePrefs.commitResult = true
+        val pausedNormal = executeLogout(gateway, sessions, "tok-a", accountA)
+        assertTrue(pausedNormal is LogoutOutcome.NetworkPaused)
+        val restartNormal = resolveStartupRecovery(sessions, hasLiveRecoveryInMemory = false)
+        assertTrue(restartNormal is StartupRecoveryDecision.RequireReloginAfterRestart)
+        assertTrue((restartNormal as StartupRecoveryDecision.RequireReloginAfterRestart).marker is PendingRecoveryMarker.ActiveLogout)
+
+        // Clean up before next scenario
+        gateway.logoutHandler = {}
+        assertTrue(executeLogout(gateway, sessions, "tok-a", accountA) is LogoutOutcome.LoggedOut)
+        assertNull(sessions.token)
+        assertTrue(resolveStartupRecovery(sessions, hasLiveRecoveryInMemory = false) is StartupRecoveryDecision.Normal)
+
+        // 2. commit() == false on recovery store + network down -> persisted session wiped so cold start cannot silently enter business page
+        sessions.token = "tok-a"
+        gateway.logoutHandler = { throw CareerPilotApiException("网络断开", status = null, errorCode = API_ERROR_NETWORK) }
+        fakePrefs.commitResult = false
+        val pausedNoMarker = executeLogout(gateway, sessions, "tok-a", accountA)
+        assertTrue(pausedNoMarker is LogoutOutcome.NetworkPaused)
+        assertNull(sessions.read())
+        assertTrue(resolveStartupRecovery(sessions, hasLiveRecoveryInMemory = false) is StartupRecoveryDecision.Normal)
+
+        // 2b. Pre-write marker fails + process killed before gateway.logout returns -> token already wiped before network call returns
+        sessions.token = "tok-a"
+        fakePrefs.commitResult = false
+        var tokenDuringLogout: String? = "still-present"
+        gateway.logoutHandler = {
+            tokenDuringLogout = sessions.read()
+            throw kotlinx.coroutines.CancellationException("simulated process kill")
+        }
+        val killedMidFlight = try {
+            executeLogout(gateway, sessions, "tok-a", accountA)
+            false
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            true
+        }
+        assertTrue(killedMidFlight)
+        assertNull(tokenDuringLogout)
+        assertNull(sessions.read())
+        assertTrue(resolveStartupRecovery(sessions, hasLiveRecoveryInMemory = false) is StartupRecoveryDecision.Normal)
+
+        // 3. commit() == false on recovery store AND sessions.clear() fails (read-only storage boundary)
+        //    -> LocalCleanupFailed both when network fails and when server logout succeeds (cold start relies on /me/account 401 check)
+        sessions.token = "tok-a"
+        clearFailure = IOException("cannot clear token")
+        gateway.logoutHandler = { throw CareerPilotApiException("网络断开", status = null, errorCode = API_ERROR_NETWORK) }
+        val bothFailed = executeLogout(gateway, sessions, "tok-a", accountA)
+        assertTrue(bothFailed is LogoutOutcome.LocalCleanupFailed)
+        assertEquals("tok-a", sessions.token)
+        assertTrue(resolveStartupRecovery(sessions, hasLiveRecoveryInMemory = false) is StartupRecoveryDecision.Normal)
+        gateway.logoutTokens.clear()
+        gateway.logoutHandler = {}
+        val serverOkButReadOnly = executeLogout(gateway, sessions, "tok-a", accountA)
+        assertTrue(serverOkButReadOnly is LogoutOutcome.LocalCleanupFailed)
+        assertEquals(listOf("tok-a"), gateway.logoutTokens)
+        assertEquals("tok-a", sessions.token)
+    }
+
+    @Test
+    fun cp74_customRoleAndJdPendingStoresHandleCommitFailureAndMigrationSafely() {
+        val server = "http://127.0.0.1:8012/api/v1"
+        val customPrefs = FakeToggleCommitSharedPreferences()
+        val jdPrefs = FakeToggleCommitSharedPreferences()
+        val customStore = CustomRolePendingStore(SharedPreferencesPendingStore(customPrefs))
+        val jdStore = JdMatchPendingStore(SharedPreferencesPendingStore(jdPrefs))
+
+        val accountScope = customRoleAccountScope(server, "u-cp74")
+        val legacyCustomScope = legacyCustomRoleTokenScope("tok-old")
+        val skills = listOf(CustomSkillDraft("需求拆解", 1.0, 0.8, "核心"))
+        val preview = CustomRolePreviewResult("AI 产品经理", "摘要", emptyList(), skills)
+        val pendingCustom = CustomRoleCreatorState(
+            roleNameInput = "AI 产品经理",
+            jdInput = "负责 AI 产品设计、RAG 架构规划与上线评测。",
+            preview = preview,
+            previewedRoleNameInput = "AI 产品经理",
+            previewedJdInput = "负责 AI 产品设计、RAG 架构规划与上线评测。",
+            editableRoleName = "AI 产品经理",
+            editableSkills = skills,
+            pendingCreateIdempotencyKey = "cr-k-cp74",
+            pendingCreatePayloadSignature = customRoleCreatePayloadSignature(
+                legacyCustomScope,
+                "AI 产品经理",
+                "负责 AI 产品设计、RAG 架构规划与上线评测。",
+                skills,
+                switchProfile = true,
+            ),
+        )
+        // 1a. Legacy migration when commit() == false must not crash and must preserve legacy key
+        customPrefs.backing["snapshot"] = encodeCustomRoleCreatorState(pendingCustom, legacyCustomScope)
+        customPrefs.commitResult = false
+        val migratedCustom = customStore.read(accountScope, legacyTokenScope = legacyCustomScope)
+        assertEquals("cr-k-cp74", migratedCustom.pendingCreateIdempotencyKey)
+        assertTrue(customPrefs.backing.containsKey("snapshot"))
+
+        // 1b. Pre-create persist failure returns Failed (caller must not call API); retry succeeds when disk recovers
+        assertTrue(persistCustomRoleBeforeCreate(customStore, accountScope, migratedCustom) is PendingPersistResult.Failed)
+        customPrefs.commitResult = true
+        assertTrue(persistCustomRoleBeforeCreate(customStore, accountScope, migratedCustom) is PendingPersistResult.Saved)
+
+        // 1c. Post-success cleanup failure returns Failed without crashing; retry cleanup removes disk key
+        customPrefs.commitResult = false
+        assertTrue(clearPendingAfterSuccess { customStore.clear(accountScope) } is PendingPersistResult.Failed)
+        assertTrue(customPrefs.backing.containsKey("snapshot_$accountScope"))
+        customPrefs.commitResult = true
+        assertTrue(clearPendingAfterSuccess { customStore.clear(accountScope) } is PendingPersistResult.Saved)
+        assertFalse(customPrefs.backing.containsKey("snapshot_$accountScope"))
+
+        // 2a. JD Match legacy migration when commit() == false must not crash and must preserve legacy key
+        val jdScope = jdMatchScopeKey(server, "u-cp74", "ai-product-manager")
+        val legacyJdScope = legacyJdMatchTokenScopeKey("tok-old", "ai-product-manager")
+        val jdText = "负责企业级知识库产品需求分析与上线效果评估。"
+        val matchRes = JdMatchResult("ai-product-manager", "AI 产品经理", 80, "ok", "评测", emptyList(), null, "ana-74")
+        val pendingJd = JdMatchUiState(
+            jdInput = jdText,
+            analyzedJdText = jdText,
+            result = matchRes,
+            pendingReplanIdempotencyKey = "jd-k-cp74",
+            pendingReplanPayloadSignature = jdReplanPayloadSignature("ai-product-manager", "ana-74", 45, jdText),
+            pendingReplanDailyMinutes = 45,
+        )
+        jdPrefs.backing["snapshot_$legacyJdScope"] = encodeJdMatchUiState(pendingJd, legacyJdScope)
+        jdPrefs.commitResult = false
+        val migratedJd = jdStore.read(jdScope, legacyScopeKey = legacyJdScope)
+        assertEquals("jd-k-cp74", migratedJd.pendingReplanIdempotencyKey)
+        assertTrue(jdPrefs.backing.containsKey("snapshot_$legacyJdScope"))
+
+        // 2b. Pre-replan persist failure returns Failed; retry succeeds when disk recovers
+        assertTrue(persistJdReplanBeforeSubmit(jdStore, jdScope, migratedJd) is PendingPersistResult.Failed)
+        jdPrefs.commitResult = true
+        assertTrue(persistJdReplanBeforeSubmit(jdStore, jdScope, migratedJd) is PendingPersistResult.Saved)
+
+        // 2c. Full replan -> post-success cleanup failure -> edit attempt -> rotation round-trip -> recovery cleanup retry (1 replan total)
+        var replanCalls = 0
+        replanCalls++
+        jdPrefs.commitResult = false
+        val cleanupFail = clearPendingAfterSuccess { jdStore.clear(jdScope) }
+        assertTrue(cleanupFail is PendingPersistResult.Failed)
+        assertTrue(jdPrefs.backing.containsKey("snapshot_$jdScope"))
+        val afterFail = migratedJd.onReplanSucceeded(cleanupFailed = true)
+        assertTrue(afterFail.pendingCleanupAfterSuccess)
+        assertFalse(afterFail.canReplan())
+        assertFalse(afterFail.canAnalyze())
+        val afterEditAttempt = afterFail.onJdChanged("新 JD 内容超过二十个字尝试解锁重排按钮测试")
+        assertTrue(afterEditAttempt.pendingCleanupAfterSuccess)
+        assertFalse(afterEditAttempt.canReplan())
+        assertFalse(afterEditAttempt.canAnalyze())
+        val restoredAfterRotation = decodeJdMatchUiState(encodeJdMatchUiState(afterFail, jdScope), jdScope)
+        assertTrue(restoredAfterRotation.pendingCleanupAfterSuccess)
+        assertFalse(restoredAfterRotation.canReplan())
+        assertFalse(restoredAfterRotation.canAnalyze())
+        assertTrue(jdPrefs.backing.containsKey("snapshot_$jdScope"))
+        jdPrefs.commitResult = true
+        assertTrue(clearPendingAfterSuccess { jdStore.clear(jdScope) } is PendingPersistResult.Saved)
+        assertFalse(jdPrefs.backing.containsKey("snapshot_$jdScope"))
+        val unlocked = restoredAfterRotation.copy(pendingCleanupAfterSuccess = false, expiredNotice = null)
+        assertTrue(unlocked.canReplan())
+        assertEquals(1, replanCalls)
     }
 }

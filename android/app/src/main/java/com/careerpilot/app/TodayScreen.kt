@@ -168,6 +168,15 @@ internal class NextRoundPendingStore(private val storage: PendingKeyValueStore) 
     }
 }
 
+internal fun resolveSyncedRoleId(
+    currentProfileRoleId: String,
+    latestProfile: LearningProfile?,
+    fetchedPlan: TrainingPlan?,
+): String =
+    fetchedPlan?.roleId?.takeIf { it.isNotBlank() }
+        ?: latestProfile?.roleId?.takeIf { it.isNotBlank() }
+        ?: currentProfileRoleId
+
 internal enum class RecommendedTaskScope {
     ALL_PLAN,
     SELECTED_DAY,
@@ -314,14 +323,30 @@ internal fun TodayScreen(
             planState = LoadState.Loading
         }
         try {
+            val latestProfile = api.profile(token)
+            if (latestProfile != null && latestProfile != profile) {
+                onProfileUpdated(latestProfile)
+            }
             val fetched = api.currentPlan(token)
-            if (fetched != null) {
-                val pending = nextRoundStore.read(nextRoundScope)
-                if (pending != null && pending.sourcePlanId != fetched.id) {
-                    nextRoundStore.clear(nextRoundScope)
+            val expectedRoleId = latestProfile?.roleId ?: profile.roleId
+            if (fetched != null && fetched.roleId.isNotBlank() && fetched.roleId != expectedRoleId) {
+                val syncedProfile = try {
+                    api.profile(token)
+                } catch (_: CareerPilotApiException) {
+                    null
+                }
+                if (syncedProfile != null && syncedProfile != profile) {
+                    onProfileUpdated(syncedProfile)
                 }
             }
-            loadedRoleId = profile.roleId
+            if (fetched != null) {
+                val fetchedScope = nextRoundScopeKey(api.serverUrl, accountId, fetched.roleId)
+                val pending = nextRoundStore.read(fetchedScope)
+                if (pending != null && pending.sourcePlanId != fetched.id) {
+                    nextRoundStore.clear(fetchedScope)
+                }
+            }
+            loadedRoleId = resolveSyncedRoleId(profile.roleId, latestProfile, fetched)
             planState = LoadState.Loaded(fetched)
         } catch (failure: CareerPilotApiException) {
             if (failure.status == 401) {
@@ -363,13 +388,28 @@ internal fun TodayScreen(
                 }
             },
             onConfirm = { newMinutes, reason ->
+                val activePlan = loadedPlan
+                if (activePlan == null || activePlan.roleId != profile.roleId) {
+                    replanError = null
+                    showReplanDialog = false
+                    actionError = "当前目标岗位或计划已变化，正在刷新。"
+                    reloadKey++
+                    onDataChanged()
+                    return@ReplanDialog
+                }
                 replanBusy = true
                 replanError = null
                 actionError = null
                 scope.launch {
                     try {
-                        val updated = api.recalculatePlan(token, newMinutes, reason)
-                        loadedRoleId = profile.roleId
+                        val updated = api.recalculatePlan(
+                            token = token,
+                            dailyMinutes = newMinutes,
+                            reason = reason,
+                            roleId = activePlan.roleId,
+                            sourcePlanId = activePlan.id,
+                        )
+                        loadedRoleId = updated?.roleId?.takeIf { it.isNotBlank() } ?: activePlan.roleId
                         planState = LoadState.Loaded(updated)
                         if (updated != null && updated.dailyMinutes != profile.dailyMinutes) {
                             onProfileUpdated(profile.copy(dailyMinutes = updated.dailyMinutes))
@@ -377,6 +417,14 @@ internal fun TodayScreen(
                         showReplanDialog = false
                         onDataChanged()
                     } catch (failure: CareerPilotApiException) {
+                        if (failure.errorCode in setOf("role_changed", "plan_version_changed")) {
+                            replanError = null
+                            showReplanDialog = false
+                            actionError = failure.message
+                            reloadKey++
+                            onDataChanged()
+                            return@launch
+                        }
                         if (failure.status == 401) onUnauthorized(failure.message)
                         else replanError = failure.message
                     } finally {
@@ -435,7 +483,7 @@ internal fun TodayScreen(
                             sourcePlanId = activePlan.id,
                         )
                         nextRoundStore.clear(nextRoundScope)
-                        loadedRoleId = profile.roleId
+                        loadedRoleId = updated?.roleId?.takeIf { it.isNotBlank() } ?: activePlan.roleId
                         planState = LoadState.Loaded(updated)
                         if (updated != null && updated.dailyMinutes != profile.dailyMinutes) {
                             onProfileUpdated(profile.copy(dailyMinutes = updated.dailyMinutes))

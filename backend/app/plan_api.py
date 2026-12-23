@@ -49,6 +49,8 @@ class MistakeUpdate(BaseModel):
 class RecalculatePlanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    role_id: str | None = None
+    source_plan_id: UUID | None = None
     daily_minutes: Annotated[int | None, Field(strict=True, ge=5, le=480)] = None
     reason: str | None = None
 
@@ -815,6 +817,73 @@ def trigger_recalculate_plan(
     if profile is None:
         raise HTTPException(409, "请先保存学习画像")
 
+    requested_role_id = (
+        payload.role_id.strip()
+        if payload is not None and payload.role_id and payload.role_id.strip()
+        else None
+    )
+    requested_source_plan_id = (
+        str(payload.source_plan_id)
+        if payload is not None and payload.source_plan_id is not None
+        else None
+    )
+    active_plan = session.scalar(
+        select(TrainingPlan)
+        .where(
+            TrainingPlan.user_id == login.user_id,
+            TrainingPlan.role_id == profile.role_id,
+            TrainingPlan.active.is_(True),
+        )
+        .order_by(TrainingPlan.version.desc(), TrainingPlan.created_at.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    if requested_role_id is None:
+        raise HTTPException(
+            422,
+            {
+                "code": "plan_context_required",
+                "message": (
+                    "调整现有计划需提供当前目标岗位与源计划标识，请刷新后重试"
+                    if active_plan is not None
+                    else "首次生成计划需提供当前目标岗位标识，请刷新后重试"
+                ),
+            },
+        )
+    if requested_role_id != profile.role_id:
+        raise HTTPException(
+            409,
+            {
+                "code": "role_changed",
+                "message": "当前目标岗位已变更，请刷新后再调整计划",
+            },
+        )
+    if active_plan is not None:
+        if requested_source_plan_id is None:
+            raise HTTPException(
+                422,
+                {
+                    "code": "plan_context_required",
+                    "message": "调整现有计划需提供当前目标岗位与源计划标识，请刷新后重试",
+                },
+            )
+        if str(active_plan.id) != requested_source_plan_id:
+            raise HTTPException(
+                409,
+                {
+                    "code": "plan_version_changed",
+                    "message": "当前训练计划已更新，请刷新后再调整计划",
+                },
+            )
+    elif requested_source_plan_id is not None:
+        raise HTTPException(
+            409,
+            {
+                "code": "plan_version_changed",
+                "message": "当前训练计划已更新，请刷新后再调整计划",
+            },
+        )
+
     daily_minutes = profile.daily_minutes
     if payload is not None and payload.daily_minutes is not None:
         daily_minutes = payload.daily_minutes
@@ -897,7 +966,16 @@ def start_next_round_plan(
             {"code": "idempotency_conflict", "message": "幂等键已被其他计划操作使用"},
         )
 
-    if requested_role_id is not None and requested_role_id != profile.role_id:
+    if requested_role_id is None or requested_source_plan_id is None:
+        raise HTTPException(
+            422,
+            {
+                "code": "plan_context_required",
+                "message": "开启新一轮计划需提供当前目标岗位与源计划标识",
+            },
+        )
+
+    if requested_role_id != profile.role_id:
         raise HTTPException(
             409,
             {
@@ -923,7 +1001,7 @@ def start_next_round_plan(
             {"code": "no_active_plan", "message": "当前岗位尚未生成训练计划，请先完成能力诊断"},
         )
 
-    if requested_source_plan_id is not None and str(active_plan.id) != requested_source_plan_id:
+    if str(active_plan.id) != requested_source_plan_id:
         raise HTTPException(
             409,
             {
